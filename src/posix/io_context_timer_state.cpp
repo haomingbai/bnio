@@ -109,20 +109,20 @@ detail::timer_slot* detail::timer_state_data::heap_front() const noexcept {
 }
 
 async_io::time_point detail::timer_state_data::heap_deadline() const noexcept {
-  return heap != nullptr ? heap->expiry : async_io::time_point::max();
+  return heap != nullptr ? heap->expiry() : async_io::time_point::max();
 }
 
 void detail::timer_state_data::clear() noexcept {
   while (timer_slot* const timer = pop_heap()) {
-    timer->context = nullptr;
     timer->submitted = {};
+    timer->set_owner(nullptr);
   }
 
   while (inactive != nullptr) {
     timer_slot* const timer = inactive;
     erase_inactive(*timer);
-    timer->context = nullptr;
     timer->submitted = {};
+    timer->set_owner(nullptr);
   }
 
   ready = nullptr;
@@ -176,7 +176,7 @@ detail::timer_slot* detail::timer_state_data::merge_pairs(
 bool detail::timer_state_data::timer_less(
     const detail::timer_slot& first,
     const detail::timer_slot& second) noexcept {
-  return first.expiry < second.expiry;
+  return first.expiry() < second.expiry();
 }
 
 }  // namespace bnio

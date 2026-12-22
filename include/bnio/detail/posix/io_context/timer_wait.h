@@ -19,33 +19,23 @@ template <class Receiver>
 class timer_wait_operation : public timer_operation_base {
  public:
   timer_wait_operation(steady_timer& timer, Receiver receiver)
-      : timer_operation_base(timer.timer_.context),
-        timer_(&timer.timer_),
-        receiver_(std::move(receiver)) {}
+      : timer_(&timer.timer_), receiver_(std::move(receiver)) {}
 
   void start() noexcept {
-    if (stop_requested(receiver_)) {
-      // Token cancelled before start: set_stopped wins.
-      if (this->timer_context_ == nullptr) {
-        // Unregistered timer: no context remains to drain timers_.ready,
-        // so the completion must be delivered inline, never staged.
-        bexec::set_stopped(std::move(receiver_));
-        return;
-      }
-      this->timer_context_->queue_timer_completion(
-          *this, timer_completion_kind::stopped);
+    // connect() binds the timer object. Only start() selects a registration.
+    const bool token_stopped = stop_requested(receiver_);
+    io_context* context = timer_->owner();
+    if (context && context->start_timer_wait(*this, *timer_, token_stopped)) {
       return;
     }
 
-    if (this->timer_context_ == nullptr) {
-      // Unregistered timer (moved-from or stopped): nothing will stage a
-      // completion, so deliver set_value(operation_canceled) inline.
-      bexec::set_value(std::move(receiver_),
-                       std::make_error_code(std::errc::operation_canceled));
+    // No drain owns this operation. Complete outside the timer lock.
+    if (token_stopped) {
+      bexec::set_stopped(std::move(receiver_));
       return;
     }
-
-    this->timer_context_->start_timer_wait(*this, *timer_);
+    bexec::set_value(std::move(receiver_),
+                     std::make_error_code(std::errc::operation_canceled));
   }
 
   // stopped -> set_stopped (token); canceled -> set_value(operation_canceled)

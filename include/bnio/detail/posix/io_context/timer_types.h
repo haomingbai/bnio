@@ -37,9 +37,7 @@ enum class timer_completion_kind {
 
 class BNIO_EXPORT timer_operation_base : public native_operation_base {
  public:
-  /** Accepts a null context for an unregistered timer slot; such
-   *  operations deliver inline from start(), never via timers_.ready. */
-  explicit timer_operation_base(io_context* context) noexcept;
+  timer_operation_base() noexcept = default;
 
   timer_operation_base(const timer_operation_base&) = delete;
   timer_operation_base& operator=(const timer_operation_base&) = delete;
@@ -55,7 +53,6 @@ class BNIO_EXPORT timer_operation_base : public native_operation_base {
 
   friend class bnio::io_context;
 
-  io_context* timer_context_;
   timer_operation_base* timer_next_ = nullptr;
   timer_completion_kind timer_completion_ = timer_completion_kind::value;
 };
@@ -66,8 +63,33 @@ struct timer_operation_queue {
 };
 
 struct timer_slot {
-  io_context* context = nullptr;
-  async_io::time_point expiry{};
+  // A snapshot selects the mutex. Only its owner, under that mutex, can
+  // admit waits. Publishing null is the owner's last access to the slot.
+  [[nodiscard]] io_context* owner() const noexcept {
+    return context_.load(std::memory_order_acquire);
+  }
+
+  void set_owner(io_context* context) noexcept {
+    context_.store(context, std::memory_order_release);
+  }
+
+  // The context mutex protects heap updates. The saved time also has to
+  // support readers after detachment, when there is no mutex to acquire.
+  [[nodiscard]] async_io::time_point expiry() const noexcept {
+    return async_io::time_point(
+        async_io::duration(expiry_ticks_.load(std::memory_order_relaxed)));
+  }
+
+  void set_expiry(async_io::time_point time) noexcept {
+    expiry_ticks_.store(time.time_since_epoch().count(),
+                        std::memory_order_relaxed);
+  }
+
+ private:
+  std::atomic<io_context*> context_{nullptr};
+  std::atomic<async_io::duration::rep> expiry_ticks_{0};
+
+ public:
   timer_operation_queue submitted;
 
   // Active: previous = parent or previous sibling, child/next = first-child

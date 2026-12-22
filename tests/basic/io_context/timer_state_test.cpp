@@ -6,7 +6,65 @@
 #include <random>
 #include <vector>
 
+#include "../../support/io_context/io_context_test_support.h"
+
 namespace {
+
+TEST(TimerStateTest, phase_one_accepts_waits_and_preserves_ready_results) {
+  bnio::io_context ctx;
+  ctx.request_stop();
+  bnio::steady_timer active(ctx, bnio::steady_timer::time_point::max());
+  bnio::steady_timer expired(ctx);
+  EXPECT_TRUE(active.has_context());
+  EXPECT_TRUE(expired.has_context());
+  void_receiver pending, ready;
+  auto wait = active.async_wait().connect(pending);
+  auto due = expired.async_wait().connect(ready);
+  wait.start();
+  due.start();
+  EXPECT_EQ(pending.state->signal, signal_kind::none);
+  EXPECT_EQ(ready.state->signal, signal_kind::none);
+  ctx.stop();
+  EXPECT_EQ(pending.state->error, std::errc::operation_canceled);
+  EXPECT_EQ(ready.state->signal, signal_kind::value);
+  EXPECT_FALSE(active.has_context());
+  EXPECT_FALSE(expired.has_context());
+}
+
+TEST(TimerStateTest, move_before_start_detaches_the_original_object) {
+  bnio::io_context ctx;
+  bnio::steady_timer source(ctx);
+  void_receiver receiver;
+  auto op = source.async_wait().connect(receiver);
+  bnio::steady_timer target(std::move(source));
+  op.start();
+  EXPECT_EQ(receiver.state->error, std::errc::operation_canceled);
+  EXPECT_TRUE(target.has_context());
+  ctx.stop();
+}
+
+TEST(TimerStateTest, token_result_is_staged_only_for_registered_waits) {
+  bnio::io_context ctx;
+  bexec::inplace_stop_source cancel;
+  cancel.request_stop();
+  stopped_void_receiver receiver;
+  receiver.env = stop_env{cancel.get_token()};
+  unsigned calls = 0;
+  receiver.completions = &calls;
+  bnio::steady_timer timer(ctx);
+  auto queued = timer.async_wait().connect(receiver);
+  queued.start();
+  EXPECT_EQ(calls, 0U);
+  ctx.stop();
+  EXPECT_EQ(calls, 1U);
+  EXPECT_EQ(receiver.state->signal, signal_kind::stopped);
+  bnio::steady_timer late(ctx);
+  auto rejected = late.async_wait().connect(receiver);
+  rejected.start();
+  EXPECT_EQ(calls, 2U);
+  EXPECT_EQ(receiver.state->signal, signal_kind::stopped);
+  EXPECT_FALSE(late.has_context());
+}
 
 void expect_active_heap(const bnio::detail::timer_slot* timer,
                         const bnio::detail::timer_slot* parent = nullptr) {
@@ -16,7 +74,7 @@ void expect_active_heap(const bnio::detail::timer_slot* timer,
     ASSERT_TRUE(current->active);
     EXPECT_EQ(current->previous, previous);
     if (parent != nullptr) {
-      EXPECT_LE(parent->expiry, current->expiry);
+      EXPECT_LE(parent->expiry(), current->expiry());
     }
     expect_active_heap(current->child, current);
     previous = current;
@@ -41,9 +99,9 @@ TEST(TimerStateTest, linked_pairing_heap_removes_and_reinserts_exact_slot) {
   bnio::detail::timer_state_data timers;
 
   const auto now = bnio::async_io::clock::now();
-  first.expiry = now + std::chrono::milliseconds(30);
-  second.expiry = now + std::chrono::milliseconds(10);
-  third.expiry = now + std::chrono::milliseconds(20);
+  first.set_expiry(now + std::chrono::milliseconds(30));
+  second.set_expiry(now + std::chrono::milliseconds(10));
+  third.set_expiry(now + std::chrono::milliseconds(20));
 
   timers.push_heap(first);
   timers.push_heap(second);
@@ -59,7 +117,7 @@ TEST(TimerStateTest, linked_pairing_heap_removes_and_reinserts_exact_slot) {
   EXPECT_EQ(timers.heap_front(), &third);
   expect_active_heap(timers.heap);
 
-  second.expiry = now + std::chrono::milliseconds(5);
+  second.set_expiry(now + std::chrono::milliseconds(5));
   timers.push_heap(second);
   EXPECT_EQ(timers.heap_front(), &second);
   expect_active_heap(timers.heap);
@@ -102,7 +160,7 @@ TEST(TimerStateTest, inactive_list_unlinks_before_rearming_into_heap) {
   EXPECT_EQ(first.previous, &third);
   expect_inactive_list(timers);
 
-  second.expiry = bnio::async_io::clock::now() + std::chrono::seconds(1);
+  second.set_expiry(bnio::async_io::clock::now() + std::chrono::seconds(1));
   timers.push_heap(second);
   EXPECT_TRUE(second.active);
   EXPECT_EQ(timers.heap_front(), &second);
@@ -119,27 +177,27 @@ TEST(TimerStateTest, linked_pairing_heap_keeps_minimum_after_many_rekeys) {
   const auto now = bnio::async_io::clock::now();
 
   for (std::size_t index = 0; index < timer_nodes.size(); ++index) {
-    timer_nodes[index].expiry =
-        now + std::chrono::milliseconds(static_cast<int>(index * 7));
+    timer_nodes[index].set_expiry(
+        now + std::chrono::milliseconds(static_cast<int>(index * 7)));
     timers.push_heap(timer_nodes[index]);
   }
 
   for (std::size_t round = 0; round < kRekeys; ++round) {
     const std::size_t index = (round * 17) % timer_nodes.size();
     timers.erase_heap(timer_nodes[index]);
-    timer_nodes[index].expiry =
-        now + std::chrono::milliseconds(static_cast<int>((round * 29) % 997));
+    timer_nodes[index].set_expiry(
+        now + std::chrono::milliseconds(static_cast<int>((round * 29) % 997)));
     timers.push_heap(timer_nodes[index]);
 
-    const auto minimum = timer_nodes[0].expiry;
+    const auto minimum = timer_nodes[0].expiry();
     auto expected_minimum = minimum;
     for (const bnio::detail::timer_slot& slot : timer_nodes) {
-      if (slot.expiry < expected_minimum) {
-        expected_minimum = slot.expiry;
+      if (slot.expiry() < expected_minimum) {
+        expected_minimum = slot.expiry();
       }
     }
     ASSERT_NE(timers.heap_front(), nullptr);
-    EXPECT_EQ(timers.heap_front()->expiry, expected_minimum);
+    EXPECT_EQ(timers.heap_front()->expiry(), expected_minimum);
     expect_active_heap(timers.heap);
   }
 }
@@ -149,7 +207,7 @@ TEST(TimerStateTest, clear_invalidates_active_and_inactive_slots) {
   bnio::detail::timer_slot inactive;
   bnio::detail::timer_state_data timers;
 
-  active.expiry = bnio::async_io::clock::now() + std::chrono::seconds(1);
+  active.set_expiry(bnio::async_io::clock::now() + std::chrono::seconds(1));
   timers.push_heap(active);
   timers.push_inactive(inactive);
   timers.clear();
@@ -176,7 +234,7 @@ TEST(TimerStateTest, single_node_round_trip) {
   bnio::detail::timer_slot node;
   bnio::detail::timer_state_data timers;
 
-  node.expiry = bnio::async_io::clock::now() + std::chrono::seconds(1);
+  node.set_expiry(bnio::async_io::clock::now() + std::chrono::seconds(1));
   timers.push_heap(node);
   EXPECT_TRUE(node.active);
   EXPECT_EQ(timers.heap_front(), &node);
@@ -208,7 +266,7 @@ TEST(TimerStateTest, push_already_active_slot_returns_silently) {
   bnio::detail::timer_slot node;
   bnio::detail::timer_state_data timers;
 
-  node.expiry = bnio::async_io::clock::now() + std::chrono::seconds(1);
+  node.set_expiry(bnio::async_io::clock::now() + std::chrono::seconds(1));
   timers.push_heap(node);
   EXPECT_TRUE(node.active);
 
@@ -230,8 +288,8 @@ TEST(TimerStateTest, large_scale_random_rekeys) {
   std::uniform_int_distribution<int> expiry_dist(0, 10000);
 
   for (std::size_t i = 0; i < timer_nodes.size(); ++i) {
-    timer_nodes[i].expiry =
-        now + std::chrono::milliseconds(static_cast<int>(i * 3));
+    timer_nodes[i].set_expiry(
+        now + std::chrono::milliseconds(static_cast<int>(i * 3)));
     timers.push_heap(timer_nodes[i]);
   }
   expect_active_heap(timers.heap);
@@ -239,8 +297,8 @@ TEST(TimerStateTest, large_scale_random_rekeys) {
   for (std::size_t round = 0; round < kRekeys; ++round) {
     const std::size_t index = index_dist(rng);
     timers.erase_heap(timer_nodes[index]);
-    timer_nodes[index].expiry =
-        now + std::chrono::milliseconds(expiry_dist(rng));
+    timer_nodes[index].set_expiry(now +
+                                  std::chrono::milliseconds(expiry_dist(rng)));
     timers.push_heap(timer_nodes[index]);
     expect_active_heap(timers.heap);
   }
@@ -253,7 +311,8 @@ TEST(TimerStateTest, erase_deep_child_restores_invariant) {
   const auto now = bnio::async_io::clock::now();
 
   for (std::size_t i = 0; i < kCount; ++i) {
-    nodes[i].expiry = now + std::chrono::milliseconds(static_cast<int>(i) * 10);
+    nodes[i].set_expiry(now +
+                        std::chrono::milliseconds(static_cast<int>(i) * 10));
     timers.push_heap(nodes[i]);
   }
   expect_active_heap(timers.heap);
@@ -302,7 +361,7 @@ TEST(TimerStateTest, meld_equal_expiry_maintains_structure) {
   const auto now = bnio::async_io::clock::now();
 
   for (std::size_t i = 0; i < kCount; ++i) {
-    nodes[i].expiry = now + std::chrono::seconds(1);
+    nodes[i].set_expiry(now + std::chrono::seconds(1));
     timers.push_heap(nodes[i]);
   }
   expect_active_heap(timers.heap);

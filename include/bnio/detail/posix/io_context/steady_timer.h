@@ -90,13 +90,13 @@ class BNIO_EXPORT steady_timer {
    * @pre has_context(), i.e. the timer is registered. A moved-from timer,
    * or one unregistered by io_context::stop(), yields an empty reference.
    */
-  [[nodiscard]] io_context& context() noexcept { return *timer_.context; }
+  [[nodiscard]] io_context& context() noexcept { return *timer_.owner(); }
 
   /**
    * Const overload of context(); the same precondition applies.
    */
   [[nodiscard]] const io_context& context() const noexcept {
-    return *timer_.context;
+    return *timer_.owner();
   }
 
   /**
@@ -105,7 +105,7 @@ class BNIO_EXPORT steady_timer {
    * expiry(), expires_at(), and async_wait() remain safe meanwhile.
    */
   [[nodiscard]] bool has_context() const noexcept {
-    return timer_.context != nullptr;
+    return timer_.owner() != nullptr;
   }
 
   /**

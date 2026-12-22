@@ -68,8 +68,7 @@ bool io_context::is_open() const noexcept {
 bool io_context::can_start_run() const noexcept {
   // Phase 1 alone already rejects entry; the Phase-2 states reject as well.
   return global_state_.stop_requested.load(std::memory_order_acquire) == 0 &&
-         global_state_.life_state.load(std::memory_order_acquire) ==
-             static_cast<int>(async_io::stop_transition::none);
+         accepts_shared_work();
 }
 
 void io_context::release_worker_slot() noexcept {

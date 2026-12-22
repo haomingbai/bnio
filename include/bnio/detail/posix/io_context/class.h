@@ -784,6 +784,12 @@ class BNIO_EXPORT io_context {
    */
   [[nodiscard]] bool can_start_run() const noexcept;
 
+  /** Phase 1 alone leaves admission open. Check under the queue's lock. */
+  [[nodiscard]] bool accepts_shared_work() const noexcept {
+    return global_state_.life_state.load(std::memory_order_acquire) ==
+           static_cast<int>(async_io::stop_transition::none);
+  }
+
   /** Decrements the running worker count on every run() return path. */
   void release_worker_slot() noexcept;
 
@@ -820,13 +826,10 @@ class BNIO_EXPORT io_context {
   [[nodiscard]] time_point timer_expiry(
       const detail::timer_slot& timer) const noexcept;
 
-  /**
-   * Starts a wait: links it at an active timer's submitted head, or stages
-   * an immediate completion for an already-expired timer without touching
-   * the shared CPU queue.
-   */
-  void start_timer_wait(detail::timer_operation_base& operation,
-                        detail::timer_slot& timer) noexcept;
+  /** Returns false if start() must deliver the rejected wait inline. */
+  [[nodiscard]] bool start_timer_wait(detail::timer_operation_base& operation,
+                                      detail::timer_slot& timer,
+                                      bool token_stopped) noexcept;
 
   // The *_locked variants require timers_.mutex. Each returns whether a
   // sleeping worker must be woken; count-returning ones combine both.
@@ -842,9 +845,10 @@ class BNIO_EXPORT io_context {
   [[nodiscard]] std::pair<std::size_t, bool> set_timer_expiry_locked(
       detail::timer_slot& timer, time_point expiry, time_point now) noexcept;
 
-  [[nodiscard]] bool start_timer_wait_locked(
-      detail::timer_operation_base& operation,
-      detail::timer_slot& timer) noexcept;
+  enum class wait_admission { submitted, ready, rejected };
+  [[nodiscard]] wait_admission start_timer_wait_locked(
+      detail::timer_operation_base& operation, detail::timer_slot& timer,
+      bool token_stopped) noexcept;
 
   [[nodiscard]] bool try_fetch_timeout_operations(
       time_point& deadline,
@@ -904,11 +908,6 @@ class BNIO_EXPORT io_context {
    */
   void enqueue_timer_operations_locked(
       detail::timer_operation_base* operations,
-      detail::timer_completion_kind completion) noexcept;
-
-  /** Stages one wait's completion kind on the timer-ready list. */
-  void queue_timer_completion(
-      detail::timer_operation_base& operation,
       detail::timer_completion_kind completion) noexcept;
 
   detail::native_task_queue_state global_state_;
