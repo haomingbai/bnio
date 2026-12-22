@@ -437,7 +437,9 @@ io_uring backend — see
 
 The reactor-specific completion path remains distinct from io_uring: after a
 read or write filter fires, the context performs one bounded nonblocking I/O
-attempt. `EAGAIN` rearms the one-shot filter; a terminal result is queued as a
+attempt. On `EAGAIN` the detached registration rejoins the queue behind any
+successors. A tail must be armed or have a predecessor. If the queue is
+empty the worker issues a fresh EV_ADD. A terminal result is queued as a
 CPU completion. Poll operations translate filter readiness to poll masks
 without performing an extra data syscall.
 
