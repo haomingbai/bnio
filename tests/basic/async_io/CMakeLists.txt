@@ -13,6 +13,7 @@ bnio_add_basic_async_io_test(local_endpoint local_endpoint_test.cpp)
 bnio_add_basic_async_io_test(socket_view socket_view_test.cpp)
 bnio_add_basic_async_io_test(tcp_endpoint tcp_endpoint_test.cpp)
 bnio_add_basic_async_io_test(time time_test.cpp)
+bnio_add_basic_async_io_test(kqueue_tail kqueue_tail_test.cpp)
 if(BNIO_PLATFORM_LINUX)
   bnio_add_basic_async_io_test(io_uring_operation_traits
                                io_uring_operation_traits_test.cpp)

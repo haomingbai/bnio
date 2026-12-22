@@ -11,6 +11,7 @@
 #include <cerrno>
 
 #include "kqueue_context_internal.h"
+#include "queue_tail.h"
 
 namespace bnio::async_io::bsd_native {
 namespace {
@@ -153,7 +154,7 @@ kqueue_registration_state* kqueue_context::find_queue_tail(
     for (std::uint8_t index = 0; index < op->registration_count; ++index) {
       kqueue_registration_state& node = op->registrations[index];
       if (node.operation != nullptr && node.ident == ident &&
-          node.filter == filter && node.wait_next == nullptr) {
+          node.filter == filter && is_queue_tail(node)) {
         return &node;
       }
     }
