@@ -197,25 +197,18 @@ This state transition is performed even if the queue is empty. Therefore a
 subsequent wait on an expired timer observes the inactive state and takes the
 direct-post path.
 
-Both native backends call `try_fetch_timeout_operations()` on every loop pass
-and again while selecting a blocking timeout. The callback first uses the
-atomic admission gate and then takes the timer mutex without blocking. It
-returns due/completed waits as a native operation list plus the current heap
-deadline. The worker links that list directly into its local CPU queue and
-uses the deadline as its passive sleep timeout: `io_uring_wait_cqe_timeout()`
-on Linux and the `kevent()` timeout argument on BSD.
-
 ## Passive Deadline Integration
 
-No timer completion is injected as a native I/O request. Instead, the backend
-follows this sequence:
+Ordinary polls use one CAS on `timeout_fetching` followed by a nonblocking
+attempt on the timer mutex. Before sleeping the worker registers itself,
+releases the suspend-list lock and checks again. Only the gate winner may
+block on the timer mutex at this final check. Timer mutations release that
+mutex before acquiring the submission or wake locks. The worker releases
+both the mutex and the gate before running receivers or waiting in the kernel.
 
-```text
-worker is about to sleep
-  -> non-blockingly fetch timer-ready operations and next heap deadline
-  -> transfer ready operations to this worker's local CPU queue
-  -> sleep until native I/O, explicit wakeup, or the heap deadline
-```
+A worker that loses the final gate uses a 1 ms native timeout and retries.
+A successful empty snapshot allows an unbounded wait. A finite deadline
+bounds the native wait and ready operations go to the local CPU queue.
 
 When a newly registered/rearmed timer becomes the earliest deadline, or a
 mutation adds ready completions, the context wakes one worker only if all
