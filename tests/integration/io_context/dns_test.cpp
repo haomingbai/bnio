@@ -4,6 +4,7 @@
 #include <array>
 #include <bexec/operation_state.hpp>
 #include <bexec/sender.hpp>
+#include <stop_token>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -54,6 +55,34 @@ struct resolve_receiver {
 
 [[nodiscard]] bool context_available(const bnio::io_context& context) {
   return context.is_open();
+}
+
+TEST(DnsTest, queued_token_cancellation_precedes_stop_and_resolution) {
+  struct receiver : resolve_receiver {
+    std::stop_token token;
+    auto get_env() const noexcept { return *this; }
+    auto query(bexec::get_stop_token_t) const noexcept { return token; }
+  };
+  for (bool run : {false, true}) {
+    SCOPED_TRACE(run);
+    bnio::io_context ctx;
+    std::stop_source source;
+    resolve_state result;
+    std::array<bnio::ip::endpoint, 4> endpoints{};
+    auto op =
+        ctx.get_post_scheduler()
+            .async_resolve("127.0.0.1", "80", bnio::dns_result_view(endpoints))
+            .connect(
+                receiver{{&result, run ? &ctx : nullptr}, source.get_token()});
+    op.start();
+    source.request_stop();
+    if (run) {
+      EXPECT_FALSE(ctx.run());
+    }
+    ctx.stop();
+    EXPECT_EQ(result.signal, signal_kind::stopped);
+    EXPECT_EQ(endpoints.front().port(), 0);
+  }
 }
 
 TEST(DnsTest, sender_concepts) {
