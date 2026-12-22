@@ -670,4 +670,84 @@ TEST(SteadyTimerTest, timer_object_apis_are_safe_after_context_stop) {
   EXPECT_EQ(state->error, std::make_error_code(std::errc::operation_canceled));
 }
 
+TEST(SteadyTimerTest, wait_connected_before_stop_is_rejected_at_start) {
+  for (bool cancel_token : {false, true}) {
+    SCOPED_TRACE(cancel_token);
+    bnio::io_context context;
+    bnio::steady_timer timer(context);
+    bexec::inplace_stop_source source;
+    unsigned calls = 0;
+    stopped_void_receiver receiver;
+    receiver.env = stop_env{source.get_token()};
+    receiver.completions = &calls;
+    const auto state = receiver.state;
+    auto op = bexec::connect(timer.async_wait(), std::move(receiver));
+
+    // No worker can pick up a completion staged after this drain.
+    context.stop();
+    if (cancel_token) {
+      source.request_stop();
+    }
+    bexec::start(op);
+    EXPECT_EQ(calls, 1U);
+    EXPECT_EQ(state->signal,
+              cancel_token ? signal_kind::stopped : signal_kind::error);
+    if (!cancel_token) {
+      EXPECT_EQ(state->error, std::errc::operation_canceled);
+    }
+
+    context.stop();  // Drain late publications before destroying op on failure.
+    EXPECT_EQ(calls, 1U);
+  }
+}
+
+TEST(SteadyTimerTest, timer_created_after_stop_cannot_outlive_join_with_waits) {
+  bnio::io_context context;
+  context.stop();
+  const auto expiry = bnio::steady_timer::time_point::max();
+  bnio::steady_timer timer(context, expiry);
+  EXPECT_FALSE(timer.has_context());
+  EXPECT_EQ(timer.expiry(), expiry);
+
+  unsigned calls = 0;
+  void_receiver receiver;
+  receiver.completions = &calls;
+  const auto state = receiver.state;
+  auto op = bexec::connect(timer.async_wait(), std::move(receiver));
+  bexec::start(op);
+  EXPECT_EQ(calls, 1U);
+  EXPECT_EQ(state->error, std::errc::operation_canceled);
+
+  struct joined {
+    bool& done;
+    void set_value() noexcept { done = true; }
+  };
+  bool done = false;
+  auto barrier = bexec::connect(context.join(), joined{done});
+  bexec::start(barrier);
+  EXPECT_TRUE(done);
+  EXPECT_EQ(calls, 1U);
+  EXPECT_EQ(timer.cancel(), 0U);
+  context.stop();
+  EXPECT_EQ(calls, 1U);
+}
+
+TEST(SteadyTimerTest, connected_wait_uses_registration_at_start) {
+  bnio::io_context old_context;
+  bnio::io_context new_context;
+  bnio::steady_timer timer(old_context);
+  void_receiver receiver;
+  const auto state = receiver.state;
+  auto op = bexec::connect(timer.async_wait(), std::move(receiver));
+
+  timer =
+      bnio::steady_timer(new_context, bnio::steady_timer::time_point::max());
+  bexec::start(op);
+  old_context.stop();
+  EXPECT_EQ(state->signal, signal_kind::none);
+  EXPECT_EQ(timer.cancel(), 1U);
+  new_context.stop();
+  EXPECT_EQ(state->error, std::errc::operation_canceled);
+}
+
 }  // namespace
