@@ -20,6 +20,7 @@
 #include <chrono>
 #include <csignal>
 #include <memory>
+#include <semaphore>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -298,6 +299,59 @@ TEST(JoinStopRaceTest, join_does_not_spin_waiting_for_external_publication) {
   EXPECT_EQ(c.completed.load(std::memory_order_relaxed), 8);
   EXPECT_EQ(c.canceled.load(std::memory_order_relaxed), 8);
   EXPECT_EQ(c.stopped.load(std::memory_order_relaxed), 0);
+}
+
+TEST(JoinStopRaceTest, barrier_waits_for_a_batch_held_by_another_drain) {
+  for (bool use_join : {false, true}) {
+    SCOPED_TRACE(use_join);
+    bnio::io_context ctx;
+    struct batch {
+      std::binary_semaphore entered{0}, release{0};
+      std::atomic<int> started{0}, finished{0};
+      int at_join = -1;
+    } state;
+    struct task {
+      batch& b;
+      void set_value(std::error_code ec) noexcept {
+        EXPECT_EQ(ec, std::errc::operation_canceled);
+        if (++b.started == 1) {
+          b.entered.release();
+          // The timeout releases the first drain on a correct implementation.
+          (void)b.release.try_acquire_for(250ms);
+        }
+        ++b.finished;
+      }
+      void set_stopped() noexcept { set_value({}); }
+    };
+    struct observer {
+      batch& b;
+      void set_value() noexcept {
+        b.at_join = b.finished.load();
+        b.release.release();
+      }
+    };
+    auto post = ctx.get_post_scheduler();
+    auto a = post.schedule().connect(task{state});
+    auto b = post.schedule().connect(task{state});
+    a.start();
+    b.start();
+    std::atomic<bool> done{false};
+    auto owner = ctx.join().connect(join_recv{&done});
+    auto barrier = ctx.join().connect(observer{state});
+    std::thread drain([&] {
+      if (use_join)
+        owner.start();
+      else
+        ctx.stop();
+    });
+    const bool paused = state.entered.try_acquire_for(2s);
+    barrier.start();
+    drain.join();
+    EXPECT_TRUE(paused);
+    EXPECT_EQ(state.at_join, 2);
+    EXPECT_EQ(state.finished.load(), 2);
+    EXPECT_EQ(done.load(), use_join);
+  }
 }
 
 }  // namespace
