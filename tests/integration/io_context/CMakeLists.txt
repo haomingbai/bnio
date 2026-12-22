@@ -167,6 +167,17 @@ bnio_add_integration_io_context_test(
   lifecycle/accept_abort_fd_zero_test.cpp
   PROPERTIES RUN_SERIAL TRUE TIMEOUT 20)
 if(BNIO_PLATFORM_LINUX)
+  # Linker wrapping only intercepts the ring constructor in a static bnio.
+  if(NOT BUILD_SHARED_LIBS)
+    bnio_add_integration_io_context_test(
+      lifecycle_ring_open_stop
+      lifecycle/ring_open_stop_test.cpp
+      PROPERTIES TIMEOUT 15)
+    target_link_options(
+      bnio_integration_io_context_lifecycle_ring_open_stop_test
+      PRIVATE "LINKER:--wrap=io_uring_queue_init_params")
+  endif()
+
   # Signal-driven request_stop() regression test: uses SIGUSR1 and a forked
   # child, so it must not run concurrently with other tests. Linux-only
   # because the defect lived in the io_uring wait path.
