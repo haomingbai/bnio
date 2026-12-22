@@ -26,8 +26,10 @@
 #include <bexec/completion_signatures.hpp>
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
@@ -909,6 +911,17 @@ class BNIO_EXPORT io_context {
   void enqueue_timer_operations_locked(
       detail::timer_operation_base* operations,
       detail::timer_completion_kind completion) noexcept;
+
+  // Only lifecycle calls take this lock. Queue publication and worker
+  // scheduling continue to use their existing synchronization.
+  struct shutdown_state {
+    std::mutex mutex;
+    std::condition_variable changed;
+    std::size_t drains = 0;
+    bool sealed = false;
+  } shutdown_;
+
+  void run_registered_drain(std::unique_lock<std::mutex>& lock) noexcept;
 
   detail::native_task_queue_state global_state_;
   platform_io_context_options native_options_;

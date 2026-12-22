@@ -10,7 +10,6 @@
 #include <atomic>
 #include <cerrno>
 #include <mutex>
-#include <thread>
 
 namespace bnio {
 
@@ -71,13 +70,41 @@ bool io_context::can_start_run() const noexcept {
          accepts_shared_work();
 }
 
-void io_context::release_worker_slot() noexcept {
-  global_state_.running_workers.fetch_sub(1, std::memory_order_acq_rel);
+void io_context::run_registered_drain(
+    std::unique_lock<std::mutex>& lock) noexcept {
+  // A popped batch is invisible to other drainers until all its receivers
+  // return. Register before unlocking, including for a last-worker handoff.
+  ++shutdown_.drains;
+  lock.unlock();
+  drain_shared_queues_for_stop();
+  lock.lock();
+  --shutdown_.drains;
+  shutdown_.changed.notify_all();
 }
+
+void io_context::release_worker_slot() noexcept {
+  std::unique_lock lock(shutdown_.mutex);
+  if (global_state_.running_workers.fetch_sub(1, std::memory_order_acq_rel) !=
+      1) {
+    return;
+  }
+  // stop() either saw a worker and relies on this handoff, or sees zero
+  // under the same lock and drains itself. Include failed native opens.
+  if (is_stopped()) {
+    run_registered_drain(lock);
+  } else {
+    shutdown_.changed.notify_all();
+  }
+}
+
 std::error_code io_context::run() noexcept {
-  // Increment before any check so stop() cannot destroy the context while
-  // run() is inside it; the counter lives in global_state_ for the backends.
-  global_state_.running_workers.fetch_add(1, std::memory_order_acq_rel);
+  {
+    std::lock_guard lock(shutdown_.mutex);
+    if (shutdown_.sealed) {
+      return std::make_error_code(std::errc::operation_canceled);
+    }
+    global_state_.running_workers.fetch_add(1, std::memory_order_acq_rel);
+  }
 
   if (!can_start_run()) {
     // No native finish() will run on this worker; deliver the shared work it
@@ -128,12 +155,10 @@ std::error_code io_context::run_native_loop() noexcept {
 }
 
 int io_context::stop() noexcept {
-  // Phase 1 only. With no worker, this caller is the only agent that can
-  // complete Phase 2 and deliver shared-queue work, so it does so inline
-  // before returning (legacy synchronous fallback).
   request_stop();
-  if (global_state_.running_workers.load(std::memory_order_acquire) == 0) {
-    drain_shared_queues_for_stop();
+  std::unique_lock lock(shutdown_.mutex);
+  if (!shutdown_.sealed && global_state_.running_workers.load() == 0) {
+    run_registered_drain(lock);
   }
   return 0;
 }
@@ -198,17 +223,21 @@ void io_context::join_internal() noexcept {
   request_stop();
   complete_stop();
 
-  // Join is the barrier. The caller is not excluded; joining from a worker or
-  // a stop/join drain receiver never completes (documented unsupported).
-  while (global_state_.running_workers.load(std::memory_order_acquire) > 0) {
-    (void)global_state_.wake_channel_.wake();
-    std::this_thread::yield();
+  std::unique_lock lock(shutdown_.mutex);
+  const auto no_workers = [this] {
+    return global_state_.running_workers.load() == 0;
+  };
+  shutdown_.changed.wait(lock, no_workers);
+  if (shutdown_.sealed) {
+    return;
   }
+  run_registered_drain(lock);
 
-  // Workers drain before dropping their slots; a concurrent stop() fallback
-  // or another join() may also drain. Exclusive pops keep delivery
-  // exactly-once.
-  drain_shared_queues_for_stop();
+  // Never count ourselves while waiting for another join. A late run can
+  // enter during the drain, so recheck both counts before closing entry.
+  shutdown_.changed.wait(lock,
+                         [&] { return no_workers() && shutdown_.drains == 0; });
+  shutdown_.sealed = true;
 }
 
 void io_context::drain_shared_queues_for_stop() noexcept {

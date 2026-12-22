@@ -149,4 +149,29 @@ TEST(StopStateApiTest, destructor_after_request_stop_is_clean) {
   EXPECT_FALSE(next.is_stopped());
 }
 
+TEST(StopStateApiTest, reentrant_stop_and_late_run_after_join) {
+  bnio::io_context ctx;
+  struct receiver {
+    bnio::io_context& context;
+    int& calls;
+    void set_value(std::error_code ec) noexcept {
+      EXPECT_EQ(ec, std::errc::operation_canceled);
+      ++calls;
+      context.stop();
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  int calls = 0;
+  auto op = ctx.get_post_scheduler().schedule().connect(receiver{ctx, calls});
+  op.start();
+  for (int i = 0; i < 2; ++i) {
+    std::atomic<bool> done{false};
+    auto barrier = ctx.join().connect(join_recv{&done});
+    barrier.start();
+    EXPECT_TRUE(done.load());
+    EXPECT_EQ(ctx.run(), std::errc::operation_canceled);
+    EXPECT_EQ(calls, 1);
+  }
+}
+
 }  // namespace
