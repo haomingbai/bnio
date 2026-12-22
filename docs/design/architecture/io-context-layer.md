@@ -331,12 +331,11 @@ operation; the abort machinery itself is untouched.
   `value(operation_canceled)` delivery is retained
   (`detail/ssl/async_operations/state_machine.h:118`).
 - **Resolve is three-stage with a source-incompatible signature.** The
-  posix resolve `execute()` checks the token (`set_stopped()`), then
+  POSIX resolve `execute()` honors cancellation seen at start and checks the token again (`set_stopped()`), then
   `context_->is_stopped()` (`set_value(operation_canceled, 0)` with DNS
   skipped — the not-yet-executed queued-work rule), then runs the resolver
   and delivers the real result
-  (`detail/linux/io_context_native_io/common.h:323`,
-  `detail/bsd/io_context_native_io/common.h:359`). Resolve sender
+  (`detail/posix/io_context/native_io.h`, shared by both backends). Resolve sender
   signatures gained `set_stopped_t()`. The async_io-layer resolve mirrors
   the token arbitration and signature change but does not check context
   stop — that layer does not observe `life_state` (see

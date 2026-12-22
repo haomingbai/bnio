@@ -180,6 +180,11 @@ Rules that follow from the table:
 - `when_all` over children aborted by a context stop aggregates their
   `set_value(operation_canceled, ...)` completions instead of
   short-circuiting with `set_stopped()`.
+- High-level DNS checks the receiver token at start and again before
+  executing a queued query. Cancellation observed at either point delivers
+  `set_stopped()` without writing endpoints. Otherwise a stopped context
+  delivers `set_value(operation_canceled, 0)`. Once resolution starts,
+  cancellation cannot interrupt it. Keep the output alive until completion.
 - DNS `async_resolve(...)` senders declare `set_stopped_t()` in their
   completion signatures: receivers connected to them must handle
   `set_stopped()` (source-breaking change; previously cancellation was
