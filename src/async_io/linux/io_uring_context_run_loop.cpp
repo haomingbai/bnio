@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <chrono>
 
+#include "../wait_deadline.h"
 #include "io_uring_context_internal.h"
 
 namespace bnio::async_io::linux_native {
@@ -324,10 +325,8 @@ io_uring_context::run_phase io_uring_context::prepare_wait_timeout(
 
   async_io::time_point deadline{};
   io_uring_operation_base* timeout_operations = nullptr;
-  if (!global_state_->try_fetch_timeout_operations(
-          global_state_->timeout_heap, deadline, timeout_operations)) {
-    return run_phase::wait_for_work;
-  }
+  deadline =
+      async_io::detail::wait_deadline(*global_state_, timeout_operations);
 
   if (timeout_operations != nullptr) {
     local_state_.push_cpu(timeout_operations);

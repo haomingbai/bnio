@@ -483,9 +483,9 @@ class BNIO_EXPORT io_context {
   void request_stop() noexcept;
 
   /**
-   * Requests stop without waiting for workers to exit. With no worker running, this call
-   * also completes Phase 2 (abort pending timers, publish stopping) and
-   * delivers published work inline before returning; otherwise an exiting
+   * Requests stop without waiting for workers to exit. With no worker running,
+   * this call also completes Phase 2 (abort pending timers, publish stopping)
+   * and delivers published work inline before returning; otherwise an exiting
    * worker or join() completes it. This is not a barrier: use join() to wait
    * for every run() to return. Inflight I/O and queued work complete through
    * the stop channel.
@@ -853,11 +853,16 @@ class BNIO_EXPORT io_context {
       bool token_stopped) noexcept;
 
   [[nodiscard]] bool try_fetch_timeout_operations(
-      time_point& deadline,
+      bool before_wait, time_point& deadline,
       detail::native_operation_base*& operations) noexcept;
+  template <bool BeforeWait>
   [[nodiscard]] static bool try_fetch_timeout_operations_thunk(
       void* state, time_point& deadline,
-      detail::native_operation_base*& operations) noexcept;
+      detail::native_operation_base*& operations) noexcept {
+    auto* timers = static_cast<detail::timer_state_data*>(state);
+    return timers->owner->try_fetch_timeout_operations(BeforeWait, deadline,
+                                                       operations);
+  }
 
   // drain_expired_timers_locked runs under timers_.mutex;
   // reverse_ready_operations runs after it is released.

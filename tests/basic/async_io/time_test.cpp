@@ -4,7 +4,28 @@
 #include <chrono>
 #include <type_traits>
 
+#include "../../../src/async_io/wait_deadline.h"
+
 namespace {
+
+TEST(TimeTest, final_fetch_distinguishes_contention_from_empty_heap) {
+  using namespace bnio::async_io;
+  using fetch = bool (*)(void*, time_point&, int*&);
+  struct hooks {
+    void* timeout_heap = nullptr;
+    fetch fetch_before_wait = nullptr;
+    fetch try_fetch_timeout_operations = [](void*, time_point&, int*&) {
+      return false;
+    };
+  } state;
+  int* ops = nullptr;
+  EXPECT_LT(detail::wait_deadline(state, ops), time_point::max());
+  state.fetch_before_wait = [](void*, time_point& deadline, int*&) {
+    deadline = time_point::max();
+    return true;
+  };
+  EXPECT_EQ(detail::wait_deadline(state, ops), time_point::max());
+}
 
 TEST(TimeTest, chrono_aliases) {
   static_assert(

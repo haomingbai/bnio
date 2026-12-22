@@ -28,7 +28,9 @@ io_context::io_context(const io_context_options& options) noexcept
 
   global_state_.timeout_heap = &timers_;
   global_state_.try_fetch_timeout_operations =
-      &io_context::try_fetch_timeout_operations_thunk;
+      &io_context::try_fetch_timeout_operations_thunk<false>;
+  global_state_.fetch_before_wait =
+      &io_context::try_fetch_timeout_operations_thunk<true>;
   global_state_.complete_stop = &io_context::complete_stop_thunk;
   global_state_.complete_stop_owner = this;
   timers_.owner = this;
@@ -41,6 +43,7 @@ io_context::~io_context() noexcept {
     timers_.owner = nullptr;
     global_state_.timeout_heap = nullptr;
     global_state_.try_fetch_timeout_operations = nullptr;
+    global_state_.fetch_before_wait = nullptr;
   }
 
   // Close the channel under submit_lock after publishing the terminal state:

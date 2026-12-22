@@ -208,6 +208,8 @@ struct BNIO_EXPORT kqueue_task_queue_state {
   /** Fetch entry point into the shared timeout heap; set by io_context
    *  together with timeout_heap. */
   try_fetch_timeout_fn try_fetch_timeout_operations = nullptr;
+  /** Optional final check after registering as a sleeper. */
+  try_fetch_timeout_fn fetch_before_wait = nullptr;
 
   /** Shared wake channel owned by io_context: carries the stop hint and
    *  native notify_one_waiter wakes. Not a reliable stop broadcast on kqueue:

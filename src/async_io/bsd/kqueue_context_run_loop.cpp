@@ -6,6 +6,7 @@
 #include <chrono>
 #include <limits>
 
+#include "../wait_deadline.h"
 #include "kqueue_context_internal.h"
 
 namespace bnio::async_io::bsd_native {
@@ -237,10 +238,8 @@ bool kqueue_context::compute_io_wait_timeout(
   }
 
   kqueue_operation_base* timeout_operations = nullptr;
-  if (!global_state_->try_fetch_timeout_operations(
-          global_state_->timeout_heap, deadline, timeout_operations)) {
-    return false;
-  }
+  deadline =
+      async_io::detail::wait_deadline(*global_state_, timeout_operations);
 
   if (timeout_operations != nullptr) {
     local_state_.push_cpu(timeout_operations);

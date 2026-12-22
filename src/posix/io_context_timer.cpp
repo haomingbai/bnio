@@ -258,7 +258,8 @@ void io_context::reverse_ready_operations(
 }
 
 bool io_context::try_fetch_timeout_operations(
-    time_point& deadline, detail::native_operation_base*& operations) noexcept {
+    bool before_wait, time_point& deadline,
+    detail::native_operation_base*& operations) noexcept {
   operations = nullptr;
   // CAS gate: serialize concurrent heap drains; losers skip the heap walk.
   bool expected = false;
@@ -268,9 +269,12 @@ bool io_context::try_fetch_timeout_operations(
     return false;
   }
 
-  // The mutex is held elsewhere; release the gate so the caller can retry.
-  std::unique_lock context_lock(timers_.mutex, std::try_to_lock);
-  if (!context_lock.owns_lock()) {
+  // Only the gate winner may block, after begin_wait released the worker
+  // list lock. Timer owners release the heap lock before waking workers.
+  std::unique_lock context_lock(timers_.mutex, std::defer_lock);
+  if (before_wait) {
+    context_lock.lock();
+  } else if (!context_lock.try_lock()) {
     timers_.timeout_fetching.store(false, std::memory_order_release);
     return false;
   }
@@ -288,17 +292,6 @@ bool io_context::try_fetch_timeout_operations(
 
   reverse_ready_operations(ready, operations);
   return true;
-}
-
-bool io_context::try_fetch_timeout_operations_thunk(
-    void* state, time_point& deadline,
-    detail::native_operation_base*& operations) noexcept {
-  auto* timers = static_cast<detail::timer_state_data*>(state);
-  if (timers == nullptr || timers->owner == nullptr) {
-    operations = nullptr;
-    return false;
-  }
-  return timers->owner->try_fetch_timeout_operations(deadline, operations);
 }
 
 steady_timer::steady_timer(io_context& context) noexcept

@@ -162,6 +162,8 @@ struct BNIO_EXPORT io_uring_task_queue_state {
   void* timeout_heap = nullptr;
   /** Timer-heap fetch hook; set and cleared by io_context with the heap. */
   try_fetch_timeout_fn try_fetch_timeout_operations = nullptr;
+  /** Optional final check after registering as a sleeper. */
+  try_fetch_timeout_fn fetch_before_wait = nullptr;
 
   /** Shared wake channel owned by io_context: one write from
    *  wake_all_sleeping() fans out to every already-armed poll. Normal wakeups
