@@ -23,8 +23,10 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <barrier>
 #include <chrono>
 #include <memory>
+#include <semaphore>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -222,6 +224,85 @@ TEST(TimerStopRaceStressTest, burst_stop_during_active_worker) {
       << failures << " / " << kIterations
       << " iterations had stranded timer operations, a missing "
          "operation_canceled abort, or a contract-violating set_stopped";
+}
+
+struct pause_timer_drain {
+  std::binary_semaphore& entered;
+  std::binary_semaphore& resume;
+
+  void set_value(std::error_code) noexcept {
+    entered.release();
+    (void)resume.try_acquire_for(std::chrono::seconds(5));
+  }
+  void set_stopped() noexcept { set_value({}); }
+};
+
+TEST(TimerStopRaceStressTest, wait_admission_during_workerless_stop) {
+  constexpr int kRounds = 32;
+  constexpr int kSlots = 512;
+  const auto far = bnio::steady_timer::time_point::max();
+
+  for (int round = 0; round < kRounds; ++round) {
+    SCOPED_TRACE(round);
+    bnio::io_context ctx;
+    // The extra heap nodes lengthen the Phase-2 walk under the timer mutex.
+    std::vector<bnio::steady_timer> timers;
+    timers.reserve(kSlots);
+    for (int i = 0; i < kSlots; ++i) {
+      timers.emplace_back(ctx, far);
+    }
+
+    std::binary_semaphore entered{0}, resume{0};
+    auto pause = bexec::connect(timers.back().async_wait(),
+                                pause_timer_drain{entered, resume});
+    bexec::start(pause);
+    std::atomic<int> raced{0}, late{0}, fresh{0}, canceled{0};
+    auto racing_wait = bexec::connect(timers.front().async_wait(),
+                                      timer_recv{&raced, &canceled});
+    auto late_wait = bexec::connect(timers.back().async_wait(),
+                                    timer_recv{&late, &canceled});
+
+    std::barrier gate(2);
+    std::thread stopper([&] {
+      gate.arrive_and_wait();
+      (void)ctx.stop();
+    });
+    gate.arrive_and_wait();
+    const bool detached = !timers.front().has_context();
+    bexec::start(racing_wait);
+    const bool raced_inline = raced.load() == 1;
+
+    // The blocked callback proves Phase 2 has scanned all slots. Neither
+    // wait below may depend on this drain taking a second batch.
+    const bool draining = entered.try_acquire_for(std::chrono::seconds(5));
+    bexec::start(late_wait);
+    const int late_at_return = late.load();
+    bnio::steady_timer created(ctx, far);
+    auto fresh_wait =
+        bexec::connect(created.async_wait(), timer_recv{&fresh, &canceled});
+    bexec::start(fresh_wait);
+    const int fresh_at_return = fresh.load();
+    resume.release();
+    stopper.join();
+
+    // Keep even a stranded wait alive through cleanup on a broken build.
+    const int raced_after_stop = raced.load();
+    const auto pending = created.cancel();
+    (void)ctx.stop();
+    ASSERT_TRUE(draining);
+    EXPECT_TRUE(!detached || raced_inline);
+    EXPECT_EQ(raced_after_stop, 1);
+    EXPECT_EQ(late_at_return, 1);
+    EXPECT_EQ(fresh_at_return, 1);
+    EXPECT_FALSE(created.has_context());
+    EXPECT_EQ(created.expiry(), far);
+    EXPECT_EQ(pending, 0U);
+    EXPECT_EQ(raced.load(), 1);
+    EXPECT_EQ(late.load(), 1);
+    EXPECT_EQ(fresh.load(), 1);
+    EXPECT_EQ(canceled.load(), 3);
+    if (HasFailure()) return;
+  }
 }
 
 }  // namespace
