@@ -421,6 +421,18 @@ foundation of the UAF guarantee: any thread holding the suspend list lock is
 either before unregister (node alive) or after it (node already unlinked and
 no longer reachable).
 
+### Optional checks during CPU work
+
+Both native options default `cpu_batch_interval` to zero. Strict CPU
+priority can starve timers and pending I/O. Continuous local work can also
+starve shared tasks. With a positive interval the ready loop counts completed
+CPU batches, including shared batches, across passes. It resets the counter
+on an empty CPU pass or at the configured interval. At that boundary the
+worker checks stop, executes a shared CPU batch if available, checks stop
+again, polls timers and attempts I/O submission independently. No callback
+is preempted. The Linux retry slot keeps priority. On kqueue, enabling the
+option also checks shared I/O after processing local I/O.
+
 ## 7. I/O handling
 
 `publish_io()` mirrors `post()`: an operation published from a callback that is
@@ -502,7 +514,7 @@ handle_run_ready_tasks:
 
 I/O follows the same local-then-shared order as CPU work: `consume_io_tasks()`
 pops the worker's own I/O queue first and falls back to the shared I/O queue
-only when the local one is empty. A batch the worker cannot prepare (io_uring
+when local work permits. A batch the worker cannot prepare (io_uring
 SQ full) is stashed in the run-loop retry slot and retried by the next pass
 before any queue is popped, rather than retried inline. A worker reaches the
 stop drain only after Phase 2 published `stopping`: `should_finish()`,

@@ -811,7 +811,7 @@ auto write = socket.async_write(scheduler, bnio::buffer(payload));
 
 Operations enter an I/O queue: the publishing worker's own queue when the
 operation is started from a callback running on that worker, otherwise the
-shared, lower-priority I/O queue. A worker always handles CPU work first, then
+shared, lower-priority I/O queue. By default a worker handles CPU work first, then
 takes every I/O operation currently published — its own queue first, the shared
 queue next — and prepares the SQEs on its own io_uring. There is no
 queue-length threshold, manual flush, queue-size query, or `_direct` variant.
@@ -822,7 +822,25 @@ rechecks and drains the I/O queue before it waits on eventfd. A producer that
 publishes after the worker announces sleep wakes one worker, so a lone operation
 does not depend on a timer or a configured batch size.
 
-Submission policy is therefore no longer part of the API. The semantic suffixes
+**Starvation risk.** With the default `cpu_batch_interval = 0`, a callback
+that continually posts a successor can keep a single worker busy forever.
+Shared CPU work, due timers and queued I/O may never run, even when each
+callback returns quickly. A loop waiting for a timer or pipe to stop it can
+therefore run indefinitely. To give those sources periodic opportunities
+on either backend, configure the context before starting workers.
+
+```cpp
+bnio::io_context_options options;
+options.platform.cpu_batch_interval = 8;
+bnio::io_context ctx(options);
+```
+
+A positive interval counts consecutive CPU batches per worker. Smaller
+intervals check shared queues more frequently and can cost throughput.
+Large batches, busy timer locks and a full submission queue can still
+delay delivery. There is no wall-clock latency guarantee.
+
+The semantic suffixes
 remain: `async_write()` is write-all, while `async_write_some()` performs one
 write attempt. The same rule applies to TCP, UDP, descriptors, and TLS.
 
