@@ -15,7 +15,22 @@
 #include <utility>
 #include <vector>
 
+#include "../../../src/async_io/cpu_batch.h"
+
 namespace {
+
+TEST(CpuBatchTest, optional_checks_repeat_on_batch_boundaries) {
+  bnio::io_context_options options;
+  EXPECT_EQ(options.platform.cpu_batch_interval, 0U);
+  unsigned n = 0;
+  using bnio::async_io::detail::check_other_sources;
+  EXPECT_FALSE(check_other_sources(0, n));
+  EXPECT_EQ(n, 0U);
+  EXPECT_FALSE(check_other_sources(2, n));
+  EXPECT_TRUE(check_other_sources(2, n));
+  EXPECT_EQ(n, 0U);
+  EXPECT_TRUE(check_other_sources(1, n));
+}
 
 struct counts {
   std::atomic<int> completed{0};

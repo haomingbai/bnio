@@ -37,6 +37,9 @@ struct kqueue_context_options {
 
   /** kevent ident for this context's EVFILT_USER trigger (standalone mode). */
   std::uintptr_t wakeup_ident = 1;
+
+  /** Check other sources every N CPU batches. Zero keeps strict priority. */
+  unsigned cpu_batch_interval = 0;
 };
 
 }  // namespace bnio::async_io::bsd_native

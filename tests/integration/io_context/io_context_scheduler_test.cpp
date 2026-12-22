@@ -106,7 +106,7 @@ TEST(IoContextSchedulerTest, default_context_runs_on_a_different_thread) {
   EXPECT_EQ(state->order[0], 99);
 }
 
-TEST(IoContextSchedulerTest, periodic_checks_progress_during_cpu_chain) {
+void check_cpu_chain(bool periodic) {
   struct marker {
     int& turns;
     int& observed;
@@ -132,6 +132,7 @@ TEST(IoContextSchedulerTest, periodic_checks_progress_during_cpu_chain) {
   ASSERT_EQ(::write(fds[1], "x", 1), 1);
   bnio::io_context_options options;
   options.enable_immediate_io = false;
+  if (periodic) options.platform.cpu_batch_interval = 8;
   bnio::io_context ctx(options);
   auto post = ctx.get_post_scheduler();
   int turns = 0, shared = -1, timer = -1, readable = -1;
@@ -158,10 +159,25 @@ TEST(IoContextSchedulerTest, periodic_checks_progress_during_cpu_chain) {
   ctx.stop();
   ::close(fds[0]);
   ::close(fds[1]);
+  if (!periodic) {
+    EXPECT_EQ(turns, limit);
+    EXPECT_EQ(shared, -2);
+    EXPECT_EQ(timer, limit);
+    EXPECT_EQ(readable, -2);
+    return;
+  }
   EXPECT_GE(shared, 0);
   EXPECT_GE(timer, 0);
   EXPECT_GE(readable, 0);
   EXPECT_LT(turns, limit);
+}
+
+TEST(IoContextSchedulerTest, periodic_checks_progress_during_cpu_chain) {
+  check_cpu_chain(true);
+}
+
+TEST(IoContextSchedulerTest, default_keeps_cpu_priority) {
+  check_cpu_chain(false);
 }
 
 }  // namespace

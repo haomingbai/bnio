@@ -77,6 +77,9 @@ struct io_uring_context_options {
    * descriptor that must stay valid until queue_exit() or destruction.
    */
   int event_fd = -1;
+
+  /** Check other sources every N CPU batches. Zero keeps strict priority. */
+  unsigned cpu_batch_interval = 0;
 };
 
 }  // namespace bnio::async_io::linux_native

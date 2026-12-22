@@ -442,6 +442,7 @@ class BNIO_EXPORT io_uring_context {
   /** Run-loop scheduling budget. */
   struct scheduling_state {
     unsigned local_task_budget = 0;
+    unsigned cpu_batches = 0;
   };
   scheduling_state scheduling_state_;
 };

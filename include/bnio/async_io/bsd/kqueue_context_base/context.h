@@ -280,6 +280,7 @@ class BNIO_EXPORT kqueue_context {
    * so arming them could starve the finish() break condition.
    */
   [[nodiscard]] bool consume_io_tasks() noexcept;
+  void register_batch(kqueue_io_operation_base* operations) noexcept;
 
   /** Adds an I/O operation to the inflight doubly-linked list. */
   void add_inflight(kqueue_io_operation_base& operation) noexcept;
@@ -478,6 +479,7 @@ class BNIO_EXPORT kqueue_context {
   struct scheduling_state {
     /** Remaining local inline-completion budget for this round. */
     unsigned local_task_budget = 0;
+    unsigned cpu_batches = 0;
     /** Monotonic registration sequence; mirrors wait-queue insertion order. */
     std::uint64_t next_registration_sequence = 0;
   };

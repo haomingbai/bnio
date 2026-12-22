@@ -6,6 +6,7 @@
 #include <chrono>
 #include <limits>
 
+#include "../cpu_batch.h"
 #include "../wait_deadline.h"
 #include "kqueue_context_internal.h"
 
@@ -152,8 +153,18 @@ kqueue_context::run_phase kqueue_context::handle_run_ready_tasks() noexcept {
 
   // One CPU batch (local -> shared) per pass bounds this thread's stack use.
   if (run_cpu_batch()) {
+    if (async_io::detail::check_other_sources(options_.cpu_batch_interval,
+                                              scheduling_state_.cpu_batches)) {
+      if (should_finish()) return run_phase::finish_drain;
+      // Check independently so a busy source cannot mask the next one.
+      if (global_state_) execute_tasks(global_state_->pop_cpu_all());
+      if (should_finish()) return run_phase::finish_drain;
+      (void)consume_timeout_operations();
+      (void)consume_io_tasks();
+    }
     return run_phase::run_ready_tasks;
   }
+  scheduling_state_.cpu_batches = 0;
 
   if (consume_timeout_operations()) {
     return run_phase::run_ready_tasks;

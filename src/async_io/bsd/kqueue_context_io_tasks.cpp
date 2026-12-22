@@ -56,15 +56,21 @@ bool kqueue_context::consume_io_tasks() noexcept {
   }
 
   // Local queue first (keeps the operation on the worker that owns the
-  // connection), then the shared queue; stop at the first non-empty source.
+  // connection). With periodic checks also service the shared queue.
   kqueue_io_operation_base* operations = local_state_.pop_io_all();
-  if (operations == nullptr && global_state_ != nullptr) {
-    operations = global_state_->pop_io_all();
+  const bool local = operations != nullptr;
+  if (local) register_batch(operations);
+  if (global_state_ && (!local || options_.cpu_batch_interval)) {
+    if (auto* shared = global_state_->pop_io_all()) {
+      register_batch(shared);
+      return true;
+    }
   }
-  if (operations == nullptr) {
-    return false;
-  }
+  return local;
+}
 
+void kqueue_context::register_batch(
+    kqueue_io_operation_base* operations) noexcept {
   // Publication is LIFO on both queues; restore producer order before
   // registering.
   operations = reverse_io_tasks(operations);
@@ -80,8 +86,6 @@ bool kqueue_context::consume_io_tasks() noexcept {
       local_state_.push_cpu(*operation);
     }
   }
-
-  return true;
 }
 
 bool kqueue_context::prepare_and_register_operation(
