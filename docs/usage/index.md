@@ -705,7 +705,7 @@ Lifecycle and introspection methods:
 | `is_open()` | Always true for the compiled POSIX backend; native backend failure is reported by `run()`, not here. |
 | `run()` | Runs the loop on the calling thread. Empty on a normal run, including one that ends because of a stop; `operation_canceled` when entry is rejected after a stop request (published work is drained first); otherwise the backend entry error. |
 | `request_stop()` | Phase-1 stop request: records the stop and broadcasts the wake channel. Takes no lock, aborts no timer, publishes no stopping state, drains nothing, and waits for nothing. Idempotent and the only context operation valid in an async signal handler. |
-| `stop()` | Phase-1 request plus, when no worker is running, synchronous Phase 2 and an inline shared-queue drain. With workers it returns immediately and is not a barrier. Not async-signal-safe. |
+| `stop()` | Phase-1 request plus, when no worker is running, synchronous Phase 2 and an inline shared-queue drain. With workers it may briefly take the lifecycle lock but never waits for their exit. Not async-signal-safe. |
 | `join()` | Barrier sender: requests stop, drives Phase 2 itself, waits for every `run()` to return, drains the shared queues, and completes with `set_value()`. |
 | `is_in_context()` | Whether the calling thread is running this context. |
 | `is_stopped()` | True immediately after `request_stop()` or `stop()`, or once the Phase-2 transition has begun. |
@@ -724,7 +724,11 @@ observed.
 
 `join()` is the only barrier. It completes Phase 2 itself, waits for all
 workers to exit, and then drains the shared queues; concurrent callers are
-safe and every operation is still delivered exactly once. Do not start a
+safe. It waits for callbacks of accepted work, including batches removed
+by concurrent drains. An opening worker that fails during stop still hands
+off pending work before the last worker exits. Join excludes other join
+receivers and external calls rejected inline. Finish all external calls
+before destroying the context. Rebuild consumers for the new context layout. Do not start a
 `join()` sender on a thread that is running this context, nor from a receiver
 delivered by a stop/join drain: such a call waits for itself and never
 completes.

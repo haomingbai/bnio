@@ -587,6 +587,20 @@ workers and the drain.
 
 ### Shared-queue delivery after stop
 
+A dedicated lifecycle mutex orders worker entry and exit, the active drain
+count and the final join decision. On exit the last worker checks for a stop
+and registers a fallback drain before releasing the mutex. This covers a
+failed ring open during shutdown while preserving the native error. Without
+a stop, an open failure leaves queued work available for retry.
+
+Join drives Phase 2, waits for worker slots to reach zero, and participates
+in the drain. It drops its own drain count before waiting on the condition
+variable for both counts to reach zero. It seals entry under the same lock.
+Later runs return operation_canceled without draining. The lock is released
+for callbacks, native cleanup and queue processing. Requesting stop from a
+signal handler still touches only the request flag and wake channel.
+
+
 `stop()` never abandons work that was published before Phase 2 made the
 stopping state visible, but delivery does not depend on the requester
 waiting for workers. Every drain path first completes Phase 2, then delivers
@@ -656,8 +670,8 @@ case the drain covers.
 The drain never runs inside `submit_lock`. This is deliberate: receiver
 callbacks may re-enter context state — `wake_one_if_all_workers_sleeping()`
 takes `submit_lock`, `start_timer_wait()` takes `timers_.mutex` —
-and holding the lock across `execute()` would self-deadlock. Lock-free
-operation is safe because the publish boundary and exclusive queue pops
+and holding the lock across `execute()` would self-deadlock. Queue
+processing is safe because the publish boundary and exclusive queue pops
 establish what the drain needs:
 
 1. **Publish vs. drain.** `complete_stop()` stores

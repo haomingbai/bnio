@@ -483,7 +483,7 @@ class BNIO_EXPORT io_context {
   void request_stop() noexcept;
 
   /**
-   * Requests stop and returns immediately. With no worker running, this call
+   * Requests stop without waiting for workers to exit. With no worker running, this call
    * also completes Phase 2 (abort pending timers, publish stopping) and
    * delivers published work inline before returning; otherwise an exiting
    * worker or join() completes it. This is not a barrier: use join() to wait
