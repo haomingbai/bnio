@@ -33,6 +33,51 @@ template <typename Predicate>
   return true;
 }
 
+TEST(KqueueSenderTest, retry_rearms_detached_read) {
+  struct retry_read : kqueue_io_operation_base {
+    int fd = -1;
+    int attempts = 0;
+    std::atomic<int> calls{0};
+    void prepare(kqueue_helper& h) noexcept override { h.prep_read(fd); }
+    bool owns_io_step() const noexcept override { return true; }
+    int perform_io() noexcept override {
+      if (++attempts == 1) return -EAGAIN;
+      char byte;
+      return static_cast<int>(::read(fd, &byte, 1));
+    }
+    void complete_submit_error(int error) noexcept override { result = error; }
+    void complete_submit_stopped() noexcept override { result = -ECANCELED; }
+    void execute() noexcept override { ++calls; }
+  };
+  for (int count : {1, 2}) {
+    kqueue_context context;
+    ASSERT_EQ(context.queue_init(), 0);
+    int fds[2];
+    ASSERT_EQ(::pipe(fds), 0);
+    ASSERT_EQ(::fcntl(fds[0], F_SETFL, O_NONBLOCK), 0);
+    ASSERT_EQ(::write(fds[1], "ab", count), count);
+    retry_read ops[2];
+    for (int i = 0; i < count; ++i) {
+      ops[i].fd = fds[0];
+      context.publish_io(ops[i]);
+    }
+    std::thread worker([&] { context.run(); });
+    const bool done = wait_until(
+        [&] { return ops[0].calls.load() + ops[1].calls.load() == count; },
+        std::chrono::seconds(2));
+    context.stop();
+    worker.join();
+    EXPECT_TRUE(done);
+    for (int i = 0; i < count; ++i) {
+      EXPECT_EQ(ops[i].calls.load(), 1);
+      EXPECT_EQ(ops[i].attempts, 2);
+      EXPECT_EQ(ops[i].result, 1);
+    }
+    ::close(fds[0]);
+    ::close(fds[1]);
+  }
+}
+
 TEST(KqueueSenderTest, post_operation_runs_on_context_thread) {
   kqueue_context context;
   EXPECT_EQ(context.queue_init(), 0);
