@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <bexec/bexec.hpp>
 #include <thread>
 
 #include "../../support/io_context/io_context_runtime_test_support.h"
@@ -103,6 +104,64 @@ TEST(IoContextSchedulerTest, default_context_runs_on_a_different_thread) {
   EXPECT_EQ(state->signal, signal_kind::value);
   EXPECT_EQ(state->order.size(), 1);
   EXPECT_EQ(state->order[0], 99);
+}
+
+TEST(IoContextSchedulerTest, periodic_checks_progress_during_cpu_chain) {
+  struct marker {
+    int& turns;
+    int& observed;
+    void set_value(std::error_code ec, unsigned mask = POLLIN) noexcept {
+      observed = !ec && (mask & POLLIN) ? turns : -2;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  struct end {
+    bnio::io_context& ctx;
+    void set_value(std::error_code) noexcept { ctx.stop(); }
+    void set_error(std::exception_ptr) noexcept {
+      ctx.stop();
+      ADD_FAILURE();
+    }
+    void set_stopped() noexcept {
+      ctx.stop();
+      ADD_FAILURE();
+    }
+  };
+  int fds[2];
+  ASSERT_EQ(::pipe(fds), 0);
+  ASSERT_EQ(::write(fds[1], "x", 1), 1);
+  bnio::io_context_options options;
+  options.enable_immediate_io = false;
+  bnio::io_context ctx(options);
+  auto post = ctx.get_post_scheduler();
+  int turns = 0, shared = -1, timer = -1, readable = -1;
+  constexpr int limit = 10000;
+  bnio::steady_timer due(ctx);
+  auto wait = due.async_wait().connect(marker{turns, timer});
+  auto deferred =
+      ctx.get_defer_scheduler().schedule().connect(marker{turns, shared});
+  auto poll = bnio::async_poll(post, bnio::async_io::descriptor_view(fds[0]),
+                               unsigned(POLLIN))
+                  .connect(marker{turns, readable});
+  auto chain = bexec::connect(
+      bexec::repeat_until([&] { return post.schedule(); },
+                          [&] {
+                            if (++turns == 1) deferred.start();
+                            return turns == limit ||
+                                   (shared >= 0 && timer >= 0 && readable >= 0);
+                          }),
+      end{ctx});
+  wait.start();
+  poll.start();
+  bexec::start(chain);
+  EXPECT_FALSE(ctx.run());
+  ctx.stop();
+  ::close(fds[0]);
+  ::close(fds[1]);
+  EXPECT_GE(shared, 0);
+  EXPECT_GE(timer, 0);
+  EXPECT_GE(readable, 0);
+  EXPECT_LT(turns, limit);
 }
 
 }  // namespace
