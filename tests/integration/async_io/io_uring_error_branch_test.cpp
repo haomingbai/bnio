@@ -336,6 +336,34 @@ bool timer_stub_fetch(void* heap, time_point& deadline,
   return true;
 }
 
+TEST(IoUringErrorBranchTest, failed_final_timer_fetch_rechecks_without_post) {
+  io_uring_task_queue_state tasks;
+  io_uring_context context;
+  if (!queue_init_shared_or_skip(context, tasks)) GTEST_SKIP();
+  struct probe {
+    io_uring_context& worker;
+    unsigned waiting_checks = 0;
+    std::atomic<bool> retried{false};
+  } state{context};
+  tasks.timeout_heap = &state;
+  tasks.try_fetch_timeout_operations =
+      [](void* data, time_point& deadline,
+         io_uring_operation_base*& ops) noexcept {
+        auto& p = *static_cast<probe*>(data);
+        deadline = time_point::max();
+        ops = nullptr;
+        // The sleep handshake polls once before selecting its final deadline.
+        if (p.waiting_checks == 2) p.retried = true;
+        if (p.worker.is_waiting() && ++p.waiting_checks == 2) return false;
+        return true;
+      };
+  std::thread worker([&] { context.run(); });
+  const bool retried = wait_until([&] { return state.retried.load(); });
+  context.stop();
+  worker.join();
+  EXPECT_TRUE(retried);
+}
+
 // With a configured timer heap whose nearest deadline expires, the
 // worker blocks in the bounded wait, wakes on -ETIME, and the due
 // operation fetched after the timeout is delivered on the next pass.
