@@ -655,7 +655,7 @@ case the drain covers.
 
 The drain never runs inside `submit_lock`. This is deliberate: receiver
 callbacks may re-enter context state — `wake_one_if_all_workers_sleeping()`
-takes `submit_lock`, `queue_timer_completion()` takes `timers_.mutex` —
+takes `submit_lock`, `start_timer_wait()` takes `timers_.mutex` —
 and holding the lock across `execute()` would self-deadlock. Lock-free
 operation is safe because the publish boundary and exclusive queue pops
 establish what the drain needs:

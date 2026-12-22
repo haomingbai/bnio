@@ -141,6 +141,13 @@ Rules that follow from the table:
   still updates the saved expiry), `expiry()` returns the saved expiry, and
   `async_wait()` completes inline with `set_value(operation_canceled)` — or
   `set_stopped()` when the receiver's stop token is already cancelled.
+- A timer constructed after Phase 2 begins keeps its expiry and remains
+  unregistered. A Phase-1 request alone still allows registration. A wait
+  uses the timer object's registration at `start()`, including a replacement
+  assigned after `connect()`. Keep that object alive and serialize moving,
+  reassigning and destroying it with wait registration. A move cancels
+  previously submitted waits. A positive `has_context()` observation does
+  not reserve a registration across a concurrent stop.
 - Already-completed results are delivered unchanged: work whose result exists
   before a stop is not fabricated as cancelled.
 - Queued I/O that has not reached the kernel is aborted by a stop and completes

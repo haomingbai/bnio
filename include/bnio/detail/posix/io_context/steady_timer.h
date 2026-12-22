@@ -20,7 +20,8 @@ namespace bnio {
  * io_context-bound steady-clock timer.
  *
  * Concurrent operations that mutate the same timer must be externally
- * serialized.
+ * serialized. Keep the timer alive through wait registration in start(),
+ * serializing moves, reassignment and destruction with registration.
  */
 class BNIO_EXPORT steady_timer {
  public:
@@ -75,20 +76,20 @@ class BNIO_EXPORT steady_timer {
   steady_timer& operator=(const steady_timer&) = delete;
 
   /**
-   * Moves timer registration and pending wait state.
+   * Re-registers the timer and cancels pending waits on the source.
    */
   steady_timer(steady_timer&& other) noexcept;
 
   /**
-   * Moves timer registration and pending wait state.
+   * Re-registers the timer and cancels pending waits on the source.
    */
   steady_timer& operator=(steady_timer&& other) noexcept;
 
   /**
    * Returns the owning context.
    *
-   * @pre has_context(), i.e. the timer is registered. A moved-from timer,
-   * or one unregistered by io_context::stop(), yields an empty reference.
+   * @pre has_context(), i.e. the timer is registered. The caller must
+   * ensure registration remains valid while obtaining the reference.
    */
   [[nodiscard]] io_context& context() noexcept { return *timer_.owner(); }
 

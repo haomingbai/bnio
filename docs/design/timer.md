@@ -71,7 +71,7 @@ allocation or separate registry is needed.
 
 ## Active and Inactive State
 
-A registered slot has one of these states:
+A slot has one of these states:
 
 | State | `context` | `active` | Container |
 |---|---:|---:|---|
@@ -118,10 +118,27 @@ same object, as documented on the public type.
 
 ## Waiting
 
-Starting a timer wait has two paths:
+A sender and its connected operation borrow the timer object. Keep it alive
+through registration in `start()`. Serialize moves, reassignment and destruction
+with that step. Rebinding before start selects the new registration. Moving
+from the object leaves the original wait with no owner. Once admitted, a
+pending wait is canceled by a move or destruction as before.
+
+The owner is an acquire/release snapshot. It selects the timer mutex and
+does not pin the context. Detachment publishes null after the final slot
+access. Atomic clock ticks allow reading the saved expiry after detachment.
+The context must outlive calls using it.
+
+Registration and wait admission check `life_state == none` under the timer
+mutex. Phase 1 leaves admission open. Phase 2 takes the same lock to scan,
+so every accepted wait is visible to the scan or already has a result.
+Construction during or after Phase 2 keeps the expiry without registering.
+The token is sampled once before locking.
 
 ```text
 lock timer mutex
+  owner changed or admission closed -> reject and deliver inline after unlock
+  token canceled -> stage stopped
   timer inactive -> add this operation to the timer-ready list
 
   timer active   -> insert operation at submitted head
@@ -284,25 +301,10 @@ observation point where the abort happened.
 
 ## Unregistered Slots (`context == nullptr`)
 
-Two ordinary operations unregister a timer slot without any way for the
-caller to observe it atomically:
-
-- **Move semantics.** `steady_timer(steady_timer&&)` /
-  `operator=(steady_timer&&)` route through `transfer_from()`, which calls
-  `unregister_timer_locked()` on the source. A moved-from timer therefore
-  has `context == nullptr`, and the public type's contract (external
-  serialization of same-timer mutations only) promises nothing that would
-  make post-move object-API calls invalid.
-- **Context stop.** Phase 2 (`complete_stop()`) calls
-  `abort_pending_timer_waits()`, which clears every slot's `context`
-  pointer. The abort runs before `stopping` is published, and Phase 2 is
-  driven by whichever of `join()`, `stop()`'s no-worker fallback, a
-  rejected `run()` entry, or a worker gets there first; `request_stop()`
-  alone never aborts timers. The timer header's concurrency contract
-  ("concurrent operations that mutate the same timer must be externally
-  serialized") does not require synchronization with `stop()`. A timer
-  surviving across the transition is therefore an ordinary, non-UB
-  state.
+Moving from a timer or completing Phase 2 detaches the slot. Constructing
+a timer after admission closes also yields an unregistered object. A caller
+may use the timer APIs concurrently with context stop. `has_context()` only
+describes one instant. Ensure registration remains valid for `context()`.
 
 Because the state is reachable without a defect, the guards live inside
 the object APIs rather than in a caller obligation to re-register:
@@ -313,14 +315,14 @@ the object APIs rather than in a caller obligation to re-register:
 | `expires_at()` / `expires_after()` | write `timer_.expiry` through, return `0` | There is no heap/list membership to reschedule and no submitted waits to cancel; the write preserves the "expiry() observes the last set value" rule. |
 | `cancel()` | returns `0` | No context holds submitted waits for the slot. |
 | `has_context()` | returns `false` | Lets callers branch without the `context()` precondition. |
-| `context()` | empty reference (documented precondition) | Signature kept unchanged to avoid a source-breaking change; `has_context()` is the safe probe. |
+| `context()` | requires a registered slot | Signature kept unchanged to avoid a source-breaking change; `has_context()` is the safe probe. |
 
 `async_wait()` on an unregistered slot delivers **inline** from
 `start()`, never through `timers_.ready`:
 
 - The ready list is drained by workers of the owning context (passive
-  timer fetch) or by a stop-drain thread after Phase 2. A wait whose
-  `timer_context_` is null has no owner that will ever drain on its
+  timer fetch) or by a stop-drain thread after Phase 2. A wait rejected at
+  startup has no owner that will ever drain on its
   behalf; staging a completion there would strand the operation forever.
 - The delivery channel follows the same arbitration as the staged path:
   a receiver stop token already cancelled at `start()` wins with
