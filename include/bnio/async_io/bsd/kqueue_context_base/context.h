@@ -480,7 +480,7 @@ class BNIO_EXPORT kqueue_context {
     /** Remaining local inline-completion budget for this round. */
     unsigned local_task_budget = 0;
     unsigned cpu_batches = 0;
-    /** Monotonic registration sequence; mirrors wait-queue insertion order. */
+    /** Assigned during initial preparation, unchanged by a retry. */
     std::uint64_t next_registration_sequence = 0;
   };
 

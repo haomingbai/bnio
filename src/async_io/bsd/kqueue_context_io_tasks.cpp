@@ -8,10 +8,10 @@
 
 #include <bnio/async_io/bsd/kqueue_context.h>
 
+#include <cassert>
 #include <cerrno>
 
 #include "kqueue_context_internal.h"
-#include "queue_tail.h"
 
 namespace bnio::async_io::bsd_native {
 namespace {
@@ -150,15 +150,14 @@ int kqueue_context::prepare_io(kqueue_io_operation_base& operation) noexcept {
 
 kqueue_registration_state* kqueue_context::find_queue_tail(
     std::uintptr_t ident, std::int16_t filter) const noexcept {
-  // Linear scan of inflight operations. The queue tail is the registered node
-  // whose wait_next is null; the head is always armed, so a length-1 queue
-  // reports its head as the tail.
+  // Inflight membership alone is insufficient. The operation retrying its
+  // I/O is still on this list even though its fired node has been unlinked.
   for (kqueue_io_operation_base* op = inflight_io_head_; op != nullptr;
        op = op->io_next) {
     for (std::uint8_t index = 0; index < op->registration_count; ++index) {
       kqueue_registration_state& node = op->registrations[index];
       if (node.operation != nullptr && node.ident == ident &&
-          node.filter == filter && is_queue_tail(node)) {
+          node.filter == filter && node.is_queue_tail()) {
         return &node;
       }
     }
@@ -168,15 +167,12 @@ kqueue_registration_state* kqueue_context::find_queue_tail(
 
 int kqueue_context::append_node(kqueue_registration_state& node) noexcept {
   kqueue_registration_state* tail = find_queue_tail(node.ident, node.filter);
+  assert(tail != &node);
   if (tail == nullptr) {
     // Empty queue: this node becomes the armed head.
     node.wait_prev = nullptr;
     node.wait_next = nullptr;
-    const int arm_result = arm_registration(node);
-    if (arm_result < 0) {
-      return arm_result;
-    }
-    return 0;
+    return arm_registration(node);
   }
   // A waiter is already armed for this (ident, filter); queue behind it.
   tail->wait_next = &node;

@@ -42,9 +42,9 @@ enum class kqueue_task : std::uint8_t {
 };
 
 /**
- * Per-(ident, filter) registration state for one kevent; an operation owns
- * up to two (READ + WRITE for poll), each linked into exactly one
- * (ident, filter) wait queue.
+ * Each operation owns up to two nodes (READ and WRITE for poll). A node
+ * belongs to at most one (ident, filter) queue. A fired node is detached
+ * while its operation performs I/O and decides whether to retry.
  */
 struct kqueue_registration_state {
   /** Back-pointer to the owning operation; also the kevent udata value. */
@@ -65,13 +65,19 @@ struct kqueue_registration_state {
   /** Whether this node currently owns an armed kevent in the kernel. */
   bool armed = false;
 
-  /** Monotonic allocation order; mirrors wait-queue insertion order. */
+  /** Initial preparation order. Retrying can move this node to the tail. */
   std::uint64_t sequence = 0;
 
   /** Intrusive wait-queue links for the (ident, filter) list. */
   kqueue_registration_state* wait_next = nullptr;
   /** Reverse link paired with wait_next for the (ident, filter) list. */
   kqueue_registration_state* wait_prev = nullptr;
+
+  /** A singleton is armed, a longer queue's tail has a predecessor.
+   *  A detached node also has no successor but satisfies neither test. */
+  [[nodiscard]] constexpr bool is_queue_tail() const noexcept {
+    return wait_next == nullptr && (armed || wait_prev != nullptr);
+  }
 };
 
 /** Per-worker local CPU and I/O queues, and wake channel.

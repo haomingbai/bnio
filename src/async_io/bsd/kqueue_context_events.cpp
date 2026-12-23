@@ -95,12 +95,11 @@ bool kqueue_context::perform_io_step(kqueue_io_operation_base& operation,
   // Native I/O step; false means re-armed after EAGAIN and still inflight.
   operation.result =
       operation.owns_io_step() ? operation.perform_io() : -EOPNOTSUPP;
-  if (operation.result == -EAGAIN || operation.result == -EWOULDBLOCK) {
-    if (try_rearm_operation(operation, node)) {
-      return false;  // re-armed; keep inflight
-    }
+  if (operation.result != -EAGAIN && operation.result != -EWOULDBLOCK) {
+    return true;
   }
-  return true;
+  // A failed re-arm completes with the registration error.
+  return !try_rearm_operation(operation, node);
 }
 
 bool kqueue_context::dispatch_write_result(
@@ -208,6 +207,8 @@ bool kqueue_context::process_event(const bnio::base::event& event,
   }
   node->armed = false;
 
+  // Give the next waiter its turn before attempting I/O. If readiness
+  // was stale, this node must rejoin behind that waiter.
   arm_queue_head(unlink_node(*node));
 
   operation->flags = event.flags();
