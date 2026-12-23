@@ -4,6 +4,8 @@
 
 #include <bnio/async_io/bsd/kqueue_context.h>
 
+#include "../execute_tasks.h"
+
 namespace bnio::async_io::bsd_native {
 
 inline void kqueue_context::operation_queue::push(
@@ -29,14 +31,7 @@ kqueue_context::operation_queue::pop_all() noexcept {
   return operations;
 }
 
-inline void execute_tasks(kqueue_operation_base* tasks) noexcept {
-  while (tasks != nullptr) {
-    kqueue_operation_base* operation = tasks;
-    tasks = tasks->next;
-    operation->next = nullptr;
-    operation->execute();
-  }
-}
+using async_io::detail::execute_tasks;
 
 }  // namespace bnio::async_io::bsd_native
 

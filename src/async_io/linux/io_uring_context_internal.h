@@ -4,6 +4,8 @@
 
 #include <bnio/async_io/linux/io_uring_context.h>
 
+#include "../execute_tasks.h"
+
 namespace bnio::async_io::linux_native {
 
 inline void io_uring_context::operation_queue::push(
@@ -29,14 +31,7 @@ io_uring_context::operation_queue::pop_all() noexcept {
   return operations;
 }
 
-inline void execute_tasks(io_uring_operation_base* tasks) noexcept {
-  while (tasks != nullptr) {
-    io_uring_operation_base* operation = tasks;
-    tasks = tasks->next;
-    operation->next = nullptr;
-    operation->execute();
-  }
-}
+using async_io::detail::execute_tasks;
 
 struct io_uring_context::cqe_data {
   void* user_data = nullptr;

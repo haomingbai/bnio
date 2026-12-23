@@ -70,11 +70,7 @@ io_uring_operation_base* io_uring_context::fetch_cpu_task() noexcept {
 }
 
 bool io_uring_context::run_cpu_batch() noexcept {
-  if (io_uring_operation_base* operations = fetch_cpu_task()) {
-    execute_tasks(operations);
-    return true;
-  }
-  return false;
+  return execute_tasks(fetch_cpu_task());
 }
 
 void io_uring_context::unregister_local_state() noexcept {

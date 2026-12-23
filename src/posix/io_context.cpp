@@ -4,12 +4,13 @@
  */
 
 #include <bnio/async_io/stop_transition.h>
-#include <bnio/detail/error_code.h>
 #include <bnio/io_context.h>
 
 #include <atomic>
-#include <cerrno>
 #include <mutex>
+#include <utility>
+
+#include "../async_io/execute_tasks.h"
 
 namespace bnio {
 
@@ -73,15 +74,18 @@ bool io_context::can_start_run() const noexcept {
          accepts_shared_work();
 }
 
-void io_context::run_registered_drain(
+void io_context::drain_without_worker_slot(
     std::unique_lock<std::mutex>& lock) noexcept {
-  // A popped batch is invisible to other drainers until all its receivers
-  // return. Register before unlocking, including for a last-worker handoff.
+  // An empty queue cannot tell join() whether another drainer still owns
+  // a batch. Register while the caller's zero-worker observation is current.
+  // Receivers may re-enter stop(), so all callbacks run outside this lock.
   ++shutdown_.drains;
   lock.unlock();
   drain_shared_queues_for_stop();
   lock.lock();
   --shutdown_.drains;
+  // Keep the lock through notification. The last joiner may observe
+  // quiescence as soon as we unlock.
   shutdown_.changed.notify_all();
 }
 
@@ -91,10 +95,10 @@ void io_context::release_worker_slot() noexcept {
       1) {
     return;
   }
-  // stop() either saw a worker and relies on this handoff, or sees zero
-  // under the same lock and drains itself. Include failed native opens.
+  // The last slot and its fallback drain are exchanged under one lock.
+  // This also covers a failed open, where native finish() never ran.
   if (is_stopped()) {
-    run_registered_drain(lock);
+    drain_without_worker_slot(lock);
   } else {
     shutdown_.changed.notify_all();
   }
@@ -103,6 +107,8 @@ void io_context::release_worker_slot() noexcept {
 std::error_code io_context::run() noexcept {
   {
     std::lock_guard lock(shutdown_.mutex);
+    // Once a joiner has observed both counts at zero, no later run may
+    // acquire a slot, even to drain an already stopped context.
     if (shutdown_.sealed) {
       return std::make_error_code(std::errc::operation_canceled);
     }
@@ -123,45 +129,34 @@ std::error_code io_context::run() noexcept {
 }
 
 std::error_code io_context::run_native_loop() noexcept {
-  // Bind the native context before any check; its lifetime ends here, before
-  // release_worker_slot(), so teardown never overlaps a zero worker count.
-  std::error_code result = bnio::detail::empty_error_code;
-  {
-    detail::native_context ctx(native_options_);
-    ctx.set_global_state(&global_state_);
+  // Destroy the native context (including queue_exit) before run() releases
+  // its worker slot. An open failure keeps the existing ENOMEM mapping.
+  detail::native_context ctx(native_options_);
+  ctx.set_global_state(&global_state_);
+  if (!ctx.is_open()) {
+    return std::make_error_code(std::errc::not_enough_memory);
+  }
+  if (!can_start_run()) {
+    // A stop raced the open. No native loop will take the queued work.
+    drain_shared_queues_for_stop();
+    (void)ctx.stop();
+    return std::make_error_code(std::errc::operation_canceled);
+  }
 
-    if (!ctx.is_open()) {
-      result = std::error_code(ENOMEM, std::generic_category());
-    } else if (!can_start_run()) {
-      // Stop requested between the initial checks and the native open; the
-      // native loop will not run, so complete Phase 2 and drain here.
-      drain_shared_queues_for_stop();
-      (void)ctx.stop();
-      result = std::make_error_code(std::errc::operation_canceled);
-    } else {
-      io_context* previous_context = current_context_;
-      detail::native_context* previous_worker_native = current_worker_native_;
-      current_context_ = this;
-      current_worker_native_ = &ctx;
-      ctx.run();
-      // Restore both thread-local fast paths so a nested run() does not leave
-      // them pointing at this destroyed context.
-      current_worker_native_ = previous_worker_native;
-      current_context_ = previous_context;
-      // A failed native enter happened before any worker started; report
-      // it instead of success for a loop that never ran.
-      result = std::error_code(-ctx.enter_run_error(), std::generic_category());
-    }
-  }  // native context (and its queue_exit teardown) completes here
-
-  return result;
+  // Nested run() temporarily replaces both thread-local publication paths.
+  auto* previous_context = std::exchange(current_context_, this);
+  auto* previous_worker = std::exchange(current_worker_native_, &ctx);
+  ctx.run();
+  current_worker_native_ = previous_worker;
+  current_context_ = previous_context;
+  return std::error_code(-ctx.enter_run_error(), std::generic_category());
 }
 
 int io_context::stop() noexcept {
   request_stop();
   std::unique_lock lock(shutdown_.mutex);
   if (!shutdown_.sealed && global_state_.running_workers.load() == 0) {
-    run_registered_drain(lock);
+    drain_without_worker_slot(lock);
   }
   return 0;
 }
@@ -221,8 +216,8 @@ void io_context::complete_stop_thunk(void* state) noexcept {
 }
 
 void io_context::join_internal() noexcept {
-  // Join drives Phase 2 itself rather than waiting for another caller to
-  // publish stopping.
+  // Closing shared admission is independent of waiting for callbacks.
+  // Drive it here even when the context has never had a worker.
   request_stop();
   complete_stop();
 
@@ -234,7 +229,7 @@ void io_context::join_internal() noexcept {
   if (shutdown_.sealed) {
     return;
   }
-  run_registered_drain(lock);
+  drain_without_worker_slot(lock);
 
   // Never count ourselves while waiting for another join. A late run can
   // enter during the drain, so recheck both counts before closing entry.
@@ -243,49 +238,35 @@ void io_context::join_internal() noexcept {
   shutdown_.sealed = true;
 }
 
+bool io_context::drain_ready_timers() noexcept {
+  detail::timer_operation_base* ready;
+  {
+    std::lock_guard lock(timers_.mutex);
+    ready = std::exchange(timers_.ready, nullptr);
+  }
+  if (ready == nullptr) return false;
+
+  // Phase 2 only cancels pending waits. Each ready wait retains the result
+  // selected when it was staged, including a prior value or token stop.
+  do {
+    auto* current = ready;
+    ready = std::exchange(current->timer_next_, nullptr);
+    current->execute();
+  } while (ready != nullptr);
+  return true;
+}
+
 void io_context::drain_shared_queues_for_stop() noexcept {
-  // Every drain path must run after Phase 2: timer waits are aborted and
-  // stopping is published, so no worker is still consuming and no publish can
-  // land from here on.
+  // Phase 2 closes shared admission. Workers may still finish alongside us.
+  // Each pop transfers exclusive ownership, and no queue lock spans a call
+  // into user code. Scan all sources even when the first one had work.
   complete_stop();
-  // Draining may race another drain (stop fallback, an early-exiting run(),
-  // or join), but every queue pop is exclusive: each operation is delivered
-  // exactly once. Pop without submit_lock (callbacks may lock); publishes
-  // racing the stop state either landed before the publish or complete inline.
-  bool had_work = true;
-  while (had_work) {
-    had_work = false;
-
-    // Every queued operation must reach execute(): CPU work and staged timer
-    // waits deliver operation_canceled, while I/O arbitrates on the receiver
-    // stop token (set_stopped on a cancelled token, else operation_canceled);
-    // no SQE or kevent is submitted.
-    detail::native_operation_base* cpu = global_state_.pop_cpu_all();
-    while (cpu != nullptr) {
-      detail::native_operation_base* next = cpu->next;
-      cpu->next = nullptr;
-      had_work = true;
-      cpu->execute();
-      cpu = next;
-    }
-
-    if (global_state_.drain_io_stopped()) {
-      had_work = true;
-    }
-
-    detail::timer_operation_base* ready = nullptr;
-    {
-      std::lock_guard context_lock(timers_.mutex);
-      ready = timers_.ready;
-      timers_.ready = nullptr;
-    }
-    while (ready != nullptr) {
-      detail::timer_operation_base* next = ready->timer_next_;
-      ready->timer_next_ = nullptr;
-      had_work = true;
-      ready->execute();
-      ready = next;
-    }
+  for (;;) {
+    const bool cpu =
+        async_io::detail::execute_tasks(global_state_.pop_cpu_all());
+    const bool io = global_state_.drain_io_stopped();
+    const bool timers = drain_ready_timers();
+    if (!cpu && !io && !timers) return;
   }
 }
 

@@ -77,11 +77,7 @@ kqueue_operation_base* kqueue_context::fetch_cpu_task() noexcept {
 }
 
 bool kqueue_context::run_cpu_batch() noexcept {
-  if (kqueue_operation_base* operations = fetch_cpu_task()) {
-    execute_tasks(operations);
-    return true;
-  }
-  return false;
+  return execute_tasks(fetch_cpu_task());
 }
 
 void kqueue_context::unregister_local_state() noexcept {

@@ -799,7 +799,7 @@ class BNIO_EXPORT io_context {
            static_cast<int>(async_io::stop_transition::none);
   }
 
-  /** Decrements the running worker count on every run() return path. */
+  /** Releases a counted run, handing off the last slot during shutdown. */
   void release_worker_slot() noexcept;
 
   /** Builds, binds, and blocks in one worker's native run loop. */
@@ -886,8 +886,7 @@ class BNIO_EXPORT io_context {
    */
   void abort_pending_timer_waits() noexcept;
 
-  /** Drives Phase 2, waits for every worker, then drains shared work no worker
-   *  consumed. */
+  /** Seals worker entry once all workers and fallback drains have finished. */
   void join_internal() noexcept;
 
   /**
@@ -896,6 +895,9 @@ class BNIO_EXPORT io_context {
    * exactly once.
    */
   void drain_shared_queues_for_stop() noexcept;
+
+  /** Takes one ready list under the timer mutex and delivers it outside. */
+  bool drain_ready_timers() noexcept;
 
   /**
    * Phase 2 of the two-phase stop, idempotent. The life_state CAS winner
@@ -929,11 +931,14 @@ class BNIO_EXPORT io_context {
   struct shutdown_state {
     std::mutex mutex;
     std::condition_variable changed;
+    // A worker's slot covers native teardown and any drain before exit.
+    // Only drains with no such slot need their own count.
     std::size_t drains = 0;
-    bool sealed = false;
+    bool sealed = false;  // The first completed barrier closes run entry.
   } shutdown_;
 
-  void run_registered_drain(std::unique_lock<std::mutex>& lock) noexcept;
+  /** Requires shutdown_.mutex on entry and returns with it held. */
+  void drain_without_worker_slot(std::unique_lock<std::mutex>& lock) noexcept;
 
   detail::native_task_queue_state global_state_;
   platform_io_context_options native_options_;
