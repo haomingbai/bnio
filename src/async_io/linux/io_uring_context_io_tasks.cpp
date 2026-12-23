@@ -45,7 +45,7 @@ bool io_uring_context::consume_io_tasks() noexcept {
   // Teardown guard: while stopping or closing, abort instead of preparing —
   // the ring is going away and the completion contract requires the stop
   // channel, not a submit error. Implements stop()'s queued-work rule.
-  if (stop_requested() || closing_requested()) {
+  if (stop_requested() || global_state_->closing_requested()) {
     bool found = false;
     if (pending_io_retry_ != nullptr) {
       found = true;

@@ -262,13 +262,10 @@ class BNIO_EXPORT io_uring_context {
   /** Signals the eventfd used by posted work and stop requests. */
   [[nodiscard]] int signal_eventfd() noexcept;
 
-  /** Drains pending eventfd notifications. */
-  void drain_eventfd() noexcept;
-
   /**
-   * Arms the IORING_POLL_ADD for fd; -EAGAIN is re-armed on the next pass.
-   * pending_flag is set while armed, cleared when the CQE is collected.
-   * Returns 1 when armed or already pending, 0 when stopping (do not block
+   * Submits IORING_POLL_ADD for fd. Under SQPOLL the kernel may install
+   * the poll later. pending_flag covers submission through CQE collection.
+   * Returns 1 when submitted or already pending, 0 when stopping (do not block
    * without an independent wake source), or a negative errno (-EINVAL closed,
    * others fatal for the channel).
    */
@@ -321,10 +318,6 @@ class BNIO_EXPORT io_uring_context {
    */
   [[nodiscard]] run_phase prepare_wait_timeout(
       __kernel_timespec& timeout, __kernel_timespec*& timeout_pointer) noexcept;
-
-  /** Returns whether the shared state has published the terminal stopping
-   *  phase. The transient aborting phase is not a terminal state. */
-  [[nodiscard]] bool closing_requested() const noexcept;
 
   /** Completes a pending phase-2 stop transition through the shared thunk:
    *  abort timers, publish stopping, broadcast. Idempotent; no-op unless a

@@ -293,7 +293,7 @@ bool io_uring_context::collect_pending_work() noexcept {
 
 io_uring_context::run_phase
 io_uring_context::rearm_wake_polls_for_wait() noexcept {
-  // Arms both wake polls; 1 = armed, 0 = stopping, <0 = submit failure.
+  // 1 = submitted (possibly still in the SQ), 0 = stopping, <0 = failure.
   const int poll_result =
       arm_wake_poll(global_state_->wake_channel_.read_fd(), eventfd_user_data(),
                     poll_state_.eventfd_poll_pending);
@@ -357,11 +357,6 @@ io_uring_context::run_phase io_uring_context::prepare_wait_timeout(
   return run_phase::wait_for_work;
 }
 
-bool io_uring_context::closing_requested() const noexcept {
-  return global_state_->life_state.load(std::memory_order_acquire) ==
-         static_cast<int>(stop_transition::stopping);
-}
-
 void io_uring_context::complete_pending_stop() noexcept {
   if (global_state_ == nullptr) {
     return;
@@ -369,8 +364,7 @@ void io_uring_context::complete_pending_stop() noexcept {
   if (global_state_->stop_requested.load(std::memory_order_acquire) == 0) {
     return;
   }
-  if (global_state_->life_state.load(std::memory_order_acquire) ==
-      static_cast<int>(stop_transition::stopping)) {
+  if (global_state_->closing_requested()) {
     return;
   }
   if (global_state_->complete_stop != nullptr) {
@@ -388,7 +382,7 @@ bool io_uring_context::should_finish() noexcept {
   // complete the pending transition first. A normal stop() waits for every
   // inflight I/O to produce its CQE, so finish() cannot race them.
   complete_pending_stop();
-  if (closing_requested()) {
+  if (global_state_->closing_requested()) {
     return true;
   }
   if (stop_requested()) {

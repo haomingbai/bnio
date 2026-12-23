@@ -61,18 +61,17 @@ struct io_uring_context::cqe_collector {
 
     switch (context.classify_cqe_user_data(data.user_data)) {
       case cqe_user_data_kind::eventfd:
-        // Self-pipe: drain and re-arm; failures are ignored here because
-        // wait_for_io_work() owns the retry/fatal policy.
         context.poll_state_.eventfd_poll_pending = false;
-        context.drain_eventfd();
+        if (!context.global_state_->drain_shared_wake()) return;
+        // Submit outside submit_lock. The pre-wait check handles failures
+        // for both the shared poll and the directed poll below.
         (void)context.arm_wake_poll(
             context.global_state_->wake_channel_.read_fd(), eventfd_user_data(),
             context.poll_state_.eventfd_poll_pending);
         return;
 
       case cqe_user_data_kind::local_eventfd:
-        // Directed wake: drain and re-arm this worker's channel; failures
-        // follow the shared-channel policy above.
+        // Only this worker can consume its directed notifications.
         context.poll_state_.local_eventfd_poll_pending = false;
         (void)context.local_state_.wake_channel_.drain();
         (void)context.arm_wake_poll(

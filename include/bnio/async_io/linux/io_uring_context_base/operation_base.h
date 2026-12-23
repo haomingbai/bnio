@@ -122,9 +122,19 @@ struct BNIO_EXPORT io_uring_task_queue_state {
    *  @return false if none. */
   [[nodiscard]] bool wake_one_sleeping() noexcept;
 
-  /** Wakes every sleeping worker with one shared eventfd write; each
-   *  already-armed IORING_POLL_ADD receives its own completion. */
+  /** Publishes one shared wake. After stopping the counter stays readable
+   *  even for a poll that the kernel has not installed yet. */
   void wake_all_sleeping() noexcept;
+
+  /** True only once the terminal state has been published. */
+  [[nodiscard]] bool closing_requested() const noexcept {
+    return life_state.load(std::memory_order_acquire) ==
+           static_cast<int>(stop_transition::stopping);
+  }
+
+  /** Drains a shared notification. False leaves the terminal wake intact
+   *  and tells the calling worker to retire its one-shot poll. */
+  [[nodiscard]] bool drain_shared_wake() noexcept;
 
   /** Head of the shared MPSC CPU task queue. */
   std::atomic<io_uring_operation_base*> cpu_head{nullptr};
@@ -172,15 +182,12 @@ struct BNIO_EXPORT io_uring_task_queue_state {
    *  the ordinary poll with a bounded retry on contention. */
   try_fetch_timeout_fn fetch_before_wait = nullptr;
 
-  /** Shared wake channel owned by io_context: one write from
-   *  wake_all_sleeping() fans out to every already-armed poll. Normal wakeups
-   *  use a per-worker channel (see wake_one_sleeping()). */
+  /** Shared eventfd owned by io_context. All rings observe the same counter.
+   *  Normal directed wakes use a per-worker channel (wake_one_sleeping). */
   bnio::base::wake_channel wake_channel_;
 
-  /** Serializes the Phase-2 stopping publication against publish_*: work
-   *  that saw life_state none is drained by the last worker's finish();
-   *  work that sees aborting or stopping never enqueues into a queue that may
-   *  no longer be drained. request_stop() does not take it. */
+  /** Orders the stopping publication after accepted submissions and the
+   *  last shared wake drain. request_stop() does not take this lock. */
   std::mutex submit_lock;
 };
 

@@ -127,8 +127,14 @@ int io_uring_context::signal_eventfd() noexcept {
   return global_state_->wake_channel_.wake();
 }
 
-void io_uring_context::drain_eventfd() noexcept {
-  (void)global_state_->wake_channel_.drain();
+bool io_uring_task_queue_state::drain_shared_wake() noexcept {
+  // A peer can be asleep while its SQPOLL thread still owes the POLL_ADD.
+  // Order the read itself against complete_stop(): either it finishes before
+  // stopping is published, or the final write stays visible to late polls.
+  std::lock_guard guard(submit_lock);
+  if (closing_requested()) return false;
+  (void)wake_channel_.drain();
+  return true;
 }
 
 int io_uring_context::arm_wake_poll(int fd, void* user_data,

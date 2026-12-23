@@ -49,6 +49,26 @@ TEST(IoUringOperationTraitsTest, shared_task_queue_separates_cpu_and_io) {
       static_cast<int>(bnio::async_io::linux_native::stop_transition::none));
 }
 
+TEST(IoUringOperationTraitsTest, only_stopping_preserves_the_shared_wake) {
+  using namespace bnio::async_io::linux_native;
+  io_uring_task_queue_state state;
+  ASSERT_EQ(state.wake_channel_.open(), 0);
+  pollfd wake{state.wake_channel_.read_fd(), POLLIN, 0};
+  for (auto phase : {stop_transition::none, stop_transition::aborting}) {
+    state.life_state = static_cast<int>(phase);
+    state.wake_all_sleeping();
+    EXPECT_TRUE(state.drain_shared_wake());
+    EXPECT_EQ(::poll(&wake, 1, 0), 0);
+  }
+
+  state.life_state = static_cast<int>(stop_transition::stopping);
+  state.wake_all_sleeping();
+  // Even two workers handling the same broadcast must leave it readable.
+  EXPECT_FALSE(state.drain_shared_wake());
+  EXPECT_FALSE(state.drain_shared_wake());
+  EXPECT_EQ(::poll(&wake, 1, 0), 1);
+}
+
 TEST(IoUringOperationTraitsTest, only_the_last_awake_worker_hands_off_timers) {
   using namespace bnio::async_io::linux_native;
   io_uring_task_queue_state state;
