@@ -201,12 +201,11 @@ void kqueue_context::end_wait() noexcept {
 
 ### 4.3 Lock ordering
 
-There is a single list lock (the suspend list's), so there is no lock
-ordering cycle between workers. The `submit_lock` (held by publishers, the
-Phase-2 stopping publication, and destruction) is acquired before the suspend
-lock in `wake_one_sleeping_locked()`; no path takes `submit_lock` while
-holding the suspend lock, so there is no cycle there either.
-`request_stop()` takes no lock at all.
+Publishers take `submit_lock` before the suspend-list lock when waking a
+worker. No worker takes `submit_lock` while holding the list lock. Phase 2
+publishes `stopping` under `submit_lock` and releases it before broadcasting.
+Linux shared wake drains use only `submit_lock`. The kqueue broadcast walk
+uses only the list lock. `request_stop()` takes neither lock.
 
 ## 5. Directed wakeup: `wake_one_sleeping()`
 
@@ -233,10 +232,10 @@ sufficient there. Directed wakeup targets the `io_context`-level publish paths
 where exactly one sleeping worker is enough. Each worker therefore listens to
 **two** wake sources:
 
-1. its **per-worker** `wake_channel_` (directed wake, and the Phase-2 stop
-   broadcast);
-2. the **shared** `wake_channel_` (stop hint, fallback, and native
-   `notify_one_waiter`).
+1. The **per-worker** `wake_channel_` carries directed wakes and the kqueue
+   Phase-2 broadcast.
+2. The **shared** `wake_channel_` carries the stop hint, the Linux Phase-2
+   broadcast, fallback writes and native `notify_one_waiter` calls.
 
 On kqueue both fds are registered with `EVFILT_READ | EV_CLEAR` in
 `enter_run()` and distinguished by their `udata` sentinel in
@@ -359,19 +358,28 @@ elects Phase 2 through the `life_state` CAS (`complete_stop()` is
 idempotent), and that elected caller issues the per-worker writes above; a
 worker the hint misses is woken by them instead.
 
-io_uring needs no per-worker loop:
+On Linux, Phase 2 writes the shared eventfd once, outside `submit_lock`.
+All rings watch one counter. One write can notify several installed polls,
+but one successful read clears the whole accumulated count.
 
-```cpp
-void io_uring_task_queue_state::wake_all_sleeping() noexcept {
-  (void)wake_channel_.wake();
-}
-```
+With SQPOLL, `io_uring_submit()` may return before the kernel installs a
+worker's `IORING_POLL_ADD`. That worker may already have checked for stop
+and entered `io_uring_enter`. If a peer reads the last wake first, the
+late poll sees an empty counter and the worker can block indefinitely.
 
-One eventfd write is true fanout: every already-armed `IORING_POLL_ADD` on
-that fd receives its own completion at write time, and a later drain of the
-shared eventfd cannot retract an already-posted completion. The io_uring
-suspend list is not consulted on the stop path at all; that single write is
-the whole Linux broadcast.
+`drain_shared_wake()` therefore holds `submit_lock` across the terminal
+state check **and the read**. This gives two possible orders.
+
+- The reader runs first. It finishes reading before `complete_stop()` can
+  publish `stopping` and issue the final write.
+- The publisher runs first. A worker seeing `stopping` skips both the read
+  and the re-arm. The counter stays readable for late polls.
+
+Checking before taking the lock would leave a gap between the check and
+the read. While holding it the reader only inspects `life_state`. Calling
+`should_finish()` here could drive Phase 2 and try to take the same lock
+again. At `none` and `aborting`, re-arming happens after unlocking.
+Directed wake handling and `request_stop()` take no additional locks.
 
 ### 5.2 Timer wakeups: `wake_one_if_all_workers_sleeping()`
 
@@ -553,16 +561,12 @@ it; `end_wait()` unlinks the worker before it processes any work.
 
 ### 9.1 Wake-poll re-arm policy and the no-unbounded-block invariant
 
-Both wake polls are armed by a single helper,
-`arm_wake_poll(fd, user_data, pending_flag)`, and the armed/not-armed
-distinction is explicit. It returns 1 when the poll is armed — either it just
-submitted the `IORING_POLL_ADD` SQE (setting `pending_flag`) or `pending_flag`
-was already set — 0 when it is **not** armed because the context is stopping,
-and a negative errno on submission failure (`-EINVAL` for a closed ring or
-channel, `-EAGAIN` when the submission queue has no free slot or the submit
-fails). A `0` tells the caller the ring must not be entered unless another wake
-source exists. Both polls are armed once in `enter_run()` and re-armed
-immediately before the blocking native wait.
+`arm_wake_poll(fd, user_data, pending_flag)` returns 1 for a submitted or
+already pending poll, 0 when native stop prevents submission, and a negative
+errno on failure. A pending poll may still be in the submission queue.
+`enter_run()` submits both polls. CQE collection normally re-arms each poll
+after draining its channel, except for the terminal shared wake described
+in §5.1. The worker checks both submissions again before blocking.
 
 There is no inline retry anywhere: `arm_wake_poll()` returns as soon as
 submission fails. Every failure in the wait path is classified at the single
@@ -585,5 +589,6 @@ point, so transient pressure never half-closes the context):
 
 Together these guarantee the invariant that the blocking native wait
 (`io_uring_enter` / `kevent()`) is never entered unbounded without a wake
-source: an armed eventfd poll, a bounded timeout, or inflight kernel
-operations being grace-waited.
+source. It needs a submitted wake poll whose notification remains observable,
+a bounded timeout, or inflight kernel operations completing during graceful
+stop.

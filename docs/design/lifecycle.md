@@ -463,7 +463,9 @@ parts of every submission with the Phase-2 stop publication and destruction:
   `submit_lock`; under Rule 3 neither may race destruction. On kqueue the
   shared stop write is lock-free and the per-worker stop writes take only
   the suspend-list lock; on io_uring the single shared eventfd write is
-  lock-free.
+  lock-free. Linux workers also take `submit_lock` to check the terminal
+  state and drain the shared eventfd. No shared read can consume the
+  final wake. The per-worker eventfd drain is independent.
 
 `publish_cpu` / `publish_io` **assume the publish happens against a running
 (non-stopped) context**; the in-lock check makes that assumption explicit
@@ -504,9 +506,9 @@ Stopping has two phases:
   `stop_transition::aborting` (1) → `stop_transition::stopping` (2). The
   winner aborts pending timer waits, publishes `stopping` under
   `submit_lock`, calls `notify_all`, and calls the backend
-  `wake_all_sleeping()`: io_uring writes the shared eventfd once, completing
-  every armed `IORING_POLL_ADD` (fanout, no per-worker loop), while kqueue
-  writes the shared pipe as a hint and then each suspended worker's own
+  `wake_all_sleeping()`. Linux leaves a single shared eventfd write
+  readable even if SQPOLL installs a worker's poll after the write.
+  The kqueue backend writes a shared hint and then each suspended worker's own
   channel (outside `submit_lock`, under only the suspend-list lock). A loser
   waits until `stopping` is visible. `life_state` remains a
   `std::atomic<int>` whose values are the three

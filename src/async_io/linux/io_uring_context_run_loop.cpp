@@ -261,8 +261,8 @@ io_uring_context::run_phase io_uring_context::wait_for_io_work() noexcept {
   }
 
   // Invariant: io_uring_enter below is never entered unbounded without a
-  // wake source — an armed eventfd poll, a timeout, or inflight kernel I/O
-  // being grace-waited.
+  // wake source. A submitted poll may still be in the SQ, so the terminal
+  // wake must stay readable. A timeout or graceful I/O can also end the wait.
   const int wait_result = wait_for_cqe_event(timeout_pointer);
   end_wait();
 

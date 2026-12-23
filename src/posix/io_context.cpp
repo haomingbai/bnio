@@ -23,8 +23,8 @@ io_context::io_context() noexcept : io_context(io_context_options{}) {}
 io_context::io_context(const io_context_options& options) noexcept
     : native_options_(options.platform),
       immutable_flags_(options.enable_immediate_io) {
-  // Shared wake channel: one write is a broadcast hint (true fanout on the
-  // io_uring eventfd; best-effort on kqueue, where Phase 2 wakes each worker).
+  // One shared hint can start Phase 2. Each backend is responsible for
+  // reaching all sleepers after the terminal state is published.
   (void)global_state_.wake_channel_.open();
 
   global_state_.timeout_heap = &timers_;
@@ -162,7 +162,7 @@ int io_context::stop() noexcept {
 }
 
 void io_context::request_stop() noexcept {
-  // Phase 1: the flag and a broadcast only. No lock, no timer access, no
+  // Phase 1: the flag and a wake hint only. No lock, no timer access, no
   // state transition, no drain; safe from an async signal handler.
   global_state_.stop_requested.store(1, std::memory_order_release);
   (void)global_state_.wake_channel_.wake();
@@ -197,8 +197,8 @@ void io_context::complete_stop() noexcept {
   // finish drain observes the full timers_.ready list.
   abort_pending_timer_waits();
 
-  // Publish under the submit lock: publishes that observed running are
-  // ordered before this store and will be drained.
+  // Order stopping after accepted submissions and, on Linux, the last
+  // shared eventfd read. No worker can drain the final wake below.
   {
     std::lock_guard<std::mutex> guard(global_state_.submit_lock);
     global_state_.life_state.store(k_stopping, std::memory_order_release);

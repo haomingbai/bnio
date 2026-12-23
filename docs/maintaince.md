@@ -36,9 +36,10 @@
   `queue_exit()` completes any pending stop transition and delivers aborted
   completions instead of discarding them.
 - **I3 — no unbounded block without a wake source.** The run loop never enters
-  an unbounded blocking `io_uring_enter` unless an eventfd poll is armed, a
-  bounded timeout bounds the wait, or inflight kernel operations will wake it
-  under graceful-stop semantics. Wake-poll re-arms classify `-EAGAIN` as
+  an unbounded `io_uring_enter` without a submitted eventfd poll or inflight
+  operations that will wake it during graceful stop. Under SQPOLL, keep the
+  final shared wake readable until destruction because registration can lag
+  submission. Wake-poll re-arms classify `-EAGAIN` as
   transient (retry, never block) and any other failure as fatal (finish drain).
 - Base-layer zero-logic transparency audits continue to pass: `bnio::base`
   remains a pure liburing/kqueue wrapper with no scheduling or error policy —

@@ -135,20 +135,14 @@ High-level CPU work follows the same two paths as I/O: `publish_cpu()` posts to
 the running worker's own CPU queue when the caller is a worker of this context
 and to the shared CPU queue otherwise. The deferred variants
 (`publish_cpu_deferred()` / `publish_io_deferred()`) always take the shared
-queue and carry the defer scheduler kind's traffic. Wakeup targets one sleeping
-worker
-through its per-worker wake channel (`wake_one_sleeping`), falling back to the
-shared wake channel when nobody is suspended. A stop is different: Phase 1
-writes the shared channel as a stop hint; Phase 2 publishes stopping and calls
-the backend `wake_all_sleeping()` uniformly — io_uring writes the shared
-eventfd once (a fanout to every armed poll), while kqueue writes the shared
-hint plus each suspended worker's channel. I/O uses the
+queue and carry the defer scheduler kind's traffic. A shared publication targets one
+sleeping worker via `wake_one_sleeping()` and falls back to the shared
+wake channel if the suspend list is empty. I/O uses the
 worker-local I/O queue when the caller is a worker of this context and the
 lower-priority shared I/O queue otherwise. The worker that removes an I/O
 batch owns all SQ preparation and submission for that batch, so high-level
-queue code does not
-need native ring synchronization. Timer bookkeeping remains on the high-level
-context, but native workers consume its deadline passively
+queue code needs no native ring synchronization. The high-level context
+owns the timer heap. Native workers query the next deadline
 while choosing their blocking timeout. Timer-ready completions bypass the
 shared CPU queue: the worker that performs the timer check links them directly
 into its local CPU queue. No reusable timer SQE or timer-update request
@@ -170,9 +164,10 @@ no-worker fallback: when `running_workers == 0` it completes Phase 2 and
 drains inline. Phase 2 (`complete_stop()`) is elected by a CAS on
 `life_state` none → aborting → stopping; the winner aborts pending timer
 waits, publishes `stopping` under the submit lock, and calls the backend
-`wake_all_sleeping()` uniformly: io_uring writes the shared eventfd once (each
-armed poll receives its own completion), kqueue writes the shared hint plus
-each suspended worker's channel. A loser waits until `stopping` is visible.
+`wake_all_sleeping()`. Linux writes the shared eventfd once and leaves
+it readable for late polls. On kqueue the shared hint is followed by one
+write to each suspended worker's channel. A loser waits until `stopping`
+is visible.
 Workers drive the same transition
 from `should_finish()`, `finish()`, `queue_exit()`, and `consume_io_tasks()`.
 `join()` is the barrier that drives Phase 2 itself, waits for every `run()`

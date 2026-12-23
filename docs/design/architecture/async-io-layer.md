@@ -190,11 +190,13 @@ This supplies low-load progress while busy workloads form batches naturally.
 Wake channels come from two places: a per-worker channel opened by
 `queue_init()` (`local_state()->wake_channel_`) for directed wakeups, and the
 shared channel owned by the task queue state
-(`io_uring_task_queue_state::wake_channel_`). `wake_all_sleeping()` is the
-single eventfd broadcast: one write fans out to every armed
-`IORING_POLL_ADD`, so each sleeping worker receives its own completion and no
-per-worker loop is needed. The shared channel also carries native
-cross-thread publication (`notify_one_waiter()`). The
+(`io_uring_task_queue_state::wake_channel_`). `wake_all_sleeping()` writes once.
+While the context is active, a shared wake CQE drains that counter and
+re-arms the poll. Once `stopping` is published the counter stays readable
+for workers whose SQPOLL thread installs the poll late. The
+[stop broadcast protocol](worker-scheduling.md#51-stop-broadcast-wake_all_sleeping)
+orders the last drain with the terminal publication. Native cross-thread
+publication (`notify_one_waiter()`) also uses the shared channel. The
 `io_uring_context_options::event_fd` field is retained for API compatibility
 but is not consulted by the implementation.
 
@@ -358,8 +360,8 @@ struct io_uring_task_queue_state {
     std::atomic<int> life_state{0};  // stop-transition state: none 0, aborting 1, stopping 2
     void* timeout_heap = nullptr;
     try_fetch_timeout_fn try_fetch_timeout_operations = nullptr;
-    bnio::base::wake_channel wake_channel_;     // wake_all_sleeping() eventfd fanout + native notify_one_waiter
-    std::mutex submit_lock;                     // Phase-2 publication/publish serialization
+    bnio::base::wake_channel wake_channel_;     // wake_all_sleeping() terminal wake + native notify_one_waiter
+    std::mutex submit_lock;                     // orders stopping, submissions and shared wake drains
 };
 ```
 
@@ -379,8 +381,8 @@ one is empty.
 
 Parking is a two-stage publication. The worker first marks its local state as
 waiting, then decrements `awake_workers`. It rechecks CQEs and CPU work and
-again takes all I/O before reading eventfd. If work appeared, it
-increments `awake_workers`, reopens locally, and resumes. A producer that sees
+checks for timer and I/O work before blocking. If work appeared, it
+unlinks itself, increments `awake_workers` and resumes. A producer that sees
 a waiting worker writes that worker's eventfd, closing the lost-wakeup window
 without a timer. Each worker owns a **per-worker** wake channel for directed
 wakeup (one sleeping worker is enough for a single publication), plus the

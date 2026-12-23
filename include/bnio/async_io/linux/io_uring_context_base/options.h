@@ -71,10 +71,8 @@ struct io_uring_context_options {
   unsigned sqpoll_idle_ms = 1000;
 
   /**
-   * Eventfd used to wake the context run loop.
-   *
-   * Negative: the context creates and owns one. Otherwise it is a borrowed
-   * descriptor that must stay valid until queue_exit() or destruction.
+   * Retained for source compatibility. The run loop uses the shared task
+   * queue's eventfd and its own directed wake channel.
    */
   int event_fd = -1;
 

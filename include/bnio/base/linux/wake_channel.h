@@ -15,7 +15,8 @@ namespace bnio::base {
  * Cross-thread wake channel backed by eventfd(2); io_context writes, workers
  * IORING_POLL_ADD the read side.
  *
- * @warning One write wakes all pollers (the intended behaviour during stop()).
+ * A write can notify multiple polls. One read consumes the entire counter,
+ * including writes a late poll has yet to observe.
  */
 class BNIO_EXPORT wake_channel {
  public:
@@ -51,8 +52,8 @@ class BNIO_EXPORT wake_channel {
   [[nodiscard]] int read_fd() const noexcept;
 
   /**
-   * Writes one unit to wake workers; EAGAIN counts as success because they are
-   * already awake. Returns 0, or another negative errno.
+   * Writes one unit. EAGAIN counts as success because the counter is already
+   * readable. Returns 0, or another negative errno.
    */
   int wake() noexcept;
 

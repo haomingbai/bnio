@@ -472,8 +472,8 @@ class BNIO_EXPORT io_context {
 
   /**
    * Phase 1 of the two-phase stop: records the stop request and writes the
-   * shared wake channel as a best-effort stop hint (on kqueue it may not
-   * reach every sleeper; one woken worker drives Phase 2). Takes no lock
+   * shared wake channel as a hint. Waking one worker is enough to drive
+   * Phase 2, which wakes the remaining sleepers. Takes no lock
    * (not timers_.mutex, not submit_lock), aborts no timer, publishes no
    * stopping state, drains nothing, and waits for nothing. Idempotent, and
    * the only context operation valid from an async signal handler.
@@ -894,8 +894,8 @@ class BNIO_EXPORT io_context {
    * Phase 2 of the two-phase stop, idempotent. The life_state CAS winner
    * aborts pending timer waits, publishes stopping under submit_lock, and
    * calls the backend wake_all_sleeping() to wake every sleeping worker
-   * (io_uring: one shared eventfd write that fans out to armed polls;
-   * kqueue: shared hint plus per-worker directed writes); a losing caller
+   * (Linux keeps one shared eventfd write readable for late polls,
+   * kqueue sends a shared hint and per-worker writes). A losing caller
    * waits until stopping is published.
    *
    * Only valid on a worker, join, or stop caller: never a signal handler.
