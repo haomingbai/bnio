@@ -379,8 +379,18 @@ Timer deadlines are delivered by each worker's blocking timeout: a worker
 blocked in `io_uring_enter` / `kevent()` with a timeout wakes itself when its
 deadline arrives. So a new or earlier timer deadline only needs to wake a
 worker when **every** worker is already blocked (their armed timeouts would
-fire too late); otherwise the awake worker observes the new nearest deadline on
-its next run-loop pass and re-arms its own timeout.
+fire too late). An awake worker is responsible for checking the heap before
+it sleeps.
+
+A Linux worker counts as awake while setting up its wake polls. If that
+setup fails or a later ring error ends the loop, the worker may leave
+without arming the new deadline. After its final drain,
+`leave_awake_worker()` decrements the count. On the transition to zero
+with an active timer service, it wakes one sleeper under `submit_lock`.
+This pairs with the publisher's check below. A publisher that already
+relied on the departing worker is covered by the handoff. A later publisher
+sees the updated count. As in ordinary publication, the suspend-list lock
+comes second and no timer lock is held. Phase 2 handles its own wakeups.
 
 ```cpp
 void io_context::wake_one_if_all_workers_sleeping() noexcept {

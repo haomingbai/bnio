@@ -217,6 +217,12 @@ only links the operation; it does not need a wakeup. Removing an earliest
 timer does not require a wakeup: the old passive timeout may fire once and the
 next loop check will select the new deadline.
 
+If the last awake Linux worker exits on a native error, a timer publisher
+may already have relied on it to update the deadline. The exiting worker
+[wakes one sleeper](architecture/worker-scheduling.md#52-timer-wakeups-wake_one_if_all_workers_sleeping)
+to check the heap again. If no worker remains, the application must run
+another worker or shut down the context to deliver pending work.
+
 ## Destruction and Debug Builds
 
 Unregistration removes a timer from its heap/list and places only actual
