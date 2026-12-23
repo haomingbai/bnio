@@ -22,6 +22,7 @@ namespace bnio {
  * Concurrent operations that mutate the same timer must be externally
  * serialized. Keep the timer alive through wait registration in start(),
  * serializing moves, reassignment and destruction with registration.
+ * Once Phase 2 begins, construction saves the expiry without registering.
  */
 class BNIO_EXPORT steady_timer {
  public:
@@ -76,12 +77,15 @@ class BNIO_EXPORT steady_timer {
   steady_timer& operator=(const steady_timer&) = delete;
 
   /**
-   * Re-registers the timer and cancels pending waits on the source.
+   * Transfers a live registration and cancels pending source waits.
+   * An unregistered source leaves the new timer detached at the epoch.
    */
   steady_timer(steady_timer&& other) noexcept;
 
   /**
-   * Re-registers the timer and cancels pending waits on the source.
+   * Replaces the registration and cancels pending waits on both objects.
+   * An unregistered source leaves this timer detached with its saved expiry.
+   * Self-assignment has no effect.
    */
   steady_timer& operator=(steady_timer&& other) noexcept;
 
