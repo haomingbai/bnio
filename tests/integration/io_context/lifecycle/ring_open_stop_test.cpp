@@ -10,14 +10,17 @@
 #include "../../../support/io_context/io_context_test_support.h"
 
 namespace {
-std::binary_semaphore creating{0}, proceed{0};
-}
+struct startup {
+  std::binary_semaphore creating{0}, proceed{0};
+};
+thread_local startup* entrant = nullptr;
+}  // namespace
 
 // Hold the only worker after it acquired its slot and before it can run.
 extern "C" int __wrap_io_uring_queue_init_params(unsigned, io_uring*,
                                                  io_uring_params*) {
-  creating.release();
-  proceed.acquire();
+  entrant->creating.release();
+  entrant->proceed.acquire();
   return -ENOMEM;
 }
 
@@ -31,19 +34,28 @@ void check_ring_open_failure(bool request_stop) {
   auto task = ctx.get_post_scheduler().schedule().connect(receiver);
   task.start();
 
+  startup state;
   std::error_code error;
-  std::thread worker([&] { error = ctx.run(); });
-  const bool opening = creating.try_acquire_for(std::chrono::seconds(5));
-  if (request_stop) {
+  std::thread worker([&] {
+    entrant = &state;
+    error = ctx.run();
+  });
+  if (!state.creating.try_acquire_for(std::chrono::seconds(5))) {
+    // The worker might still be entering run(). Let it finish before
+    // draining the queue or inspecting the non-atomic receiver state.
+    state.proceed.release();
+    worker.join();
     ctx.stop();
+    FAIL() << "worker did not reach ring initialization";
   }
+
+  if (request_stop) ctx.stop();
   // The live worker slot prevents a no-worker drain. Only its exit can
   // deliver the queued task after this failed open.
   EXPECT_EQ(calls, 0U);
-  proceed.release();
+  state.proceed.release();
   worker.join();
 
-  EXPECT_TRUE(opening);
   EXPECT_EQ(error, std::errc::not_enough_memory);
   EXPECT_EQ(ctx.is_stopped(), request_stop);
   EXPECT_EQ(calls, request_stop ? 1U : 0U);

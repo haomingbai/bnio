@@ -2,7 +2,6 @@
 #include <gtest/gtest.h>
 #include <liburing.h>
 
-#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <semaphore>
@@ -13,7 +12,8 @@ namespace {
 using namespace std::chrono_literals;
 
 struct startup {
-  std::binary_semaphore waiting{0}, submitting{0}, fail{0};
+  std::binary_semaphore waiting{0}, submitting{0}, fail{0}, rescheduled{0};
+  bool saw_original = false;  // Only the sleeping worker touches this.
 };
 
 thread_local startup* sleeper = nullptr;
@@ -25,8 +25,17 @@ extern "C" int __real_io_uring_wait_cqe_timeout(io_uring*, io_uring_cqe**,
 extern "C" int __wrap_io_uring_wait_cqe_timeout(io_uring* ring,
                                                 io_uring_cqe** cqe,
                                                 __kernel_timespec* timeout) {
-  // The first worker has published sleep and selected its original timeout.
-  if (auto* state = std::exchange(sleeper, nullptr)) state->waiting.release();
+  // Observe the timeout passed to the kernel. The first worker may
+  // wake spuriously before the earlier deadline is published.
+  if (sleeper && timeout) {
+    const auto remaining = std::chrono::seconds(timeout->tv_sec);
+    if (!sleeper->saw_original && remaining > 1min) {
+      sleeper->saw_original = true;
+      sleeper->waiting.release();
+    } else if (sleeper->saw_original && remaining > 30s && remaining <= 1min) {
+      std::exchange(sleeper, nullptr)->rescheduled.release();
+    }
+  }
   return __real_io_uring_wait_cqe_timeout(ring, cqe, timeout);
 }
 
@@ -44,7 +53,7 @@ namespace {
 
 TEST(TimerWorkerExitTest, earlier_deadline_survives_last_awake_worker_failure) {
   bnio::io_context ctx;
-  bnio::steady_timer original(ctx, 1min);
+  bnio::steady_timer original(ctx, 2min);
   startup state;
   std::error_code first_error, second_error;
   std::thread first([&] {
@@ -63,37 +72,19 @@ TEST(TimerWorkerExitTest, earlier_deadline_survives_last_awake_worker_failure) {
   });
   const bool entering = state.submitting.try_acquire_for(3s);
 
-  struct receiver {
-    std::atomic<int>& calls;
-    std::thread::id expected_worker;
-    void set_value(std::error_code ec) noexcept {
-      EXPECT_FALSE(ec);
-      EXPECT_EQ(std::this_thread::get_id(), expected_worker);
-      ++calls;
-    }
-    void set_stopped() noexcept { ADD_FAILURE(); }
-  };
-  std::atomic<int> calls{0};
-  bnio::steady_timer earlier(ctx, 200ms);
-  // Only the original sleeper may deliver this deadline. The main thread
-  // can resume arbitrarily late after joining the failed entrant.
-  auto wait = earlier.async_wait().connect(receiver{calls, first.get_id()});
-  wait.start();
+  // Keep both deadlines beyond the test timeout. Otherwise an entrant
+  // delayed during startup can legally deliver the timer in its own drain.
+  bnio::steady_timer earlier(ctx, 1min);
   state.fail.release();
   second.join();
 
   EXPECT_TRUE(entering);
   EXPECT_EQ(second_error, std::errc::not_enough_memory);
-  // Observe delivery before cleanup. A stop would wake the first worker
-  // and mask its stale deadline.
-  const auto limit = earlier.expiry() + 1s;
-  while (calls == 0 && bnio::steady_timer::clock::now() < limit)
-    std::this_thread::sleep_for(1ms);
-  EXPECT_EQ(calls.load(), 1);
+  // Stop wakes the sleeper too. Verify the handoff before that cleanup.
+  EXPECT_TRUE(state.rescheduled.try_acquire_for(3s));
   ctx.stop();
   first.join();
   EXPECT_FALSE(first_error);
-  EXPECT_EQ(calls.load(), 1);
 }
 
 }  // namespace
