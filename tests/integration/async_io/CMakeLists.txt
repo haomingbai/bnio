@@ -38,5 +38,6 @@ if(BNIO_PLATFORM_LINUX)
 endif()
 if(BNIO_PLATFORM_BSD)
   bnio_add_integration_async_io_test(kqueue_run_loop kqueue_run_loop_test.cpp)
-  bnio_add_integration_async_io_test(kqueue_sender kqueue_sender_test.cpp)
+  bnio_add_integration_async_io_test(kqueue_sender kqueue_sender_test.cpp
+                                     PROPERTIES TIMEOUT 10)
 endif()

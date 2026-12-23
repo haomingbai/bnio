@@ -41,6 +41,7 @@ TEST(KqueueSenderTest, retry_rearms_detached_read) {
     void prepare(kqueue_helper& h) noexcept override { h.prep_read(fd); }
     bool owns_io_step() const noexcept override { return true; }
     int perform_io() noexcept override {
+      // Keep the pipe readable so only a missing re-arm can stall this read.
       if (++attempts == 1) return -EAGAIN;
       char byte;
       return static_cast<int>(::read(fd, &byte, 1));
@@ -50,13 +51,19 @@ TEST(KqueueSenderTest, retry_rearms_detached_read) {
     void execute() noexcept override { ++calls; }
   };
   for (int count : {1, 2}) {
+    SCOPED_TRACE(count);
+    // With two reads the fired head must rejoin behind its successor.
+    // With one read it must install a new filter itself.
+    retry_read ops[2];
+    kqueue_task_queue_state global_tasks;
+    ASSERT_GE(global_tasks.wake_channel_.open(), 0);
     kqueue_context context;
+    context.set_global_state(&global_tasks);
     ASSERT_EQ(context.queue_init(), 0);
     int fds[2];
     ASSERT_EQ(::pipe(fds), 0);
     ASSERT_EQ(::fcntl(fds[0], F_SETFL, O_NONBLOCK), 0);
     ASSERT_EQ(::write(fds[1], "ab", count), count);
-    retry_read ops[2];
     for (int i = 0; i < count; ++i) {
       ops[i].fd = fds[0];
       context.publish_io(ops[i]);
@@ -65,7 +72,12 @@ TEST(KqueueSenderTest, retry_rearms_detached_read) {
     const bool done = wait_until(
         [&] { return ops[0].calls.load() + ops[1].calls.load() == count; },
         std::chrono::seconds(2));
-    context.stop();
+    // A lost registration leaves an inflight read forever. Publish phase 2
+    // before waking the worker so a failed test can still abort that read.
+    global_tasks.life_state.store(
+        static_cast<int>(bnio::async_io::stop_transition::stopping),
+        std::memory_order_release);
+    EXPECT_EQ(context.stop(), 0);
     worker.join();
     EXPECT_TRUE(done);
     for (int i = 0; i < count; ++i) {
