@@ -19,6 +19,7 @@ enum class signal_kind {
 };
 
 struct resolve_state {
+  unsigned calls = 0;
   signal_kind signal = signal_kind::none;
   std::size_t endpoint_count = 0;
   std::error_code error;
@@ -30,6 +31,7 @@ struct resolve_receiver {
 
   void set_value(std::error_code ec, std::size_t count) noexcept {
     if (state != nullptr) {
+      ++state->calls;
       if (ec) {
         state->signal = signal_kind::error;
         state->error = ec;
@@ -45,6 +47,7 @@ struct resolve_receiver {
 
   void set_stopped() noexcept {
     if (state != nullptr) {
+      ++state->calls;
       state->signal = signal_kind::stopped;
     }
     if (context != nullptr) {
@@ -57,32 +60,51 @@ struct resolve_receiver {
   return context.is_open();
 }
 
-TEST(DnsTest, queued_token_cancellation_precedes_stop_and_resolution) {
-  struct receiver : resolve_receiver {
-    std::stop_token token;
-    auto get_env() const noexcept { return *this; }
-    auto query(bexec::get_stop_token_t) const noexcept { return token; }
-  };
-  for (bool run : {false, true}) {
-    SCOPED_TRACE(run);
-    bnio::io_context ctx;
-    std::stop_source source;
-    resolve_state result;
-    std::array<bnio::ip::endpoint, 4> endpoints{};
-    auto op =
-        ctx.get_post_scheduler()
-            .async_resolve("127.0.0.1", "80", bnio::dns_result_view(endpoints))
-            .connect(
-                receiver{{&result, run ? &ctx : nullptr}, source.get_token()});
-    op.start();
-    source.request_stop();
-    if (run) {
-      EXPECT_FALSE(ctx.run());
-    }
-    ctx.stop();
-    EXPECT_EQ(result.signal, signal_kind::stopped);
-    EXPECT_EQ(endpoints.front().port(), 0);
+struct cancelable_receiver : resolve_receiver {
+  std::stop_token token;
+  auto get_env() const noexcept { return *this; }
+  auto query(bexec::get_stop_token_t) const noexcept { return token; }
+
+  // An unrelated overload in the receiver's namespace must not replace the
+  // environment query at either cancellation point.
+  friend bool stop_requested(const cancelable_receiver&) noexcept {
+    ADD_FAILURE() << "unexpected argument-dependent lookup";
+    return false;
   }
+};
+
+void check_queued_cancellation(bool run_worker) {
+  bnio::io_context ctx;
+  std::stop_source source;
+  resolve_state result;
+  std::array<bnio::ip::endpoint, 4> endpoints;
+  endpoints.fill(bnio::ip::endpoint::loopback_v6(1234));
+  auto op =
+      ctx.get_post_scheduler()
+          .async_resolve("127.0.0.1", "80", bnio::dns_result_view(endpoints))
+          .connect(cancelable_receiver{{&result, run_worker ? &ctx : nullptr},
+                                       source.get_token()});
+  op.start();
+  EXPECT_EQ(result.calls, 0U);
+  source.request_stop();
+  if (run_worker) {
+    EXPECT_FALSE(ctx.run());
+  }
+  ctx.stop();
+  EXPECT_EQ(result.calls, 1U);
+  EXPECT_EQ(result.signal, signal_kind::stopped);
+  for (const auto& endpoint : endpoints) {
+    EXPECT_EQ(endpoint.port(), 1234);
+    EXPECT_TRUE(endpoint.address().is_v6());
+  }
+}
+
+TEST(DnsTest, queued_token_cancellation_precedes_stop) {
+  check_queued_cancellation(false);
+}
+
+TEST(DnsTest, queued_token_cancellation_precedes_resolution) {
+  check_queued_cancellation(true);
 }
 
 TEST(DnsTest, sender_concepts) {
