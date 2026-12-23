@@ -501,6 +501,23 @@ operations — permanently stranding them with no worker left to drain.
 Phase 1 (`request_stop()`) deliberately does not touch timers: the abort
 belongs to the single elected Phase-2 transition.
 
+### Native shared state lifetime
+
+`io_uring_context` and `kqueue_context` borrow the state passed to
+`set_global_state()`. Keep the state alive until every bound native
+context has been destroyed. The destructor calls `queue_exit()` and
+checks the group for a pending stop, even after `run()` or an earlier
+`queue_exit()` returned. Closing the native queue preserves the binding.
+
+To release the state while a native object still exists, wait until
+`run()` and other calls on that object have returned. With the state
+still alive, call `queue_exit()` and then `set_global_state(nullptr)`.
+Repeat for each remaining bound object before releasing the state.
+
+The high-level `io_context` owns its shared state and destroys each
+native worker before releasing its worker slot. Its callers do not
+need to unbind workers.
+
 ### Abnormal close delivers every completion
 
 `queue_exit()` no longer discards pending work on either platform. It marks

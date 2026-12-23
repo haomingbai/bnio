@@ -68,7 +68,11 @@ class BNIO_EXPORT io_uring_context {
   /** Initializes the ring with the supplied options. */
   int queue_init(const io_uring_context_options& options) noexcept;
 
-  /** Releases the ring and wakes any active run loop. */
+  /**
+   * Releases the ring and delivers any remaining completions. Every call
+   * checks for a pending shared stop, even after run() has finished.
+   * The shared state remains bound. See set_global_state().
+   */
   void queue_exit() noexcept;
 
   /** Returns whether the context currently owns an open ring. */
@@ -107,13 +111,16 @@ class BNIO_EXPORT io_uring_context {
   /** Returns whether the current thread is running this context. */
   [[nodiscard]] bool is_in_context() const noexcept;
 
-  /** Selects externally owned shared state for a worker group.
-   *
-   *  Not thread-safe; call before publishing work or run(). The state must
-   *  stay valid until this context stops running. */
+  /**
+   * Borrows a worker group's shared state. Bind it before publishing
+   * work or calling run(). Keep it alive through destruction of this
+   * context. To release it earlier, wait for all callers to return,
+   * call queue_exit(), then set_global_state(nullptr).
+   * This setter is not thread-safe.
+   */
   void set_global_state(io_uring_task_queue_state* state) noexcept;
 
-  /** Shared task queue state bound to this worker, or null before run(). */
+  /** Returns the shared task queue state, or null when unbound. */
   [[nodiscard]] io_uring_task_queue_state* get_global_state() const noexcept {
     return global_state_;
   }

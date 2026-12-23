@@ -292,12 +292,11 @@ drains its queues run for real, so on kqueue too the drained operations
 are routed through the stop channel instead of being registered. See
 [`lifecycle.md`](../lifecycle.md) for the full teardown rules.
 
-`queue_exit()` delivers as well: it marks the context finishing and runs the
-same abort-and-deliver path as `finish()` before closing the ring, so a
-forced/abnormal close (e.g. destruction without `run()`) marks every
-inflight and queued operation through the stop channel instead of
-discarding it, and each operation's `execute()` arbitration then delivers
-`set_stopped()` (token cancelled) or `set_value(operation_canceled, ...)`.
+On an unclean `queue_exit()`, the worker collects posted completions and
+closes the ring before delivering cancellations for remaining inflight
+and queued operations. Each aborted operation's `execute()` delivers
+`set_stopped()` for a cancelled token or `set_value(operation_canceled, ...)`
+otherwise. Explicit teardown leaves the shared state bound.
 
 ### `io_uring_context_options`
 
@@ -320,10 +319,10 @@ struct io_uring_context_options {
 ```
 
 `set_global_state()` is a non-thread-safe setter that must receive externally
-owned shared state before work is published or `run()` is called. Its owner
-must keep it alive until the context stops. `io_context` owns one such state
-and calls the setter for every native worker. `io_uring_context` never owns or
-manufactures a fallback global state.
+owned shared state before work is published or `run()` is called.
+Keep the state alive through [destruction or explicit unbinding](../lifecycle.md#native-shared-state-lifetime).
+`io_context` owns one such state and calls the setter for every native
+worker. Direct users of `io_uring_context` must supply their own state.
 
 CPU operations derive from `io_uring_operation_base`. I/O operations add the
 prepare contract and reuse the base class's intrusive link:
@@ -421,8 +420,9 @@ public:
 `queue_init()` opens the kqueue and prepares both ends of its private
 wake pipe for nonblocking use. A partial failure closes the new resources
 and returns the negative errno. A native caller binding shared state must
-also open its wake channel before `run()` and keep it alive through
-`queue_exit()`. On entry the worker checks every required registration.
+also open its wake channel before `run()` and observe the
+[shared state lifetime](../lifecycle.md#native-shared-state-lifetime).
+On entry the worker checks every required registration.
 A failed registration triggers a drain before `run()` returns. Read
 `enter_run_error()` afterwards to obtain the negative errno.
 

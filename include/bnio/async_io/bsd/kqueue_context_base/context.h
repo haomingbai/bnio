@@ -82,11 +82,10 @@ class BNIO_EXPORT kqueue_context {
   int queue_init(const kqueue_context_options& options = {}) noexcept;
 
   /**
-   * Releases the native queue and pending storage. An elected but
-   * unpublished shared stop is completed first, so its aborted timer waits
-   * are staged for the teardown drain. An unclean teardown aborts inflight
-   * and queued I/O and runs every completion synchronously on the calling
-   * thread; a finished context leaves sibling shared queues untouched.
+   * Releases the native queue and pending storage. An unclean teardown
+   * aborts inflight and queued I/O and runs completions on this thread.
+   * Every call checks for a pending shared stop, even after run() has
+   * finished. The shared state remains bound. See set_global_state().
    */
   void queue_exit() noexcept;
 
@@ -177,9 +176,11 @@ class BNIO_EXPORT kqueue_context {
   [[nodiscard]] bool is_in_context() const noexcept;
 
   /**
-   * Selects externally owned shared state for a worker group; null selects
-   * the single-threaded local queues. Open the shared wake channel before
-   * run() and keep the state valid through queue_exit().
+   * Borrows a worker group's shared state. Null selects local queues.
+   * Open the shared wake channel before run(). Keep the state alive
+   * through destruction of this context. To release it earlier, wait for
+   * all callers to return, call queue_exit(), then set_global_state(nullptr).
+   * This setter is not thread-safe.
    */
   void set_global_state(kqueue_task_queue_state* state) noexcept;
 
