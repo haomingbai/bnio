@@ -513,18 +513,14 @@ Stopping has two phases:
   `bnio::async_io::stop_transition` enumerators: `none` (no stop transition
   has started; work is accepted), `aborting`, and `stopping`.
 
-`stop()` runs Phase 1 and, only when `running_workers == 0`, completes
-Phase 2 and drains the shared queues inline before returning; this keeps its
-legacy meaning for a context that never ran. It is **not**
-async-signal-safe. `join()` is the barrier: it requests stop, drives Phase 2
-itself, waits for all `run()` calls to return, and then drains whatever
-shared work remains. The context remains single-shot: `can_start_run()`
-requires `stop_requested == 0` and `life_state == none`, so `run()`
-refuses to enter once a stop was requested — even before Phase 2 begins —
-and drains before returning `operation_canceled`. A `run()` that entered the
-native loop returns an empty error_code when that loop ends because of the
-stop. `is_stopped()` is true as soon as `stop_requested != 0` or
-`life_state != none`.
+`stop()` requests Phase 1. When it sees no worker under the lifecycle lock,
+it also runs Phase 2 and drains the shared queues inline. Otherwise it returns
+without waiting for workers to leave. Only `request_stop()` is signal-safe.
+
+The context is single-shot. A stop request immediately sets `is_stopped()`
+and prevents entry into a new native run loop. Calls that already entered the
+loop return success on normal shutdown. For the handoff when entry races
+shutdown, see [shared-queue delivery](#shared-queue-delivery-after-stop).
 
 ### Timer abort ordering
 
@@ -587,120 +583,64 @@ workers and the drain.
 
 ### Shared-queue delivery after stop
 
-A dedicated lifecycle mutex orders worker entry and exit, the active drain
-count and the final join decision. On exit the last worker checks for a stop
-and registers a fallback drain before releasing the mutex. This covers a
-failed ring open during shutdown while preserving the native error. Without
-a stop, an open failure leaves queued work available for retry.
+The [lifecycle implementation](../../src/posix/io_context.cpp) tracks two
+ways a thread can own unfinished work. An empty queue alone proves little.
+A thread can take a whole batch, enter its first callback and still owe all
+the remaining completions.
 
-Join drives Phase 2, waits for worker slots to reach zero, and participates
-in the drain. It drops its own drain count before waiting on the condition
-variable for both counts to reach zero. It seals entry under the same lock.
-Later runs return operation_canceled without draining. The lock is released
-for callbacks, native cleanup and queue processing. Requesting stop from a
-signal handler still touches only the request flag and wake channel.
+| Owner | How `join()` accounts for it |
+|---|---|
+| A call to `run()` admitted before the barrier closes | Its worker slot covers the entry checks, native loop, native teardown and any drain before slot release. |
+| A `stop()` or `join()` caller draining with no workers | It increments `shutdown_.drains` before unlocking and decrements it after the last callback returns. |
+| The last worker exiting during shutdown | Under the same mutex it drops the last slot and registers a fallback drain. A joiner cannot observe a gap between the two. |
 
+The lifecycle mutex protects these transitions and `shutdown_.sealed`.
+Queue consumers release it before Phase 2, native teardown or user callbacks.
+A receiver can therefore call `stop()` again. Starting `join()` inside a
+worker or drain callback would wait for that same callback to finish.
 
-`stop()` never abandons work that was published before Phase 2 made the
-stopping state visible, but delivery does not depend on the requester
-waiting for workers. Every drain path first completes Phase 2, then delivers
-inline on whichever of these threads gets there:
+#### Entry and exit
 
-- the `stop()` caller, when `running_workers` is zero at the time of the
-  request (Phase 2 and the drain run inline; this covers a context that
-  never ran);
-- a worker that observes the requested stop but will not enter or execute
-  the native loop (the initial `can_start_run()` rejection and the post-open
-  rejection); it drains before releasing its slot;
-- workers that enter the native loop, through their final `finish()` drain
-  before releasing their slot — `should_finish()`, `finish()`, and
-  `consume_io_tasks()` drive the same idempotent Phase 2 first, and
-  `queue_exit()` does so during teardown;
-- `join()` callers, after driving Phase 2 themselves and after every
-  `running_workers` slot has dropped to zero.
+Until the barrier seals entry, `run()` acquires a slot before checking for
+stop. If a stop request arrived before entry or during a successful native
+open, the caller drains shared work and returns `operation_canceled`.
+A failed open returns `not_enough_memory` under the existing error mapping.
+If shutdown raced the failure, the last worker's handoff still covers the
+queued work. Without a stop request, a later `run()` can retry the open.
 
-Every worker-side drain completes before the worker releases its slot, so
-`join()` cannot observe zero while such a drain is still running. Each drain
-performs one pass over the state no worker owns:
+A joiner drives Phase 2, waits for zero worker slots and takes a turn
+draining. It drops its own drain count **before** waiting for the other
+drainers, so two joiners can finish together. Since a late `run()` can
+still acquire a slot during a drain, the final condition checks both counts
+again. The joiner seals entry under that same lock when both are zero.
+Later runs return `operation_canceled` without taking a slot or draining.
 
-- the shared CPU queue (`pop_cpu_all()`), executing each operation inline
-  — the delivery arbitration (stop token, then `is_stopped()`) reports
-  `set_value(operation_canceled)` for queued work that never ran;
-- the shared I/O queue (`pop_io_all()`), marking each operation stopped
-  (`result = -ECANCELED`, `complete_submit_stopped()`) and executing it
-  inline — no SQE or kevent is prepared or submitted during this drain;
-- `timers_.ready`, where `abort_pending_timer_waits()` staged the aborted
-  timer waits; the draining thread delivers them inline as
-  `set_value(operation_canceled)`.
+The barrier covers callbacks for accepted work. The application still owns
+the calling threads, other join receivers and external operations rejected
+and completed inline. Finish those calls before destroying the context.
 
-Drains may overlap (a no-worker `stop()` and a concurrent `join()`, or two
-workers exiting together). That is safe: every shared-queue pop is an atomic
-`exchange` and `timers_.ready` is swapped under `timers_.mutex`, so each
-operation is owned by exactly one drain and reaches exactly one terminal
-receiver call. Overlapping drains may run different receiver callbacks on
-different threads, matching the existing rule that completions may run on any
-context or stopping thread.
+#### Queue ownership and delivery
 
-The normal multi-worker stop leaves this fallback pass empty: the last
-worker's `finish()` already drained everything, so it finds the queues empty
-and returns immediately.
+Phase 2 closes admission before a fallback drain starts. A shared publisher
+checks for `none` and enqueues under `submit_lock`. The final `stopping`
+store under that lock waits for publishers that already passed the check.
+Timer admission uses `timers_.mutex` and the same phase check. A worker
+retains responsibility for its own local queues until native teardown.
 
-#### Why draining happens inline
+Multiple workers and fallback drainers can make progress concurrently.
+Each pass takes batches from three sources and repeats until all are empty.
 
-Once no worker remains the shared queues are ownerless: their only
-consumers are workers (during the run loop and in `finish()`). A late
-`run()` increments `running_workers` before checking `can_start_run()`,
-rejects entry with `operation_canceled`, and drains before releasing its
-slot. Delivering from the stopping, exiting, rejecting, or joining thread is
-therefore the only available agent, and it mirrors the standing convention
-for abnormal teardown (`queue_exit()` already runs receiver callbacks
-synchronously on the calling thread). Reusing each operation's own
-`execute()` keeps the arbitration single-pointed — the same token →
-stop-channel logic that workers run decides the completion here, and the
-I/O operations are only *marked* stopped (`result = -ECANCELED`,
-`complete_submit_stopped()`) before `execute()`, so no SQE or kevent is
-ever prepared during the drain.
+- The shared CPU head is exchanged with null. The owner unlinks each
+  operation before `execute()`, since a callback can destroy its storage.
+- The shared I/O head is also exchanged with null. The owner marks each
+  request stopped and calls its normal completion logic without submitting
+  an SQE or a kevent.
+- The owner detaches `timers_.ready` under `timers_.mutex` and delivers it
+  after unlocking. Phase 2 cancels pending waits. Already staged waits keep
+  their selected value, cancellation or token stop.
 
-Staging completions back into a queue is not an option: a queued
-completion has a consumer only if a worker exists, which is exactly the
-case the drain covers.
-
-#### Concurrency argument
-
-The drain never runs inside `submit_lock`. This is deliberate: receiver
-callbacks may re-enter context state — `wake_one_if_all_workers_sleeping()`
-takes `submit_lock`, `start_timer_wait()` takes `timers_.mutex` —
-and holding the lock across `execute()` would self-deadlock. Queue
-processing is safe because the publish boundary and exclusive queue pops
-establish what the drain needs:
-
-1. **Publish vs. drain.** `complete_stop()` stores
-   `life_state = stopping` inside `submit_lock`, and the shared publish
-   path checks for `none` and enqueues inside the same lock, atomically.
-   Any publish whose critical section precedes the store has its operation
-   enqueued and visible (mutex ordering provides the happens-before edge);
-   any publish after the store is rejected and completes inline at its
-   caller. The mutex rules out the "in the lock but not yet enqueued"
-   interleaving — the drain and the store cannot overlap a publisher's
-   critical section. The drain begins only after `complete_stop()` returns,
-   so it never observes a pre-publication state.
-2. **Exclusive pops.** A late `run()` observes `stop_requested` or a
-   `life_state` other than `none` through `can_start_run()` and joins the
-   drain set, holding its `running_workers` slot until it finishes; a
-   participating worker drains in `finish()` before releasing its slot.
-   The remaining candidates (stop fallback, last worker before its
-   decrement, join) may overlap, but every pop removes a disjoint set:
-   `pop_cpu_all()` and `pop_io_all()` are `exchange` operations and
-   `timers_.ready` is taken under its mutex. No operation is delivered
-   twice.
-3. **Stability.** With no producer after the publish and exclusive pops,
-   each full pass empties the sources it wins; the loop-until-empty shape
-   is retained as a conservative guard, not because an unstable state is
-   reachable.
-
-`timers_.ready` is the one source with its own lock (`timers_.mutex`):
-the drain holds it only for the pointer swap, then executes the taken
-list, so a receiver callback that queries timer state cannot deadlock.
+A queue pop determines which thread owns each callback. The two counts
+determine when all of those callbacks have returned.
 
 #### Why the destructor does not drain
 
@@ -883,28 +823,13 @@ pinned one.
 
 ### A failed native enter is reported through run()'s result
 
-`io_context::run_native_loop()` can lose its native run loop before any
-worker starts: `io_uring_context::enter_run()` fails when the ring
-cannot be enabled or a wake poll cannot be armed. The failure precedes
-every concurrency hazard — running_workers was already incremented but
-no other thread can touch the fresh native context — so the context
-simply records the negative errno in `enter_run_error_` (a plain int
-owned by the run()-caller thread, reset by `queue_init()`) and
-`run_native_loop()` reads it back after `ctx.run()` returns, surfacing
-`std::error_code(-errno, std::generic_category())` as `run()`'s result.
-A zero converts to the empty error_code a normal run returns.
-
-The drain obligation is unchanged: `fail_enter_run()` still rolls the
-run through `finish()` so everything already published reaches a
-terminal receiver call before `run()` returns; the fix only closes the
-reporting gap that made a never-started worker look like a successful
-run (and left publish after the failed enter accepted work no one would
-drain — the one exception to the stop/publish closed-loop argument).
-The kqueue backend has no reachable enter failure past
-`run_native_loop()`'s `is_open()` pre-check, so its
-`enter_run_error()` is a documented constant zero that gives both
-backends the same `run()` error surface
-(`src/posix/io_context.cpp`, `include/bnio/detail/posix/io_context/native_context.h`).
+The native constructor opens the queue. If it leaves the queue closed,
+`run_native_loop()` returns `not_enough_memory` regardless of the opening
+error. A successful open can still be followed by a Linux entry failure
+when enabling the ring or submitting a wake poll. In that case the worker
+records the negative result in `enter_run_error_`, calls `finish()` and
+returns the corresponding generic-category error. The field belongs to
+the native worker, while shared queues can still have other consumers.
 
 ### Native context single-owner guarantee
 

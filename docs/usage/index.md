@@ -165,16 +165,12 @@ Rules that follow from the table:
 - Write-all and read-all senders report the bytes transferred so far when
   they complete with `set_value(operation_canceled, ...)`; on
   `set_stopped()` no byte count is reported.
-- `io_context::run()` returns an empty error_code when it entered the run
-  loop, including when that loop ended because of a stop. An entry rejected
-  because a stop was already requested (`can_start_run()` is false) returns
-  `operation_canceled` after draining whatever was already published. When
-  the native backend fails to enter its run loop on a worker — the io_uring
-  ring could not be enabled or a wake poll could not be armed — the result
-  carries the backend's error instead: `std::error_code(-errno,
-  std::generic_category())` from the failing enter step. Whatever was already
-  published when the enter failed is still delivered to its receivers before
-  `run()` returns.
+- `io_context::run()` returns success on normal shutdown and
+  `operation_canceled` when a stop request prevents entry. A failed native
+  queue open maps to `not_enough_memory`. On Linux, a subsequent failure to
+  enable the ring or install a wake poll reports the specific entry error.
+  Use `join()` to wait for all accepted work, including work claimed by
+  another thread.
 - With `bexec::sync_wait`, token cancellation yields `std::nullopt`, while a
   context stop yields an engaged optional carrying `operation_canceled`.
 - `when_all` over children aborted by a context stop aggregates their
@@ -709,35 +705,29 @@ Lifecycle and introspection methods:
 | Member | Meaning |
 |--------|---------|
 | `is_open()` | Always true for the compiled POSIX backend; native backend failure is reported by `run()`, not here. |
-| `run()` | Runs the loop on the calling thread. Empty on a normal run, including one that ends because of a stop; `operation_canceled` when entry is rejected after a stop request (published work is drained first); otherwise the backend entry error. |
-| `request_stop()` | Phase-1 stop request: records the stop and broadcasts the wake channel. Takes no lock, aborts no timer, publishes no stopping state, drains nothing, and waits for nothing. Idempotent and the only context operation valid in an async signal handler. |
-| `stop()` | Phase-1 request plus, when no worker is running, synchronous Phase 2 and an inline shared-queue drain. With workers it may briefly take the lifecycle lock but never waits for their exit. Not async-signal-safe. |
-| `join()` | Barrier sender: requests stop, drives Phase 2 itself, waits for every `run()` to return, drains the shared queues, and completes with `set_value()`. |
+| `run()` | Drives one worker on the calling thread. Returns success on normal shutdown, `operation_canceled` on rejected entry or an error on native startup failure. |
+| `request_stop()` | Records the request and signals the shared wake channel. Lock-free and the only signal-safe context operation. |
+| `stop()` | Requests stop and checks for workers under the lifecycle mutex. With no worker, it also completes Phase 2 and drains shared queues inline. |
+| `join()` | Returns a sender. Starting it drives shutdown and waits for worker cleanup and all callbacks of accepted work before delivering `set_value()`. |
 | `is_in_context()` | Whether the calling thread is running this context. |
 | `is_stopped()` | True immediately after `request_stop()` or `stop()`, or once the Phase-2 transition has begun. |
 | `get_post_scheduler()` / `get_dispatch_scheduler()` / `get_defer_scheduler()` | Scheduler handles described above. |
 
-`request_stop()` is the signal-handler entry point: it is lock-free and
-limited to setting the stop request and broadcasting the wake channel. It
-does not abort timers or wait for `run()` to return. The context must
-outlive any signal handler that can call it: destruction closes the shared
-wake channel, so a handler racing the destructor is unsupported. `stop()` is
-safe to call from a receiver callback — it returns without waiting — but it
-is not async-signal-safe. Neither call by itself guarantees that all
-completions have been delivered; use `join()` (or join the `run()` thread)
-before destroying the context and whenever every completion must be
-observed.
+Keep the context alive until every signal handler that can call
+`request_stop()` has returned. A receiver may call `stop()` because it never
+waits for worker exit. When no worker is present it can run other callbacks
+inline. Neither stop call waits for a batch already taken by another thread.
 
-`join()` is the only barrier. It completes Phase 2 itself, waits for all
-workers to exit, and then drains the shared queues; concurrent callers are
-safe. It waits for callbacks of accepted work, including batches removed
-by concurrent drains. An opening worker that fails during stop still hands
-off pending work before the last worker exits. Join excludes other join
-receivers and external calls rejected inline. Finish all external calls
-before destroying the context. Rebuild consumers for the new context layout. Do not start a
-`join()` sender on a thread that is running this context, nor from a receiver
-delivered by a stop/join drain: such a call waits for itself and never
-completes.
+Concurrent `join()` callers may drain different batches. Each waits until
+the callbacks of accepted work have returned, including work handed off by
+a worker that failed to open its native queue during shutdown. Do not start
+a join on a worker of this context or inside a callback delivered by its
+shutdown drain. It would wait for itself.
+
+The application remains responsible for joining its threads and finishing
+external calls before destroying the context. The barrier excludes other
+join receivers and inline rejections on external threads. Rebuild consumers
+for the changed context layout.
 
 ## 4. Express scheduler capability with concepts
 

@@ -462,13 +462,11 @@ class BNIO_EXPORT io_context {
   [[nodiscard]] bool is_open() const noexcept;
 
   /**
-   * Runs the event loop on the calling thread until the context stops;
-   * each call creates one native context for this thread.
+   * Runs one native worker on the calling thread until shutdown.
    *
-   * @return Empty for a normal run, including one that ends because of a
-   *         stop requested after entry; operation_canceled when entry is
-   *         rejected after a stop request (published work is drained first);
-   *         otherwise the native entry error.
+   * @return Success on normal shutdown, operation_canceled on rejected
+   *         entry, not_enough_memory if the native queue failed to open,
+   *         or the backend error if entry failed after opening.
    */
   std::error_code run() noexcept;
 
@@ -490,12 +488,9 @@ class BNIO_EXPORT io_context {
   void request_stop() noexcept;
 
   /**
-   * Requests stop without waiting for workers to exit. With no worker running,
-   * this call also completes Phase 2 (abort pending timers, publish stopping)
-   * and delivers published work inline before returning; otherwise an exiting
-   * worker or join() completes it. This is not a barrier: use join() to wait
-   * for every run() to return. Inflight I/O and queued work complete through
-   * the stop channel.
+   * Requests stop without waiting for workers to exit. When no worker
+   * holds a slot, this caller drives Phase 2 and drains shared queues.
+   * A concurrent drainer can still own a batch when stop() returns.
    *
    * Not async-signal-safe: use request_stop() from a signal handler.
    *
@@ -504,12 +499,12 @@ class BNIO_EXPORT io_context {
   int stop() noexcept;
 
   /**
-   * Stops if needed and waits for every run() to return, then drains the
-   * shared queues. Concurrent callers wait for the same state and may drain
-   * concurrently; every operation is still delivered exactly once.
+   * Starting the sender waits for worker cleanup and callbacks of accepted
+   * work, including batches held by concurrent drainers. Other join receivers
+   * and inline rejections on external threads are outside the barrier.
    *
-   * Must not run on a context worker or a stop/join drain receiver: it waits
-   * for itself and never completes.
+   * Starting it on a worker or inside a shutdown drain of this context
+   * would wait for the calling thread itself.
    */
   [[nodiscard]] join_sender join() noexcept;
 
@@ -741,8 +736,8 @@ class BNIO_EXPORT io_context {
    * succeeds; other threads enqueue under the lock only while Phase 2 has not
    * begun (life_state is none; request_stop() alone does not close it).
    *
-   * @return false if stopping and not enqueued; the caller must then complete
-   *         it inline with set_stopped, like the abort path.
+   * @return false on rejection. The caller completes inline through its
+   *         usual token and context-stop arbitration.
    */
   [[nodiscard]] bool publish_io(operation_base& operation) noexcept;
 
