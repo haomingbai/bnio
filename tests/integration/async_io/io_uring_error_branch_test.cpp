@@ -13,7 +13,7 @@
 //     (0) and the worker parks unarmed waiting for inflight CQEs
 //     (wait_for_io_work's poll_result==0 && !should_finish() outcome);
 //   - -EINTR spurious wakeup propagation (never fatal);
-//   - timer-heap deadline wait (-ETIME expiry) and empty-heap park;
+//   - timer-heap deadline wait (-ETIME expiry) and contended fetch;
 //   - local directed wake (wake_one_sleeping) CQE collection;
 //   - queue_exit() delivery of an operation published from an aborted
 //     receiver (abort_and_deliver_completions' consume loop);
@@ -298,7 +298,7 @@ TEST(IoUringErrorBranchTest, spurious_signal_does_not_stop_run_loop) {
 struct timer_stub_state {
   bool armed = false;
   bool delivered = false;
-  bool always_empty = false;
+  bool contended = false;  // No valid snapshot, even at the final check.
   // Never reports a deadline: every fetch answers true with
   // time_point::max() (an armed heap with no timer to wait for).
   bool no_deadline = false;
@@ -309,7 +309,7 @@ struct timer_stub_state {
 bool timer_stub_fetch(void* heap, time_point& deadline,
                       io_uring_operation_base*& ops) noexcept {
   auto* state = static_cast<timer_stub_state*>(heap);
-  if (state->always_empty) {
+  if (state->contended) {
     return false;
   }
   if (state->no_deadline) {
@@ -329,7 +329,9 @@ bool timer_stub_fetch(void* heap, time_point& deadline,
     return true;
   }
   if (state->delivered || state->due_op == nullptr) {
-    return false;
+    deadline = time_point::max();
+    ops = nullptr;
+    return true;
   }
   ops = state->due_op;
   state->delivered = true;
@@ -337,31 +339,38 @@ bool timer_stub_fetch(void* heap, time_point& deadline,
 }
 
 TEST(IoUringErrorBranchTest, failed_final_timer_fetch_rechecks_without_post) {
+  struct due_operation : io_uring_operation_base {
+    std::atomic<int> calls{0};
+    unsigned final_checks = 0;  // Only the worker calls the timer hooks.
+    void execute() noexcept override { ++calls; }
+  } due;
   io_uring_task_queue_state tasks;
   io_uring_context context;
   if (!queue_init_shared_or_skip(context, tasks)) GTEST_SKIP();
-  struct probe {
-    io_uring_context& worker;
-    unsigned waiting_checks = 0;
-    std::atomic<bool> retried{false};
-  } state{context};
-  tasks.timeout_heap = &state;
+
+  // Ordinary polls see an empty heap. Only the pre-sleep hook can supply
+  // this operation, and only after one failed snapshot.
+  tasks.timeout_heap = &due;
   tasks.try_fetch_timeout_operations =
-      [](void* data, time_point& deadline,
-         io_uring_operation_base*& ops) noexcept {
-        auto& p = *static_cast<probe*>(data);
+      [](void*, time_point& deadline, io_uring_operation_base*& ops) noexcept {
         deadline = time_point::max();
         ops = nullptr;
-        // The sleep handshake polls once before selecting its final deadline.
-        if (p.waiting_checks == 2) p.retried = true;
-        if (p.worker.is_waiting() && ++p.waiting_checks == 2) return false;
         return true;
       };
+  tasks.fetch_before_wait = [](void* heap, time_point& deadline,
+                               io_uring_operation_base*& ops) noexcept {
+    auto& op = *static_cast<due_operation*>(heap);
+    deadline = time_point::max();
+    ops = ++op.final_checks == 2 ? &op : nullptr;
+    return op.final_checks != 1;
+  };
+
   std::thread worker([&] { context.run(); });
-  const bool retried = wait_until([&] { return state.retried.load(); });
+  const bool delivered = wait_until([&] { return due.calls.load() != 0; });
   context.stop();
   worker.join();
-  EXPECT_TRUE(retried);
+  EXPECT_TRUE(delivered) << "the timer needed an unrelated wakeup";
+  EXPECT_EQ(due.calls.load(), 1);
 }
 
 // With a configured timer heap whose nearest deadline expires, the
@@ -396,9 +405,9 @@ TEST(IoUringErrorBranchTest, timer_deadline_expires_and_delivers_due_op) {
   EXPECT_TRUE(due_state->in_context);
 }
 
-// With a configured but permanently empty timer heap the worker parks
-// without a deadline and must still wake for externally posted work.
-TEST(IoUringErrorBranchTest, empty_timer_heap_worker_wakes_on_posted_work) {
+// A worker that repeatedly misses the gate uses bounded waits. It must
+// keep checking CPU work even while no timer snapshot is available.
+TEST(IoUringErrorBranchTest, contended_timer_fetch_allows_posted_work) {
   io_uring_task_queue_state global_tasks;
   io_uring_context context;
   if (!queue_init_shared_or_skip(context, global_tasks)) {
@@ -406,7 +415,7 @@ TEST(IoUringErrorBranchTest, empty_timer_heap_worker_wakes_on_posted_work) {
   }
 
   timer_stub_state stub;
-  stub.always_empty = true;
+  stub.contended = true;
   global_tasks.timeout_heap = &stub;
   global_tasks.try_fetch_timeout_operations = &timer_stub_fetch;
 
@@ -424,7 +433,7 @@ TEST(IoUringErrorBranchTest, empty_timer_heap_worker_wakes_on_posted_work) {
   });
 
   ASSERT_TRUE(wait_until([&context] { return context.is_waiting(); }))
-      << "worker never parked without a timer deadline";
+      << "worker never reached the sleep handshake";
 
   bexec::start(*post_op);
 
@@ -465,7 +474,7 @@ TEST(IoUringErrorBranchTest, timer_heap_without_deadline_parks_and_wakes) {
   });
 
   ASSERT_TRUE(wait_until([&context] { return context.is_waiting(); }))
-      << "worker never parked without a timer deadline";
+      << "worker never reached the sleep handshake";
 
   bexec::start(*post_op);
 

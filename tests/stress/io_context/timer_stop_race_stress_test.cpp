@@ -272,8 +272,9 @@ TEST(TimerStopRaceStressTest, wait_admission_during_workerless_stop) {
     bexec::start(racing_wait);
     const bool raced_inline = raced.load() == 1;
 
-    // The blocked callback proves Phase 2 has scanned all slots. Neither
-    // wait below may depend on this drain taking a second batch.
+    // Only racing_wait above can overlap the scan. The callback below
+    // runs after stopping was published and holds the first drain open.
+    // Subsequent waits must finish without waiting for a second batch.
     const bool draining = entered.try_acquire_for(std::chrono::seconds(5));
     bexec::start(late_wait);
     const int late_at_return = late.load();
