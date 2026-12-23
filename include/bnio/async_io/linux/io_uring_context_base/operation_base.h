@@ -87,8 +87,9 @@ using stop_transition = bnio::async_io::stop_transition;
 
 /** Shared MPSC CPU/I/O queues and worker-group lifecycle state. */
 struct BNIO_EXPORT io_uring_task_queue_state {
-  /** Non-blocking timer-heap fetch (heap, earliest deadline out, expired list
-   *  out); true if it ran, false if another worker is already draining. */
+  /** A successful snapshot returns the next deadline and any ready work.
+   *  False means the deadline is unknown. Only a successful snapshot with
+   *  time_point::max() and no work permits an unbounded timer wait. */
   using try_fetch_timeout_fn = bool (*)(void*, async_io::time_point&,
                                         io_uring_operation_base*&) noexcept;
 
@@ -164,9 +165,11 @@ struct BNIO_EXPORT io_uring_task_queue_state {
   /** Opaque pointer to the shared lazy timer heap; created and owned by
    *  io_context. */
   void* timeout_heap = nullptr;
-  /** Timer-heap fetch hook; set and cleared by io_context with the heap. */
+  /** Nonblocking poll used while processing work. */
   try_fetch_timeout_fn try_fetch_timeout_operations = nullptr;
-  /** Optional final check after registering as a sleeper. */
+  /** Final snapshot after publishing sleep. Only the elected worker can
+   *  block on the heap mutex. Native callers may omit this hook to reuse
+   *  the ordinary poll with a bounded retry on contention. */
   try_fetch_timeout_fn fetch_before_wait = nullptr;
 
   /** Shared wake channel owned by io_context: one write from

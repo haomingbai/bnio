@@ -835,20 +835,16 @@ class BNIO_EXPORT io_context {
                                       detail::timer_slot& timer,
                                       bool token_stopped) noexcept;
 
-  // The *_locked variants require timers_.mutex. Each returns whether a
-  // sleeping worker must be woken; count-returning ones combine both.
+  // The *_locked variants require timers_.mutex. Registration and removal
+  // return whether the caller should wake a worker after unlocking.
   [[nodiscard]] bool register_timer_locked(detail::timer_slot& timer,
                                            time_point now) noexcept;
 
   [[nodiscard]] bool unregister_timer_locked(
       detail::timer_slot& timer) noexcept;
 
-  [[nodiscard]] std::pair<std::size_t, bool> cancel_timer_locked(
-      detail::timer_slot& timer) noexcept;
-
-  [[nodiscard]] std::pair<std::size_t, bool> set_timer_expiry_locked(
-      detail::timer_slot& timer, time_point expiry, time_point now) noexcept;
-
+  // Only rejection leaves the operation with its caller. The timer owns a
+  // submitted wait, and the context ready list owns a staged result.
   enum class wait_admission { submitted, ready, rejected };
   [[nodiscard]] wait_admission start_timer_wait_locked(
       detail::timer_operation_base& operation, detail::timer_slot& timer,
@@ -909,9 +905,10 @@ class BNIO_EXPORT io_context {
   /** Adapts complete_stop() to the shared task-queue hook signature. */
   static void complete_stop_thunk(void* state) noexcept;
 
-  /** Consumes the timer's lock-protected list of submitted waits. */
-  [[nodiscard]] detail::timer_operation_queue take_timer_operations_locked(
-      detail::timer_slot& timer) noexcept;
+  /** Moves all submitted waits to the ready list and returns their count. */
+  [[nodiscard]] std::size_t stage_submitted_waits_locked(
+      detail::timer_slot& timer,
+      detail::timer_completion_kind completion) noexcept;
 
   /**
    * Stages detached waits on the timer-ready list with @p completion; a

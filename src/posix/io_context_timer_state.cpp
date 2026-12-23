@@ -10,6 +10,23 @@
 
 namespace bnio {
 
+void detail::timer_state_data::link_by_expiry(
+    timer_slot& timer, async_io::time_point now) noexcept {
+  if (timer.expiry() > now) {
+    push_heap(timer);
+  } else {
+    push_inactive(timer);
+  }
+}
+
+void detail::timer_state_data::unlink(timer_slot& timer) noexcept {
+  if (timer.active) {
+    erase_heap(timer);
+  } else {
+    erase_inactive(timer);
+  }
+}
+
 void detail::timer_state_data::push_heap(detail::timer_slot& timer) noexcept {
   if (timer.active) {
     return;

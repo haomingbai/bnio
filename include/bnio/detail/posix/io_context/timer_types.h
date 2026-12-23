@@ -73,8 +73,9 @@ struct timer_slot {
     context_.store(context, std::memory_order_release);
   }
 
-  // The context mutex protects heap updates. The saved time also has to
-  // support readers after detachment, when there is no mutex to acquire.
+  // The mutex orders heap changes, and the owner publishes detachment.
+  // Relaxed ticks keep the saved time readable even with no owner to lock.
+  // They never publish the slot links or the submitted wait list.
   [[nodiscard]] async_io::time_point expiry() const noexcept {
     return async_io::time_point(
         async_io::duration(expiry_ticks_.load(std::memory_order_relaxed)));
@@ -102,6 +103,11 @@ struct timer_slot {
 
 struct BNIO_EXPORT timer_state_data {
   io_context* owner = nullptr;
+
+  // Only registration and expiry replacement choose a container by time.
+  // The caller holds mutex and supplies an unlinked slot.
+  void link_by_expiry(timer_slot& timer, async_io::time_point now) noexcept;
+  void unlink(timer_slot& timer) noexcept;
 
   void push_heap(timer_slot& timer) noexcept;
 

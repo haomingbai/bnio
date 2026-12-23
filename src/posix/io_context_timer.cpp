@@ -24,17 +24,9 @@ bool io_context::register_timer_locked(detail::timer_slot& timer,
     return false;
   }
 
-  timer.submitted = {};
-  timer.previous = nullptr;
-  timer.child = nullptr;
-  timer.next = nullptr;
   const time_point previous_deadline = timers_.heap_deadline();
-  // Already-expired timers go to the inactive list; others to the expiry heap.
-  if (timer.expiry() > now) {
-    timers_.push_heap(timer);
-  } else {
-    timers_.push_inactive(timer);
-  }
+  timers_.link_by_expiry(timer, now);
+  // Publish ownership only after the slot belongs to exactly one container.
   timer.set_owner(this);
   return timers_.heap_deadline() < previous_deadline;
 }
@@ -60,17 +52,12 @@ bool io_context::unregister_timer_locked(detail::timer_slot& timer) noexcept {
     return false;
   }
 
-  if (timer.active) {
-    timers_.erase_heap(timer);
-  } else {
-    timers_.erase_inactive(timer);
-  }
-  const detail::timer_operation_queue canceled =
-      take_timer_operations_locked(timer);
-  enqueue_timer_operations_locked(canceled.head,
-                                  detail::timer_completion_kind::canceled);
+  timers_.unlink(timer);
+  const auto canceled = stage_submitted_waits_locked(
+      timer, detail::timer_completion_kind::canceled);
+  // A destructor that observes null can immediately release the slot.
   timer.set_owner(nullptr);
-  return canceled.head != nullptr;
+  return canceled != 0;
 }
 
 void io_context::unregister_timer(detail::timer_slot& timer) noexcept {
@@ -85,80 +72,45 @@ void io_context::unregister_timer(detail::timer_slot& timer) noexcept {
   }
 }
 
-std::pair<std::size_t, bool> io_context::cancel_timer_locked(
-    detail::timer_slot& timer) noexcept {
-  // Caller must hold timers_.mutex; returns {canceled count, wake needed}.
-  if (timer.owner() != this) {
-    return {0, false};
-  }
-
-  const detail::timer_operation_queue canceled =
-      take_timer_operations_locked(timer);
-  enqueue_timer_operations_locked(canceled.head,
-                                  detail::timer_completion_kind::canceled);
-  return {canceled.size, canceled.head != nullptr};
-}
-
 std::size_t io_context::cancel_timer(detail::timer_slot& timer) noexcept {
-  std::pair<std::size_t, bool> result;
+  std::size_t canceled;
   {
-    std::lock_guard context_lock(timers_.mutex);
-    result = cancel_timer_locked(timer);
+    std::lock_guard lock(timers_.mutex);
+    if (timer.owner() != this) return 0;
+    canceled = stage_submitted_waits_locked(
+        timer, detail::timer_completion_kind::canceled);
   }
 
-  if (result.second) {
-    wake_one_if_all_workers_sleeping();
-  }
-  return result.first;
-}
-
-std::pair<std::size_t, bool> io_context::set_timer_expiry_locked(
-    detail::timer_slot& timer, time_point expiry, time_point now) noexcept {
-  if (timer.owner() != this) {
-    // Phase 2 detached the slot between the snapshot and this lock.
-    timer.set_expiry(expiry);
-    return {0, false};
-  }
-
-  const time_point previous_deadline = timers_.heap_deadline();
-  const bool was_active = timer.active;
-  if (was_active) {
-    timers_.erase_heap(timer);
-  } else {
-    timers_.erase_inactive(timer);
-  }
-
-  timer.set_expiry(expiry);
-  const detail::timer_operation_queue canceled =
-      take_timer_operations_locked(timer);
-  const bool has_canceled_operations = canceled.head != nullptr;
-  enqueue_timer_operations_locked(canceled.head,
-                                  detail::timer_completion_kind::canceled);
-
-  if (expiry > now) {
-    timers_.push_heap(timer);
-  } else {
-    timers_.push_inactive(timer);
-  }
-  const bool wake_worker =
-      has_canceled_operations || timers_.heap_deadline() < previous_deadline;
-  return {canceled.size, wake_worker};
+  if (canceled != 0) wake_one_if_all_workers_sleeping();
+  return canceled;
 }
 
 std::size_t io_context::set_timer_expiry(detail::timer_slot& timer,
                                          time_point expiry) noexcept {
-  // Same clock-before-lock rationale as register_timer().
   const time_point now = clock::now();
-  std::pair<std::size_t, bool> result;
+  std::size_t canceled;
+  bool earlier;
   {
-    std::lock_guard context_lock(timers_.mutex);
-    result = set_timer_expiry_locked(timer, expiry, now);
+    std::lock_guard lock(timers_.mutex);
+    if (timer.owner() != this) {
+      // Phase 2 detached the slot after the caller took its owner snapshot.
+      // Save the new expiry without re-registering on the stopped context.
+      timer.set_expiry(expiry);
+      return 0;
+    }
+
+    const time_point previous_deadline = timers_.heap_deadline();
+    timers_.unlink(timer);
+    timer.set_expiry(expiry);
+    canceled = stage_submitted_waits_locked(
+        timer, detail::timer_completion_kind::canceled);
+    timers_.link_by_expiry(timer, now);
+    earlier = timers_.heap_deadline() < previous_deadline;
   }
 
-  if (result.second) {
-    wake_one_if_all_workers_sleeping();
-  }
-  return result.first;
+  // The wake path takes submit_lock and may then lock the sleeper list.
+  if (canceled != 0 || earlier) wake_one_if_all_workers_sleeping();
+  return canceled;
 }
 
 io_context::time_point io_context::timer_expiry(
@@ -203,13 +155,14 @@ bool io_context::start_timer_wait(detail::timer_operation_base& operation,
   return admission != wait_admission::rejected;
 }
 
-detail::timer_operation_queue io_context::take_timer_operations_locked(
-    detail::timer_slot& timer) noexcept {
-  // Detach all submitted waits from this timer slot. Caller must hold
-  // timers_.mutex.
-  const detail::timer_operation_queue operations = timer.submitted;
-  timer.submitted = {};
-  return operations;
+std::size_t io_context::stage_submitted_waits_locked(
+    detail::timer_slot& timer,
+    detail::timer_completion_kind completion) noexcept {
+  // Take the head and count together. Each wait gets its final result here,
+  // while all paths that could claim it still share the timer mutex.
+  const auto pending = std::exchange(timer.submitted, {});
+  enqueue_timer_operations_locked(pending.head, completion);
+  return pending.size;
 }
 
 void io_context::enqueue_timer_operations_locked(
@@ -235,19 +188,17 @@ void io_context::drain_expired_timers_locked(time_point now) noexcept {
       break;
     }
 
-    const detail::timer_operation_queue ready =
-        take_timer_operations_locked(*timer);
     timers_.push_inactive(*timer);
-    enqueue_timer_operations_locked(ready.head,
-                                    detail::timer_completion_kind::value);
+    (void)stage_submitted_waits_locked(*timer,
+                                       detail::timer_completion_kind::value);
   }
 }
 
 void io_context::reverse_ready_operations(
     detail::timer_operation_base* ready,
     detail::native_operation_base*& operations) noexcept {
-  // Reverses the lock-protected ready list into the caller's output list so
-  // the run loop executes the waits in submission order.
+  // The batch is private now. Switch from timer links to native CPU links.
+  // Local push_cpu(list) prepends each item, reversing this list again.
   while (ready != nullptr) {
     detail::timer_operation_base* const operation = ready;
     ready = operation->timer_next_;
@@ -279,14 +230,13 @@ bool io_context::try_fetch_timeout_operations(
     return false;
   }
 
-  // The clock read stays inside the critical section: this path runs once
-  // per run-loop iteration, so a pre-gate read would be wasted on retries.
+  // Sample after acquiring the mutex so time spent waiting for a writer
+  // counts toward expiry. Losing the gate never needs a clock read here.
   const time_point now = clock::now();
   drain_expired_timers_locked(now);
 
   deadline = timers_.heap_deadline();
-  detail::timer_operation_base* ready = timers_.ready;
-  timers_.ready = nullptr;
+  auto* ready = std::exchange(timers_.ready, nullptr);
   context_lock.unlock();
   timers_.timeout_fetching.store(false, std::memory_order_release);
 
@@ -309,8 +259,9 @@ steady_timer::~steady_timer() noexcept {
 }
 
 void steady_timer::transfer_from(steady_timer& other) noexcept {
-  // Unregister the source and re-register this slot with its context, so the
-  // moved-from timer leaves no registration behind.
+  // Transfer only a live registration. An unregistered source leaves the
+  // target detached with its prior expiry (the epoch for a new target).
+  // Unregistering cancels the source waits. Phase 2 can reject re-registration.
   if (auto* context = other.timer_.owner()) {
     const time_point expiry = context->timer_expiry(other.timer_);
     context->unregister_timer(other.timer_);

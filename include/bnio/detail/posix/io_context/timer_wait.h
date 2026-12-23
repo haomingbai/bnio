@@ -22,7 +22,8 @@ class timer_wait_operation : public timer_operation_base {
       : timer_(&timer.timer_), receiver_(std::move(receiver)) {}
 
   void start() noexcept {
-    // connect() binds the timer object. Only start() selects a registration.
+    // connect() borrows the object. This snapshot selects the mutex at
+    // start(), then the owner checks admission again under that mutex.
     const bool token_stopped = detail::stop_requested(receiver_);
     io_context* context = timer_->owner();
     if (context && context->start_timer_wait(*this, *timer_, token_stopped)) {

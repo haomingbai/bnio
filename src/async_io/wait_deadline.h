@@ -12,7 +12,8 @@ time_point wait_deadline(State& state, Operation*& operations) noexcept {
   time_point deadline = time_point::max();
   if (fetch(state.timeout_heap, deadline, operations)) return deadline;
 
-  // Another worker owns the gate. Never interpret an unknown heap as empty.
+  // A losing worker cannot rely on the winner to wake it. Discard any
+  // partial output and bound this one sleep until we can check again.
   operations = nullptr;
   return clock::now() + std::chrono::milliseconds(1);
 }

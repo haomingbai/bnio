@@ -10,6 +10,26 @@
 
 namespace {
 
+TEST(TimerStateTest, linking_chooses_exactly_one_container_at_the_deadline) {
+  bnio::detail::timer_state_data state;
+  bnio::detail::timer_slot slot;
+  const auto now = bnio::steady_timer::clock::now();
+  slot.set_expiry(now);
+  state.link_by_expiry(slot, now);
+  EXPECT_EQ(state.inactive, &slot);
+  EXPECT_EQ(state.heap_front(), nullptr);
+
+  state.unlink(slot);
+  slot.set_expiry(now + bnio::steady_timer::duration{1});
+  state.link_by_expiry(slot, now);
+  EXPECT_EQ(state.inactive, nullptr);
+  EXPECT_EQ(state.heap_front(), &slot);
+
+  state.unlink(slot);
+  EXPECT_EQ(state.heap_front(), nullptr);
+  EXPECT_FALSE(slot.active);
+}
+
 TEST(TimerStateTest, phase_one_accepts_waits_and_preserves_ready_results) {
   bnio::io_context ctx;
   ctx.request_stop();
