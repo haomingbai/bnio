@@ -138,11 +138,10 @@ Every worker owns a **local I/O queue** next to its local CPU queue
 worker-local fast path as `post()`: an operation published from a callback
 running on this context's run loop goes to the worker's own queue, and every
 other publication goes to the shared MPSC I/O queue and wakes a worker.
-`consume_io_tasks()` pops the local queue first and falls back to the shared
-queue only when the local one is empty. The local queue needs no lock, no
-atomic, and no wakeup: the only thread that can push to it is the thread that
-drains it — the publisher is the consumer — and no other worker ever touches
-it (there is no I/O stealing). The queue links operations through the `next`
+`consume_io_tasks()` can prepare both local and shared I/O for one submit.
+Only the owning worker pushes to or drains its local queue, so local
+publication needs no lock, atomic operation or wakeup.
+The queue links operations through the `next`
 field inherited from `io_uring_operation_base`, the same intrusive link the
 local CPU queue and the shared I/O queue use, because on io_uring
 `io_next`/`io_prev` belong exclusively to the inflight doubly-linked list. The

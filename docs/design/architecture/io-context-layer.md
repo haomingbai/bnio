@@ -76,11 +76,14 @@ accepts. Eager immediate completion is
 unchanged: a deferred operation still probes with a direct syscall at
 `start()`, and its completion is published through `publish_cpu_deferred()`.
 
-Workers give the CPU queue priority, then consume I/O: the local I/O queue
-first, the shared queue only when the local one is empty, taking the complete
-list. Busy workloads naturally form larger kernel submission batches; idle
-workloads reach the same drain during the pre-sleep recheck. No count,
-threshold, or explicit flush is involved.
+Workers give CPU work priority by default. A positive
+`cpu_batch_interval` adds [periodic checks](worker-scheduling.md#optional-checks-during-cpu-work)
+during continuous CPU work. Each I/O pop takes a complete list. Linux
+can combine retry, local and shared work in one submit. Kqueue takes the
+first nonempty queue, local first, and can take both queues when periodic
+checks are enabled. The [I/O source order](worker-scheduling.md#7-io-handling)
+also applies to the recheck before sleep. A single operation needs no
+explicit flush.
 
 Layer 3 does not implement native submission. It wraps platform request objects
 in high-level senders, publishes CPU or I/O work through the two paths above,
@@ -150,13 +153,14 @@ exists. Worker scheduling (suspend-list sleep/wake, directed wakeup) is
 documented in
 [`worker-scheduling.md`](worker-scheduling.md).
 
-The shared state is owned by `io_context`, not by any native context. Worker
-registration calls `set_global_state()` before publishing the new worker at the
-list head. `run()` uses that state for CPU work, I/O work, the passive timer
-callback, the awake-worker count, and the group's two-phase stop state
-(`stop_requested` and the tri-state `life_state`: none 0, aborting 1,
-stopping 2). A standalone native context must also receive externally owned
-state before `run()`; no hidden shared-state fallback is allocated.
+The high-level `io_context` owns the shared state and passes it to each
+native worker through `set_global_state()` before the worker runs. The
+worker joins the suspend list only while preparing to sleep or waiting.
+The shared state holds CPU and I/O work, timer hooks, the awake-worker
+count and the group's two-phase stop state (`stop_requested` and the
+tri-state `life_state`). Direct users of the Linux backend must supply
+this state before `run()`. A standalone kqueue context can run with local
+queues alone.
 
 `io_context::request_stop()` is Phase 1: it stores the request and writes the
 shared wake channel without taking a lock. `io_context::stop()` adds the
@@ -178,14 +182,13 @@ stop request cannot enter a new idle run loop; it drains and returns
 `operation_canceled`. A worker that entered the loop returns an empty
 error_code when the stop ends it.
 
-Before a worker blocks, it publishes sleeping in two stages: first its local
-waiting flag, then a decrement of the shared awake-worker count. It then
-rechecks completions, CPU work, I/O work, and the passive timer heap. The
-timer check is guarded by an atomic admission flag so only one worker attempts
-the timer mutex at a time. Finding any work reopens the worker and starts
-another loop pass. Otherwise it blocks until native I/O, an explicit wakeup,
-or the timer heap's next deadline. This handshake replaces both the former
-queued-I/O flush timer and active timer submission.
+Before blocking, a worker sets its waiting flag, links into the suspend
+list and decrements the shared awake count. It then rechecks completions,
+CPU work, I/O work and timers. A single elected fetcher may wait for the
+timer mutex during the final check. A worker that loses the election
+limits this sleep to 1 ms and checks again. A successful fetch supplies
+the next deadline or allows an indefinite wait when the heap is empty.
+See [timer delivery](../timer.md) for the lock order and wakeup rules.
 
 ### Sender Factories
 
@@ -591,7 +594,7 @@ sequenceDiagram
     Note over Ctx: local I/O queue if the caller is a worker, else shared. defer kind always takes the shared queue via publish_io_deferred()
     Ctx->>Worker: notify one worker if sleeping (shared path only)
     Worker->>UCtx: run(): CPU queue first
-    UCtx->>UCtx: consume_io_tasks(): local_state_.pop_io_all(), then global_state_->pop_io_all()
+    UCtx->>UCtx: Check retry, local and shared I/O in order while space remains
     UCtx->>Ring: get_sqe() + operation.prepare(sqe)
     Ring->>K: io_uring_submit()
 

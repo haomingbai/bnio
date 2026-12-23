@@ -320,19 +320,16 @@ void kqueue_task_queue_state::wake_all_sleeping() noexcept {
 }
 ```
 
-It takes only `workers.lock` and runs outside `submit_lock`: the Phase-2
-critical section that stores `stopping` has already been released, so the two
-locks are never nested. The walk starts at `workers.head` and never touches
-`workers.cursor`; rotation belongs to `wake_one_sleeping()`, and a stop
-broadcast must not disturb the publish-path fairness. There is no retry
-around `wake()`: `EAGAIN` means the pipe is already full, so the worker is
-already awake or has a pending wake, and the result is ignored.
+The kqueue broadcast takes only `workers.lock`. Phase 2 has already
+released `submit_lock` after storing `stopping`. The walk starts at
+`workers.head` and leaves `workers.cursor` unchanged so the next directed
+wake keeps its place in the rotation. A full pipe already contains a
+wake, so `EAGAIN` needs no retry.
 
-Phase 1 (`request_stop()`) keeps writing only the shared channel because it
-must stay lock-free and async-signal-safe. Any worker that the hint wakes
-elects Phase 2 through the `life_state` CAS (`complete_stop()` is
-idempotent), and that elected caller issues the per-worker writes above; a
-worker the hint misses is woken by them instead.
+Phase 1 (`request_stop()`) writes only the shared channel to stay
+lock-free and async-signal-safe. A worker that receives the hint can
+drive Phase 2. The winner of the `life_state` CAS sends the per-worker
+wakes above, including to sleepers that missed the shared hint.
 
 On Linux, Phase 2 writes the shared eventfd once, outside `submit_lock`.
 All rings watch one counter. One write can notify several installed polls,
