@@ -330,16 +330,16 @@ operation; the abort machinery itself is untouched.
   value; the `set_value(ec)` overwrite for context-stop
   `value(operation_canceled)` delivery is retained
   (`detail/ssl/async_operations/state_machine.h:118`).
-- **Resolve is three-stage with a source-incompatible signature.** The
-  POSIX resolve `execute()` honors cancellation seen at start and checks the token again (`set_stopped()`), then
-  `context_->is_stopped()` (`set_value(operation_canceled, 0)` with DNS
-  skipped — the not-yet-executed queued-work rule), then runs the resolver
-  and delivers the real result
-  (`detail/posix/io_context/native_io.h`, shared by both backends). Resolve sender
-  signatures gained `set_stopped_t()`. The async_io-layer resolve mirrors
-  the token arbitration and signature change but does not check context
-  stop — that layer does not observe `life_state` (see
-  [`async-io-layer.md`](async-io-layer.md)).
+- **DNS resolution.** Both backends use the same
+  [POSIX operation](../../../include/bnio/detail/posix/io_context/resolve.h).
+  It remembers cancellation at `start()`. If that check passed, the worker or
+  stop drain queries the receiver environment again before reading the context
+  stop state. A rejected publish runs the same checks inline. A token observed
+  at either check yields `set_stopped()`. A stopped context otherwise yields
+  `set_value(operation_canceled, 0)`. Both paths leave the output untouched.
+  After the checks, synchronous resolution determines the result.
+  The lower-level [native senders](async-io-layer.md) sample the token at
+  startup only and do not observe the high-level context stop state.
 
 #### Eager Immediate-Completion Toggle
 

@@ -123,9 +123,9 @@ Which channel a cancellation fires on depends only on its source:
 
 Rules that follow from the table:
 
-- Both sources racing: when the stop token is cancelled and the context is
-  stopping at the same time, the token wins — the operation completes with
-  `set_stopped()`.
+- A token cancellation observed during completion arbitration takes priority
+  over context stop. Each operation defines when it checks the token. A later
+  cancellation cannot replace an already selected result.
 - `io_context::stop()` requests the stop and returns. Phase 1 only records
   the request; Phase 2 (abort pending timers, publish `stopping`) and the
   drain are completed by the workers as they leave `run()`, by `join()`, or —
@@ -180,11 +180,12 @@ Rules that follow from the table:
 - `when_all` over children aborted by a context stop aggregates their
   `set_value(operation_canceled, ...)` completions instead of
   short-circuiting with `set_stopped()`.
-- High-level DNS checks the receiver token at start and again before
-  executing a queued query. Cancellation observed at either point delivers
-  `set_stopped()` without writing endpoints. Otherwise a stopped context
-  delivers `set_value(operation_canceled, 0)`. Once resolution starts,
-  cancellation cannot interrupt it. Keep the output alive until completion.
+- High-level DNS checks the receiver token at startup and, if still active,
+  again at execution. Cancellation observed at either point delivers
+  `set_stopped()` without writing endpoints. The context stop check follows
+  separately and can yield `set_value(operation_canceled, 0)`. A token
+  cancellation after its last check cannot interrupt resolution. Keep the
+  output alive until completion.
 - DNS `async_resolve(...)` senders declare `set_stopped_t()` in their
   completion signatures: receivers connected to them must handle
   `set_stopped()` (source-breaking change; previously cancellation was

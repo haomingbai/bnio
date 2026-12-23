@@ -738,16 +738,16 @@ the completion stopped and routes through the same arbitration
 (`include/bnio/detail/posix/io_context/class.h:176`), which makes both
 "queued CPU work that never ran delivers `value(operation_canceled)`" and
 "the token wins the race" hold at the single delivery point.
-`resolve_operation::execute()` is three-way: token cancelled →
-`set_stopped()`; context stopped → `set_value(operation_canceled, 0)` with
-DNS skipped (queued work that never executed); otherwise run the resolver
-and deliver the real result
-(`include/bnio/detail/bsd/io_context_native_io/common.h:359`, Linux mirror
-`include/bnio/detail/linux/io_context_native_io/common.h:303`). The
-async_io-layer resolve senders arbitrate the token only and never observe
-io_context stop (`include/bnio/async_io/bsd/kqueue_operations/resolve.h:89`,
-Linux mirror `include/bnio/async_io/linux/io_uring_operations/resolve.h`),
-matching the post-operation layering difference documented below.
+
+The [POSIX DNS operation](../../include/bnio/detail/posix/io_context/resolve.h)
+remembers cancellation seen at startup and checks the token again if needed
+at execution. The CPU queue publishes the startup observation to whoever
+takes the operation. A worker, a stop drain and a rejected publisher all
+use the same completion order. Observed cancellation delivers `set_stopped()`.
+Otherwise a stopped context yields `set_value(operation_canceled, 0)`.
+Once started, the resolver runs synchronously and its result stands. The caller keeps the
+output storage alive until completion. The native `async_io` DNS senders
+sample the token only at startup.
 
 Two teardown rules complete the picture. Both native consume loops drive
 the shared Phase 2 first when they observe a Phase-1 request, then gate on
