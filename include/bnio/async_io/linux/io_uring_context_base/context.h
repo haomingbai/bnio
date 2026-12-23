@@ -209,10 +209,12 @@ class BNIO_EXPORT io_uring_context {
   /** Publishes a local queue's operations to the shared CPU queue. */
   void push_cpu_tasks(operation_queue& operations) noexcept;
 
-  /** Consumes the SQ-full retry slot, then the local queue, then the shared
-   *  queue; submits once. Stops pulling new sources as soon as the SQ fills
-   *  so backpressured work stays queued. */
+  /** Processes retry, local and shared batches in order. A full SQ or a
+   *  stop observed between batches ends collection before the one submit. */
   [[nodiscard]] bool consume_io_tasks() noexcept;
+
+  /** Cancels queued I/O from all three sources, including the retry slot. */
+  [[nodiscard]] bool drain_queued_io() noexcept;
 
   /** Prepares a list of operations into SQEs, appending successes to
    *  @p prepared (LIFO) and failing non-EAGAIN prepare errors inline.

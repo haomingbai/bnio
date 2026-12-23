@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cerrno>
 
+#include "../io_batch.h"
 #include "kqueue_context_internal.h"
 
 namespace bnio::async_io::bsd_native {
@@ -37,36 +38,25 @@ bool kqueue_context::consume_io_tasks() noexcept {
   // stopping would never be published and the loop would spin forever.
   complete_pending_stop();
 
-  // While stopping/closing, abort instead of registering: an armed EV_ADD
-  // could hang stop(). complete_submit_stopped() delivers the stop channel
-  // (operation_canceled, or set_stopped if the token raced).
   if (stop_requested() || closing_requested()) {
-    bool found = false;
-    if (kqueue_io_operation_base* operations = local_state_.pop_io_all()) {
-      found = true;
-      drain_io_list_complete_stopped(operations);
-    }
-    if (global_state_ != nullptr) {
-      if (kqueue_io_operation_base* operations = global_state_->pop_io_all()) {
-        found = true;
-        drain_io_list_complete_stopped(operations);
-      }
-    }
-    return found;
+    return drain_queued_io();
   }
 
-  // Local queue first (keeps the operation on the worker that owns the
-  // connection). With periodic checks also service the shared queue.
-  kqueue_io_operation_base* operations = local_state_.pop_io_all();
-  const bool local = operations != nullptr;
-  if (local) register_batch(operations);
-  if (global_state_ && (!local || options_.cpu_batch_interval)) {
-    if (auto* shared = global_state_->pop_io_all()) {
-      register_batch(shared);
-      return true;
-    }
+  auto* local = local_state_.pop_io_all();
+  if (local) register_batch(local);
+  if (!global_state_) return local != nullptr;
+
+  // With periodic checks enabled, a local batch may be followed by a
+  // shared one. Never register another filter after observing stop.
+  if (local && (options_.cpu_batch_interval == 0 ||
+                !async_io::detail::can_take_next_io_batch(stop_requested(),
+                                                          *global_state_))) {
+    return true;
   }
-  return local;
+  auto* shared = global_state_->pop_io_all();
+  if (!shared) return local != nullptr;
+  register_batch(shared);
+  return true;
 }
 
 void kqueue_context::register_batch(
@@ -357,12 +347,16 @@ void kqueue_context::abort_inflight_io() noexcept {
     local_state_.push_cpu(*op);
   }
 
-  // Drain still-unregistered I/O from both queues so callbacks that published
-  // here are completed instead of leaked.
-  drain_io_list_complete_stopped(local_state_.pop_io_all());
-  if (global_state_ != nullptr) {
-    drain_io_list_complete_stopped(global_state_->pop_io_all());
-  }
+  (void)drain_queued_io();
+}
+
+bool kqueue_context::drain_queued_io() noexcept {
+  auto* local = local_state_.pop_io_all();
+  drain_io_list_complete_stopped(local);
+  if (!global_state_) return local != nullptr;
+  auto* shared = global_state_->pop_io_all();
+  drain_io_list_complete_stopped(shared);
+  return local || shared;
 }
 
 void kqueue_context::drain_io_list_complete_stopped(

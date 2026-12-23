@@ -9,7 +9,9 @@
 
 #include <cassert>
 #include <cerrno>
+#include <utility>
 
+#include "../io_batch.h"
 #include "io_uring_context_internal.h"
 
 namespace bnio::async_io::linux_native {
@@ -42,58 +44,37 @@ bool io_uring_context::consume_io_tasks() noexcept {
   // stopping would never be published and the loop would spin forever.
   complete_pending_stop();
 
-  // Teardown guard: while stopping or closing, abort instead of preparing —
-  // the ring is going away and the completion contract requires the stop
-  // channel, not a submit error. Implements stop()'s queued-work rule.
   if (stop_requested() || global_state_->closing_requested()) {
-    bool found = false;
-    if (pending_io_retry_ != nullptr) {
-      found = true;
-      drain_io_list_complete_stopped(pending_io_retry_);
-      pending_io_retry_ = nullptr;
-    }
-    if (io_uring_io_operation_base* operations = local_state_.pop_io_all()) {
-      found = true;
-      drain_io_list_complete_stopped(operations);
-    }
-    if (io_uring_io_operation_base* operations = global_state_->pop_io_all()) {
-      found = true;
-      drain_io_list_complete_stopped(operations);
-    }
-    return found;
+    return drain_queued_io();
   }
 
   io_uring_io_operation_base* prepared = nullptr;
   io_uring_io_operation_base* remaining = nullptr;
   bool found_work = false;
 
-  // Priority: retry slot, then local (ownership), then shared; once the SQ
-  // fills, leave untaken sources for other workers.
-  io_uring_io_operation_base* operations = pending_io_retry_;
-  pending_io_retry_ = nullptr;
-  if (operations != nullptr) {
+  // Only a nonempty batch needs a new stop check. Short-circuit before
+  // popping the next source, leaving its ownership unchanged.
+  const auto prepare_and_continue = [&](auto* batch) noexcept {
+    if (!batch) return true;
     found_work = true;
-    remaining = prepare_io_batch(operations, prepared);
-  }
-  if (remaining == nullptr) {
-    operations = local_state_.pop_io_all();
-    if (operations != nullptr) {
+    remaining = prepare_io_batch(batch, prepared);
+    if (remaining) return false;
+    return async_io::detail::can_take_next_io_batch(stop_requested(),
+                                                    *global_state_);
+  };
+  if (prepare_and_continue(std::exchange(pending_io_retry_, nullptr)) &&
+      prepare_and_continue(local_state_.pop_io_all())) {
+    if (auto* shared = global_state_->pop_io_all()) {
       found_work = true;
-      remaining = prepare_io_batch(operations, prepared);
-    }
-  }
-  if (remaining == nullptr) {
-    operations = global_state_->pop_io_all();
-    if (operations != nullptr) {
-      found_work = true;
-      remaining = prepare_io_batch(operations, prepared);
+      remaining = prepare_io_batch(shared, prepared);
     }
   }
   if (!found_work) {
     return false;
   }
 
-  // One submit covers every SQE prepared from the sources above.
+  // Even when stop interrupted collection, submit and track the SQEs we
+  // already prepared. The next pass owns the untouched queues.
   const int submit_result = submit_and_track_prepared(prepared);
   if (submit_result < 0) {
     fail_io_list(prepared, submit_result);
@@ -268,12 +249,17 @@ void io_uring_context::abort_inflight_io() noexcept {
     local_state_.push_cpu(*op);
   }
 
-  // Drain unregistered I/O (retry slot, then local and shared queues) so
-  // callbacks that published here are completed instead of leaked.
-  drain_io_list_complete_stopped(pending_io_retry_);
-  pending_io_retry_ = nullptr;
-  drain_io_list_complete_stopped(local_state_.pop_io_all());
-  drain_io_list_complete_stopped(global_state_->pop_io_all());
+  (void)drain_queued_io();
+}
+
+bool io_uring_context::drain_queued_io() noexcept {
+  auto* retry = std::exchange(pending_io_retry_, nullptr);
+  drain_io_list_complete_stopped(retry);
+  auto* local = local_state_.pop_io_all();
+  drain_io_list_complete_stopped(local);
+  auto* shared = global_state_->pop_io_all();
+  drain_io_list_complete_stopped(shared);
+  return retry || local || shared;
 }
 
 void io_uring_context::drain_io_list_complete_stopped(

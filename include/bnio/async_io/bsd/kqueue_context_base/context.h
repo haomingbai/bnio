@@ -273,14 +273,15 @@ class BNIO_EXPORT kqueue_context {
   [[nodiscard]] bool run_cpu_batch() noexcept;
 
   /**
-   * Consumes staged I/O tasks, local queue first, then the shared queue.
-   *
-   * Once stop or close is requested, popped operations complete as stopped
-   * instead of being registered: EV_ADD still succeeds on an open kqueue,
-   * so arming them could starve the finish() break condition.
+   * Consumes one local or shared batch. Periodic checks allow a shared
+   * batch after local work if no stop was observed during registration.
+   * During teardown queued operations complete without registration.
    */
   [[nodiscard]] bool consume_io_tasks() noexcept;
   void register_batch(kqueue_io_operation_base* operations) noexcept;
+
+  /** Cancels both queues without installing new filters during teardown. */
+  [[nodiscard]] bool drain_queued_io() noexcept;
 
   /** Adds an I/O operation to the inflight doubly-linked list. */
   void add_inflight(kqueue_io_operation_base& operation) noexcept;
