@@ -176,6 +176,11 @@ A worker that loses the final gate uses a 1 ms native timeout and retries.
 A successful empty snapshot allows an unbounded wait. A finite deadline
 bounds the native wait and ready operations go to the local CPU queue.
 
+On BSD, `kevent()` takes a relative timeout. After `EINTR` the worker
+leaves a finite wait and checks the heap again before sleeping. It computes
+the remaining time from the current earliest absolute deadline. This
+also lets it collect timers that expired while the signal was handled.
+
 When a newly registered/rearmed timer becomes the earliest deadline, or a
 mutation adds ready completions, the context wakes one worker only if all
 published workers are sleeping. Starting a wait on an already active timer

@@ -499,6 +499,11 @@ native timeout. New work or a stop can end the wait path before the
 blocking call. In either case `end_wait()` removes the worker from the
 list before the next phase.
 
+On an interrupted blocking `kevent()`, the worker checks for shutdown,
+including a stop requested by a signal handler. An unbounded wait can
+retry in place if the worker must keep running. A finite wait returns
+to the ready phase to [recompute its timeout](../timer.md#passive-deadline-integration).
+
 For shutdown, see [the I/O batch boundary](../lifecycle.md#why-both-consume-loops-refuse-new-io-past-the-stop-observation)
 and the rules for delivering queued and inflight work.
 
