@@ -306,33 +306,37 @@ TEST(JoinStopRaceTest, barrier_waits_for_a_batch_held_by_another_drain) {
     SCOPED_TRACE(use_join);
     bnio::io_context ctx;
     struct batch {
-      std::binary_semaphore entered{0}, release{0};
-      std::atomic<int> started{0}, finished{0};
+      std::binary_semaphore entered{0}, armed{0}, release{0};
+      std::atomic<int> started{0};
+      std::atomic<int> finished[2]{};
       int at_join = -1;
     } state;
     struct task {
       batch& b;
+      unsigned index;
       void set_value(std::error_code ec) noexcept {
         EXPECT_EQ(ec, std::errc::operation_canceled);
         if (++b.started == 1) {
           b.entered.release();
-          // The timeout releases the first drain on a correct implementation.
+          // Start the time window only once the other thread is about to
+          // join. An early join completion will release this callback.
+          b.armed.acquire();
           (void)b.release.try_acquire_for(250ms);
         }
-        ++b.finished;
+        ++b.finished[index];
       }
       void set_stopped() noexcept { set_value({}); }
     };
     struct observer {
       batch& b;
       void set_value() noexcept {
-        b.at_join = b.finished.load();
+        b.at_join = b.finished[0].load() + b.finished[1].load();
         b.release.release();
       }
     };
     auto post = ctx.get_post_scheduler();
-    auto a = post.schedule().connect(task{state});
-    auto b = post.schedule().connect(task{state});
+    auto a = post.schedule().connect(task{state, 0});
+    auto b = post.schedule().connect(task{state, 1});
     a.start();
     b.start();
     std::atomic<bool> done{false};
@@ -344,12 +348,14 @@ TEST(JoinStopRaceTest, barrier_waits_for_a_batch_held_by_another_drain) {
       else
         ctx.stop();
     });
-    const bool paused = state.entered.try_acquire_for(2s);
+    EXPECT_TRUE(state.entered.try_acquire_for(2s));
+    EXPECT_EQ(state.started.load(), 1);
+    state.armed.release();
     barrier.start();
     drain.join();
-    EXPECT_TRUE(paused);
     EXPECT_EQ(state.at_join, 2);
-    EXPECT_EQ(state.finished.load(), 2);
+    EXPECT_EQ(state.finished[0].load(), 1);
+    EXPECT_EQ(state.finished[1].load(), 1);
     EXPECT_EQ(done.load(), use_join);
   }
 }

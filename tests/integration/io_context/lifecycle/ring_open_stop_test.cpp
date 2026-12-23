@@ -37,6 +37,9 @@ void check_ring_open_failure(bool request_stop) {
   if (request_stop) {
     ctx.stop();
   }
+  // The live worker slot prevents a no-worker drain. Only its exit can
+  // deliver the queued task after this failed open.
+  EXPECT_EQ(calls, 0U);
   proceed.release();
   worker.join();
 
