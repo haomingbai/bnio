@@ -171,17 +171,20 @@ io_uring_context::handle_run_ready_tasks() noexcept {
   // Drain CQEs first to keep the ring backlog small under load.
   (void)collect_ready_cqes();
 
-  // One CPU batch (local -> shared) per pass bounds this thread's stack use.
+  // Count the first CPU batch of each ready pass, local or shared.
   if (run_cpu_batch()) {
-    if (async_io::detail::check_other_sources(options_.cpu_batch_interval,
-                                              scheduling_state_.cpu_batches)) {
-      if (should_finish()) return run_phase::finish_drain;
-      // Check independently so a busy source cannot mask the next one.
-      if (global_state_) execute_tasks(global_state_->pop_cpu_all());
-      if (should_finish()) return run_phase::finish_drain;
-      (void)consume_timeout_operations();
-      (void)consume_io_tasks();
+    if (!async_io::detail::check_other_sources(options_.cpu_batch_interval,
+                                               scheduling_state_.cpu_batches)) {
+      return run_phase::run_ready_tasks;
     }
+
+    // Either batch can request stop. The extra shared batch does not
+    // advance the counter or suppress the timer and I/O checks.
+    if (should_finish()) return run_phase::finish_drain;
+    execute_tasks(global_state_->pop_cpu_all());
+    if (should_finish()) return run_phase::finish_drain;
+    (void)consume_timeout_operations();
+    (void)consume_io_tasks();
     return run_phase::run_ready_tasks;
   }
   scheduling_state_.cpu_batches = 0;

@@ -64,16 +64,7 @@ kqueue_operation_base* kqueue_context::fetch_cpu_task() noexcept {
   if (kqueue_operation_base* operations = local_state_.pop_cpu_all()) {
     return operations;
   }
-
-  if (global_state_ == nullptr) {
-    return nullptr;
-  }
-
-  if (kqueue_operation_base* operations = global_state_->pop_cpu_all()) {
-    return operations;
-  }
-
-  return nullptr;
+  return global_state_ ? global_state_->pop_cpu_all() : nullptr;
 }
 
 bool kqueue_context::run_cpu_batch() noexcept {

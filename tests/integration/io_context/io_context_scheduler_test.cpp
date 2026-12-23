@@ -132,7 +132,8 @@ void check_cpu_chain(bool periodic) {
   ASSERT_EQ(::write(fds[1], "x", 1), 1);
   bnio::io_context_options options;
   options.enable_immediate_io = false;
-  if (periodic) options.platform.cpu_batch_interval = 8;
+  constexpr unsigned interval = 8;
+  if (periodic) options.platform.cpu_batch_interval = interval;
   bnio::io_context ctx(options);
   auto post = ctx.get_post_scheduler();
   int turns = 0, shared = -1, timer = -1, readable = -1;
@@ -166,7 +167,9 @@ void check_cpu_chain(bool periodic) {
     EXPECT_EQ(readable, -2);
     return;
   }
-  EXPECT_GE(shared, 0);
+  // The chain starts in the shared queue, then posts locally. The first
+  // callback defers the marker until the first periodic shared fetch.
+  EXPECT_EQ(shared, static_cast<int>(interval));
   EXPECT_GE(timer, 0);
   EXPECT_GE(readable, 0);
   EXPECT_LT(turns, limit);

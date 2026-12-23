@@ -61,12 +61,7 @@ io_uring_operation_base* io_uring_context::fetch_cpu_task() noexcept {
   if (io_uring_operation_base* operations = local_state_.pop_cpu_all()) {
     return operations;
   }
-
-  if (io_uring_operation_base* operations = global_state_->pop_cpu_all()) {
-    return operations;
-  }
-
-  return nullptr;
+  return global_state_->pop_cpu_all();
 }
 
 bool io_uring_context::run_cpu_batch() noexcept {

@@ -76,7 +76,10 @@ struct io_uring_context_options {
    */
   int event_fd = -1;
 
-  /** Check other sources every N CPU batches. Zero keeps strict priority. */
+  /**
+   * After N consecutive ready passes with CPU work, also check the shared
+   * CPU queue, timers and I/O. Zero keeps strict CPU priority.
+   */
   unsigned cpu_batch_interval = 0;
 };
 

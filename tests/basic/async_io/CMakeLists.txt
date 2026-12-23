@@ -7,6 +7,7 @@ endfunction()
 
 bnio_add_basic_async_io_test(address address_test.cpp)
 bnio_add_basic_async_io_test(buffer_view buffer_view_test.cpp)
+bnio_add_basic_async_io_test(cpu_batch cpu_batch_test.cpp)
 bnio_add_basic_async_io_test(descriptor_view descriptor_view_test.cpp)
 bnio_add_basic_async_io_test(dns_query dns_query_test.cpp)
 bnio_add_basic_async_io_test(io_batch io_batch_test.cpp)
