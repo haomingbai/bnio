@@ -17,7 +17,6 @@
 #include <bnio/async_io/bsd/kqueue_operations/file.h>
 #include <bnio/async_io/bsd/kqueue_operations/poll.h>
 #include <bnio/async_io/bsd/kqueue_operations/socket.h>
-#include <bnio/async_io/dns/resolve.h>
 #include <bnio/detail/error_code.h>
 
 #include <algorithm>
@@ -27,14 +26,6 @@
 #include <utility>
 
 namespace bnio::detail {
-
-/** Returns whether the receiver's environment stop token has been requested. */
-template <class Receiver>
-[[nodiscard]] bool stop_requested(const Receiver& receiver) noexcept {
-  auto environment = bexec::get_env(receiver);
-  auto token = bexec::query(environment, bexec::get_stop_token);
-  return token.stop_requested();
-}
 
 /** Converts a negative errno result into a generic-category error code. */
 [[nodiscard]] inline std::error_code errno_result(int result) noexcept {
@@ -102,7 +93,7 @@ class native_io_operation : public io_context::operation_base {
 
   /** Probes the descriptor once, then completes or registers. */
   void start() noexcept {
-    if (stop_requested(receiver_)) {
+    if (detail::stop_requested(receiver_)) {
       // Token cancel at start: mark stopped; execute()'s arbitration
       // delivers set_stopped (token wins) or set_value(operation_canceled).
       completion_ = completion_kind::stopped;
@@ -165,7 +156,7 @@ class native_io_operation : public io_context::operation_base {
                            this->flags);
         break;
       case completion_kind::stopped:
-        if (stop_requested(receiver_)) {
+        if (detail::stop_requested(receiver_)) {
           bexec::set_stopped(std::move(receiver_));
         } else {
           request_.set_value(
@@ -300,7 +291,7 @@ class native_poll_operation : public io_context::operation_base {
 
   /** Checks the stop token, then registers for readiness. */
   void start() noexcept {
-    if (stop_requested(receiver_)) {
+    if (detail::stop_requested(receiver_)) {
       // Token cancel at start: mark stopped; execute()'s arbitration
       // delivers set_stopped (token wins) or set_value(operation_canceled).
       completion_ = completion_kind::stopped;
@@ -344,7 +335,7 @@ class native_poll_operation : public io_context::operation_base {
       case completion_kind::stopped:
         // Stopped: a cancelled stop token wins with set_stopped(); otherwise
         // the abort delivers set_value(operation_canceled, 0).
-        if (stop_requested(receiver_)) {
+        if (detail::stop_requested(receiver_)) {
           bexec::set_stopped(std::move(receiver_));
         } else {
           bexec::set_value(std::move(receiver_),

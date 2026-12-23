@@ -23,7 +23,7 @@ class timer_wait_operation : public timer_operation_base {
 
   void start() noexcept {
     // connect() binds the timer object. Only start() selects a registration.
-    const bool token_stopped = stop_requested(receiver_);
+    const bool token_stopped = detail::stop_requested(receiver_);
     io_context* context = timer_->owner();
     if (context && context->start_timer_wait(*this, *timer_, token_stopped)) {
       return;

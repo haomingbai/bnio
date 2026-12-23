@@ -1,5 +1,3 @@
-#include <array>
-#include <stop_token>
 // Lightweight API-level checks for the stop state:
 //   - is_stopped() is false initially and true right after request_stop();
 //   - request_stop() is idempotent;
@@ -189,36 +187,6 @@ TEST(StopStateApiTest, reentrant_stop_and_late_run_after_join) {
     EXPECT_EQ(ctx.run(), std::errc::operation_canceled);
     EXPECT_EQ(calls, 1);
   }
-}
-
-TEST(StopStateApiTest, rejected_dns_preserves_token_precedence) {
-  struct receiver {
-    std::stop_token token;
-    counts& result;
-    auto get_env() const noexcept { return *this; }
-    auto query(bexec::get_stop_token_t) const noexcept { return token; }
-    void set_value(std::error_code ec, std::size_t n) noexcept {
-      EXPECT_EQ(ec, std::errc::operation_canceled);
-      EXPECT_EQ(n, 0U);
-      ++result.canceled;
-    }
-    void set_stopped() noexcept { ++result.stopped; }
-  };
-  bnio::io_context ctx;
-  ctx.stop();
-  std::array<bnio::ip::endpoint, 1> endpoints{};
-  const auto query = ctx.get_defer_scheduler().async_resolve(
-      "127.0.0.1", "80", bnio::dns_result_view(endpoints));
-  counts c;
-  std::stop_source source;
-  auto a = query.connect(receiver{source.get_token(), c});
-  a.start();
-  EXPECT_EQ(c.canceled.load(), 1);
-  source.request_stop();
-  auto b = query.connect(receiver{source.get_token(), c});
-  b.start();
-  EXPECT_EQ(c.stopped.load(), 1);
-  EXPECT_EQ(c.canceled.load(), 1);
 }
 
 }  // namespace

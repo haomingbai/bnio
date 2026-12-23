@@ -9,7 +9,6 @@
 #else
 #define BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_COMMON_H_
 
-#include <bnio/async_io/dns/resolve.h>
 #include <bnio/detail/error_code.h>
 
 #include <algorithm>
@@ -34,13 +33,6 @@ class context_eager_control {
  private:
   io_context* context_;
 };
-
-template <class Receiver>
-[[nodiscard]] bool stop_requested(const Receiver& receiver) noexcept {
-  auto env = bexec::get_env(receiver);
-  auto token = bexec::query(env, bexec::get_stop_token);
-  return token.stop_requested();
-}
 
 template <class Model>
 concept has_immediate_io = requires(Model& model) {
@@ -153,7 +145,7 @@ class native_io_operation : public io_context::operation_base {
   [[nodiscard]] bool rearm_on_eagain() const noexcept override { return true; }
 
   void start() noexcept {
-    if (stop_requested(receiver_)) {
+    if (detail::stop_requested(receiver_)) {
       // Token cancel at start: mark stopped; execute()'s arbitration
       // delivers set_stopped (token wins) or set_value(operation_canceled).
       completion_ = completion_kind::stopped;
@@ -200,7 +192,7 @@ class native_io_operation : public io_context::operation_base {
       case completion_kind::stopped:
         // Abort: token cancel -> set_stopped, else operation_canceled with
         // result -1; 0 would hand an accept caller a real (stdin) descriptor.
-        if (stop_requested(receiver_)) {
+        if (detail::stop_requested(receiver_)) {
           bexec::set_stopped(std::move(receiver_));
         } else {
           model_.set_value(std::move(receiver_),

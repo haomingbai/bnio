@@ -266,7 +266,7 @@ class write_all_operation {
   write_all_operation& operator=(write_all_operation&&) = delete;
 
   void start() noexcept {
-    if (stop_requested(receiver_)) {
+    if (detail::stop_requested(receiver_)) {
       // Stop token already cancelled: set_stopped wins.
       complete_stopped();
       return;

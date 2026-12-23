@@ -41,6 +41,15 @@ namespace bnio {
 
 namespace detail {
 
+// Consult the receiver environment through bexec. Qualify calls to this
+// helper so a free function next to the receiver cannot intercept them.
+template <class Receiver>
+[[nodiscard]] bool stop_requested(const Receiver& receiver) noexcept {
+  auto env = bexec::get_env(receiver);
+  auto token = bexec::query(env, bexec::get_stop_token);
+  return token.stop_requested();
+}
+
 /**
  * Scheduling policy used by io_context scheduler handles.
  *
@@ -163,9 +172,7 @@ class BNIO_EXPORT io_context {
       void complete() noexcept {
         // A cancelled receiver stop token wins with set_stopped(); otherwise
         // a stopping context yields set_value(operation_canceled).
-        auto env = bexec::get_env(receiver_);
-        auto token = bexec::query(env, bexec::get_stop_token);
-        if (token.stop_requested()) {
+        if (detail::stop_requested(receiver_)) {
           bexec::set_stopped(std::move(receiver_));
           return;
         }
