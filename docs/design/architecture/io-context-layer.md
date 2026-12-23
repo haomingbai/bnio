@@ -170,8 +170,9 @@ write to each suspended worker's channel. A loser waits until `stopping`
 is visible.
 Workers drive the same transition
 from `should_finish()`, `finish()`, `queue_exit()`, and `consume_io_tasks()`.
-`join()` is the barrier that drives Phase 2 itself, waits for every `run()`
-to return, and drains the shared queues. `run()` entry requires
+`join()` drives Phase 2, waits for worker cleanup, and covers callbacks
+from every concurrent drain of accepted work. The caller still owns the
+threads and other external calls. Native loop entry requires
 `stop_requested == 0` and `life_state == none`, so a worker that races the
 stop request cannot enter a new idle run loop; it drains and returns
 `operation_canceled`. A worker that entered the loop returns an empty

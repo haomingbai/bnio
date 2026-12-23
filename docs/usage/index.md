@@ -131,10 +131,10 @@ Rules that follow from the table:
   drain are completed by the workers as they leave `run()`, by `join()`, or —
   when no worker is running — synchronously by the `stop()` caller, which
   also drains the shared queues inline. `io_context::request_stop()` is the
-  async-signal-safe Phase-1-only form: it never aborts timers, publishes no
-  stopping state, and drains nothing, so after calling it from a signal
-  handler still wait for `run()` to return (or use `join()`) before
-  destroying the context or reusing buffers.
+  async-signal-safe Phase-1-only form. It leaves timer cancellation and
+  delivery to Phase 2 and the drainers. After a signal, use `join()` from
+  ordinary code to wait for worker cleanup and accepted callbacks. Finish
+  external calls and retire signal handlers before destroying the context.
 - An unregistered timer (`context == nullptr`, observable via
   `steady_timer::has_context()`) is legal to keep using: `cancel()` and
   `expires_after()` return `0` (no pending waits to cancel; `expires_at()`
@@ -619,13 +619,11 @@ result is whatever the kernel reports. Keep the operation state and every
 buffer it references alive until that completion runs.
 
 If the context is stopped while the operation is still in flight, the
-cancellation path takes over. Keep the buffer until the `run()` call on the
-thread that owns the operation returns, or until `join()` has completed
-(which waits for every `run()` to return and for the shared-queue drain), not
-merely until the receiver's `set_value(operation_canceled)` runs. `stop()`
-alone is not a synchronization point for buffer reuse, and `request_stop()`
-is weaker still — it only records the request. See "Cancellation and stop"
-above.
+cancellation path takes over. The cancellation callback can run before
+native queue teardown finishes. Keep the buffer through `join()` or until
+the owning worker and all callbacks that use it have finished. A concurrent
+drainer may still own callbacks after the workers exit. Neither `stop()`
+nor `request_stop()` waits for all of this work.
 
 On kqueue, closing a descriptor removes the kevents registered for it. An
 operation that was waiting on that descriptor may therefore never complete on

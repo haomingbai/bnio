@@ -132,12 +132,13 @@ ready to complete. It does not own, move, or destroy operations. The operation's
 external owner must keep the operation object alive until a terminal completion
 has run, and `io_context` must also outlive all operations submitted on it.
 
-`request_stop()` and `stop()` are not synchronization barriers: both return
-without waiting for `run()`. `request_stop()` only records the request and
-signals the shared wake channel as a stop hint; `stop()` additionally
-completes the stop inline only when no worker is running. Before destroying
-the context or reusing operation storage, wait for every `run()` call to
-return, or use `join()`.
+`request_stop()` and `stop()` return without waiting for workers.
+Even after every worker exits, another caller of `stop()` can still own a
+batch of accepted operations. Before reusing storage during shutdown,
+wait for the [join barrier](#shared-queue-delivery-after-stop) or ensure
+that every worker and every caller draining the queues has finished.
+Before destroying the context, also finish all external calls and retire
+any signal handlers that can access it.
 
 ```cpp
 // WRONG — ctx destroyed before operation completes
