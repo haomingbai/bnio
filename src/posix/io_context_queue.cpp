@@ -99,9 +99,9 @@ void io_context::wake_one_sleeping_locked() noexcept {
 
 void io_context::wake_one_if_all_workers_sleeping() noexcept {
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
-  // A blocked worker re-arms at its deadline, so one wake suffices when all
-  // sleep; timer entries stage this when the deadline moves earlier or a wait
-  // is canceled or completed.
+  // An awake worker rechecks the heap before sleeping. On Linux an
+  // exceptional exit of the last awake worker hands this duty to a sleeper
+  // under the same submit_lock (leave_awake_worker).
   if (global_state_.awake_workers.load(std::memory_order_acquire) != 0) {
     return;
   }

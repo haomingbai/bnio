@@ -87,7 +87,7 @@ bool io_uring_context::fail_enter_run(bool awake_worker_added) noexcept {
   run_state_.state.store(context_state::finishing, std::memory_order_release);
   finish();
   if (awake_worker_added) {
-    global_state_->awake_workers.fetch_sub(1, std::memory_order_acq_rel);
+    global_state_->leave_awake_worker();
   }
   run_state_.run_active.store(false, std::memory_order_release);
   return false;
@@ -126,7 +126,7 @@ void io_uring_context::run() noexcept {
   unregister_local_state();
 
   current_context_ = previous_context;
-  global_state_->awake_workers.fetch_sub(1, std::memory_order_acq_rel);
+  global_state_->leave_awake_worker();
   run_state_.run_active.store(false, std::memory_order_release);
 }
 

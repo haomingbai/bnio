@@ -111,6 +111,10 @@ struct BNIO_EXPORT io_uring_task_queue_state {
    *  was delivered. */
   [[nodiscard]] bool drain_io_stopped() noexcept;
 
+  /** Retires an awake worker after its final drain. Unlike begin_wait(),
+   *  this worker will never check the shared timer heap again. */
+  void leave_awake_worker() noexcept;
+
   /** Wakes one sleeping worker via its per-worker wake channel, taking only
    *  the suspend-list lock. A listed node is kept alive by its owner
    *  unregistering under that lock, so this cannot race a close.
@@ -376,6 +380,22 @@ inline bool io_uring_local_state_in_list(
     const io_uring_worker_state_list& list,
     const io_uring_local_task_queue_state* node) noexcept {
   return node->prev != nullptr || list.head == node;
+}
+
+inline void io_uring_task_queue_state::leave_awake_worker() noexcept {
+  if (awake_workers.fetch_sub(1, std::memory_order_acq_rel) != 1 ||
+      timeout_heap == nullptr ||
+      life_state.load(std::memory_order_acquire) !=
+          static_cast<int>(stop_transition::none)) {
+    return;
+  }
+
+  // A timer publisher may have relied on us to observe an earlier deadline.
+  // Pair with its awake-count check under submit_lock. An earlier publisher
+  // is covered by our wake, a later one sees our departure. As in publication,
+  // take the sleeper-list lock second and never hold the timer mutex here.
+  std::lock_guard guard(submit_lock);
+  (void)wake_one_sleeping();
 }
 
 inline bool io_uring_task_queue_state::wake_one_sleeping() noexcept {

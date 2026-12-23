@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <poll.h>
 
 #include <chrono>
 #include <cstdint>
@@ -46,6 +47,37 @@ TEST(IoUringOperationTraitsTest, shared_task_queue_separates_cpu_and_io) {
   EXPECT_EQ(
       queue.life_state.load(std::memory_order_acquire),
       static_cast<int>(bnio::async_io::linux_native::stop_transition::none));
+}
+
+TEST(IoUringOperationTraitsTest, only_the_last_awake_worker_hands_off_timers) {
+  using namespace bnio::async_io::linux_native;
+  io_uring_task_queue_state state;
+  io_uring_local_task_queue_state sleeper;
+  ASSERT_EQ(sleeper.wake_channel_.open(), 0);
+  io_uring_link_local_state(state.workers, &sleeper);
+  pollfd wake{sleeper.wake_channel_.read_fd(), POLLIN, 0};
+
+  state.awake_workers = 1;
+  state.leave_awake_worker();
+  EXPECT_EQ(::poll(&wake, 1, 0), 0);  // No timer heap.
+
+  int heap = 0;
+  state.timeout_heap = &heap;
+  state.awake_workers = 2;
+  state.leave_awake_worker();
+  EXPECT_EQ(state.awake_workers.load(), 1U);
+  EXPECT_EQ(::poll(&wake, 1, 0), 0);
+  state.leave_awake_worker();
+  EXPECT_EQ(state.awake_workers.load(), 0U);
+  EXPECT_EQ(::poll(&wake, 1, 0), 1);
+  ASSERT_EQ(sleeper.wake_channel_.drain(), 0);
+
+  // Phase 2 owns timer cancellation and wakes the whole group.
+  state.life_state = static_cast<int>(stop_transition::stopping);
+  state.awake_workers = 1;
+  state.leave_awake_worker();
+  EXPECT_EQ(::poll(&wake, 1, 0), 0);
+  io_uring_unlink_local_state(state.workers, &sleeper);
 }
 
 TEST(IoUringOperationTraitsTest, operation_state_concepts) {
