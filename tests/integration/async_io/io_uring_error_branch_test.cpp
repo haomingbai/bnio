@@ -405,84 +405,57 @@ TEST(IoUringErrorBranchTest, timer_deadline_expires_and_delivers_due_op) {
   EXPECT_TRUE(due_state->in_context);
 }
 
-// A worker that repeatedly misses the gate uses bounded waits. It must
-// keep checking CPU work even while no timer snapshot is available.
-TEST(IoUringErrorBranchTest, contended_timer_fetch_allows_posted_work) {
-  io_uring_task_queue_state global_tasks;
+void expect_post_wakes_worker(
+    timer_stub_state& stub,
+    io_uring_task_queue_state::try_fetch_timeout_fn fetch) {
+  io_uring_task_queue_state tasks;
   io_uring_context context;
-  if (!queue_init_shared_or_skip(context, global_tasks)) {
+  if (!queue_init_shared_or_skip(context, tasks)) {
     GTEST_SKIP() << "io_uring is unavailable";
   }
-
-  timer_stub_state stub;
-  stub.contended = true;
-  global_tasks.timeout_heap = &stub;
-  global_tasks.try_fetch_timeout_operations = &timer_stub_fetch;
+  tasks.timeout_heap = &stub;
+  tasks.try_fetch_timeout_operations = fetch;
 
   receiver recv;
   recv.context = &context;
   recv.stop_on_completion = true;
-  auto recv_state = recv.state;
-  auto post_op = std::make_unique<io_uring_post_operation<receiver>>(
-      context, std::move(recv));
+  auto state = recv.state;
+  io_uring_post_operation post(context, std::move(recv));
 
-  std::atomic<bool> run_done{false};
-  std::thread worker([&context, &run_done] {
+  std::atomic<bool> done{false};
+  std::thread worker([&] {
     context.run();
-    run_done.store(true, std::memory_order_release);
+    done = true;
   });
-
-  ASSERT_TRUE(wait_until([&context] { return context.is_waiting(); }))
-      << "worker never reached the sleep handshake";
-
-  bexec::start(*post_op);
-
-  ASSERT_TRUE(wait_until([&run_done] { return run_done.load(); }))
-      << "worker never woke for the posted work";
+  const bool parked = wait_until([&] { return context.is_waiting(); });
+  if (parked) bexec::start(post);
+  const bool delivered = parked && wait_until([&] { return done.load(); });
+  // A cleanup wake can deliver the post. Save the outcome before sending it.
+  if (!delivered) (void)context.stop();
   worker.join();
 
-  EXPECT_EQ(recv_state->signal, signal_kind::value);
+  ASSERT_TRUE(parked) << "worker never reached the sleep handshake";
+  EXPECT_TRUE(delivered) << "worker needed an extra wake to run the post";
+  EXPECT_EQ(state->signal, signal_kind::value);
 }
 
-// Timer heap variant that answers true but never reports a deadline:
-// the run loop must treat time_point::max() as "no deadline" and park
-// without a bounded wait (the armed wake polls remain the wake source),
-// still waking for externally posted work.
-TEST(IoUringErrorBranchTest, timer_heap_without_deadline_parks_and_wakes) {
-  io_uring_task_queue_state global_tasks;
-  io_uring_context context;
-  if (!queue_init_shared_or_skip(context, global_tasks)) {
-    GTEST_SKIP() << "io_uring is unavailable";
-  }
+// Losing the timer gate bounds the native wait. Posts must still progress.
+TEST(IoUringErrorBranchTest, contended_timer_fetch_allows_posted_work) {
+  timer_stub_state stub;
+  stub.contended = true;
+  expect_post_wakes_worker(stub, &timer_stub_fetch);
+}
 
+// A successful empty snapshot permits an unbounded wait for the post.
+TEST(IoUringErrorBranchTest, timer_heap_without_deadline_parks_and_wakes) {
   timer_stub_state stub;
   stub.no_deadline = true;
-  global_tasks.timeout_heap = &stub;
-  global_tasks.try_fetch_timeout_operations = &timer_stub_fetch;
+  expect_post_wakes_worker(stub, &timer_stub_fetch);
+}
 
-  receiver recv;
-  recv.context = &context;
-  recv.stop_on_completion = true;
-  auto recv_state = recv.state;
-  auto post_op = std::make_unique<io_uring_post_operation<receiver>>(
-      context, std::move(recv));
-
-  std::atomic<bool> run_done{false};
-  std::thread worker([&context, &run_done] {
-    context.run();
-    run_done.store(true, std::memory_order_release);
-  });
-
-  ASSERT_TRUE(wait_until([&context] { return context.is_waiting(); }))
-      << "worker never reached the sleep handshake";
-
-  bexec::start(*post_op);
-
-  ASSERT_TRUE(wait_until([&run_done] { return run_done.load(); }))
-      << "worker never woke for the posted work";
-  worker.join();
-
-  EXPECT_EQ(recv_state->signal, signal_kind::value);
+TEST(IoUringErrorBranchTest, timer_heap_without_fetch_fn_parks_and_wakes) {
+  timer_stub_state stub;
+  expect_post_wakes_worker(stub, nullptr);
 }
 
 // A directed wake through wake_one_sleeping() writes the worker's local
@@ -551,44 +524,6 @@ TEST(IoUringErrorBranchTest, stop_after_local_wake_rearms_local_poll_off) {
 
   ASSERT_TRUE(wait_until([&run_done] { return run_done.load(); }));
   worker.join();
-}
-
-// A timer heap configured without a fetch entry point parks the worker
-// without a deadline (the heap probes short-circuit on the missing
-// function) and posted work still wakes it.
-TEST(IoUringErrorBranchTest, timer_heap_without_fetch_fn_parks_and_wakes) {
-  io_uring_task_queue_state global_tasks;
-  io_uring_context context;
-  if (!queue_init_shared_or_skip(context, global_tasks)) {
-    GTEST_SKIP() << "io_uring is unavailable";
-  }
-
-  timer_stub_state stub;
-  global_tasks.timeout_heap = &stub;
-  global_tasks.try_fetch_timeout_operations = nullptr;
-
-  receiver recv;
-  recv.context = &context;
-  recv.stop_on_completion = true;
-  auto recv_state = recv.state;
-  auto post_op = std::make_unique<io_uring_post_operation<receiver>>(
-      context, std::move(recv));
-
-  std::atomic<bool> run_done{false};
-  std::thread worker([&context, &run_done] {
-    context.run();
-    run_done.store(true, std::memory_order_release);
-  });
-
-  ASSERT_TRUE(wait_until([&context] { return context.is_waiting(); }))
-      << "worker never parked without a fetch entry point";
-
-  bexec::start(*post_op);
-
-  ASSERT_TRUE(wait_until([&run_done] { return run_done.load(); }));
-  worker.join();
-
-  EXPECT_EQ(recv_state->signal, signal_kind::value);
 }
 
 // Receiver that republishes one follow-up I/O operation when its own

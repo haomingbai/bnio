@@ -65,22 +65,25 @@ TEST(TimerWorkerExitTest, earlier_deadline_survives_last_awake_worker_failure) {
 
   struct receiver {
     std::atomic<int>& calls;
+    std::thread::id expected_worker;
     void set_value(std::error_code ec) noexcept {
       EXPECT_FALSE(ec);
+      EXPECT_EQ(std::this_thread::get_id(), expected_worker);
       ++calls;
     }
     void set_stopped() noexcept { ADD_FAILURE(); }
   };
   std::atomic<int> calls{0};
   bnio::steady_timer earlier(ctx, 200ms);
-  auto wait = earlier.async_wait().connect(receiver{calls});
+  // Only the original sleeper may deliver this deadline. The main thread
+  // can resume arbitrarily late after joining the failed entrant.
+  auto wait = earlier.async_wait().connect(receiver{calls, first.get_id()});
   wait.start();
   state.fail.release();
   second.join();
 
   EXPECT_TRUE(entering);
   EXPECT_EQ(second_error, std::errc::not_enough_memory);
-  EXPECT_LT(bnio::steady_timer::clock::now(), earlier.expiry());
   // Observe delivery before cleanup. A stop would wake the first worker
   // and mask its stale deadline.
   const auto limit = earlier.expiry() + 1s;
