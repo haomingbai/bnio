@@ -219,6 +219,7 @@ TEST(KqueueRunLoopTest, concurrent_external_posts_are_drained) {
 
 TEST(KqueueRunLoopTest, shared_closing_state_finishes_the_worker) {
   kqueue_task_queue_state global_state;
+  ASSERT_EQ(global_state.wake_channel_.open(), 0);
   kqueue_context context;
   context.set_global_state(&global_state);
   EXPECT_EQ(context.queue_init(), 0);
@@ -228,6 +229,7 @@ TEST(KqueueRunLoopTest, shared_closing_state_finishes_the_worker) {
       std::memory_order_release);
   context.run();
 
+  EXPECT_EQ(context.enter_run_error(), 0);
   EXPECT_EQ(global_state.awake_workers.load(std::memory_order_acquire), 0);
 }
 

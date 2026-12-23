@@ -166,8 +166,8 @@ class BNIO_EXPORT kqueue_context {
 
   /**
    * Selects externally owned shared state for a worker group; null selects
-   * the single-threaded local queues. The state must stay valid until this
-   * context stops running.
+   * the single-threaded local queues. Open the shared wake channel before
+   * run() and keep the state valid through queue_exit().
    */
   void set_global_state(kqueue_task_queue_state* state) noexcept;
 
@@ -184,10 +184,11 @@ class BNIO_EXPORT kqueue_context {
 
   /**
    * Returns the negative errno that aborted enter_run(), or 0 when run()
-   * entered normally or never ran. Always 0 for kqueue; present for parity
-   * with the io_uring backend.
+   * entered normally or never ran. Read after run() returns.
    */
-  [[nodiscard]] int enter_run_error() const noexcept { return 0; }
+  [[nodiscard]] int enter_run_error() const noexcept {
+    return enter_run_error_;
+  }
 
   /**
    * Posts an operation to the context run loop. Internal submission API:
@@ -255,13 +256,8 @@ class BNIO_EXPORT kqueue_context {
    *  after restoring current_context_. */
   [[nodiscard]] bool enter_run() noexcept;
 
-  /**
-   * Registers a wake-channel fd as EVFILT_READ | EV_ADD | EV_CLEAR, so it
-   * re-fires only after the channel is drained. The `udata` tag lets
-   * process_event() filter the event out of operation dispatch; the
-   * control result is ignored.
-   */
-  void register_wake_poll(int fd, void* udata) noexcept;
+  /** Installs all required wake filters before publishing an awake worker. */
+  [[nodiscard]] int register_wake_filters() noexcept;
 
   /** Repeatedly drains timer expirations and local CPU tasks until the CPU
    *  queue is empty; used by finish() for abort-generated tasks. */
@@ -486,6 +482,8 @@ class BNIO_EXPORT kqueue_context {
   };
 
   bnio::base::kqueue queue_;
+  /** First wake setup failure for this run. */
+  int enter_run_error_ = 0;
   kqueue_context_options options_{};
   run_state run_state_;
   scheduling_state scheduling_state_;

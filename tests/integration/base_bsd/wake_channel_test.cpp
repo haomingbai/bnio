@@ -1,4 +1,6 @@
+#include <bnio/base/bsd/detail/descriptor.h>
 #include <bnio/base/bsd/wake_channel.h>
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
 
@@ -12,6 +14,27 @@
 #include <vector>
 
 namespace {
+
+TEST(WakeChannelTest, nonblocking_setup_is_idempotent_and_reports_bad_fds) {
+  using bnio::base::detail::set_descriptor_nonblocking;
+  EXPECT_EQ(set_descriptor_nonblocking(-1), -EBADF);
+  bnio::base::wake_channel channel;
+  ASSERT_EQ(channel.open(), 0);
+  EXPECT_EQ(set_descriptor_nonblocking(channel.read_fd()), 0);
+}
+
+TEST(WakeChannelTest, both_ends_are_nonblocking_and_close_on_exec) {
+  bnio::base::wake_channel channel;
+  ASSERT_EQ(channel.open(), 0);
+  for (int fd : {channel.read_fd(), channel.write_fd()}) {
+    const int flags = ::fcntl(fd, F_GETFL);
+    const int descriptor_flags = ::fcntl(fd, F_GETFD);
+    ASSERT_GE(flags, 0);
+    ASSERT_GE(descriptor_flags, 0);
+    EXPECT_NE(flags & O_NONBLOCK, 0);
+    EXPECT_NE(descriptor_flags & FD_CLOEXEC, 0);
+  }
+}
 
 TEST(WakeChannelTest, open_close_lifecycle) {
   bnio::base::wake_channel channel;

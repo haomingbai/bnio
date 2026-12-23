@@ -150,6 +150,7 @@ TEST(KqueueSenderTest, retry_completes_once_on_rearm_failure_or_stop) {
     ASSERT_EQ(::fcntl(fds[0], F_SETFL, O_NONBLOCK), 0);
     ASSERT_EQ(::write(fds[1], "a", 1), 1);
     kqueue_task_queue_state tasks;
+    ASSERT_EQ(tasks.wake_channel_.open(), 0);
     kqueue_context context;
     context.set_global_state(&tasks);
     ASSERT_EQ(context.queue_init(), 0);
@@ -158,6 +159,7 @@ TEST(KqueueSenderTest, retry_completes_once_on_rearm_failure_or_stop) {
     context.publish_io(op);
     context.run();
 
+    EXPECT_EQ(context.enter_run_error(), 0);
     EXPECT_EQ(op.attempts, 1);
     EXPECT_EQ(op.calls.load(), 1);
     EXPECT_EQ(op.registration_count, 0);

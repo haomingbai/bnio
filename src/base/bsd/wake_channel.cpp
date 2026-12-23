@@ -3,6 +3,7 @@
  * @brief BSD pipe-backed wake channel implementation.
  */
 
+#include <bnio/base/bsd/detail/descriptor.h>
 #include <bnio/base/bsd/wake_channel.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -39,19 +40,17 @@ int wake_channel::open() noexcept {
     return -error;
   }
 
-  // Set non-blocking on both ends.
-  int flags = ::fcntl(pipe_fds[0], F_GETFL, 0);
-  if (flags >= 0) {
-    (void)::fcntl(pipe_fds[0], F_SETFL, flags | O_NONBLOCK);
+  // A blocking reader could hang on the last drain, and a blocking writer
+  // could stall request_stop(). Publish the pair only after both are ready.
+  for (const int fd : pipe_fds) {
+    int error = detail::set_descriptor_nonblocking(fd);
+    if (error == 0 && ::fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) error = -errno;
+    if (error < 0) {
+      ::close(pipe_fds[0]);
+      ::close(pipe_fds[1]);
+      return error;
+    }
   }
-  flags = ::fcntl(pipe_fds[1], F_GETFL, 0);
-  if (flags >= 0) {
-    (void)::fcntl(pipe_fds[1], F_SETFL, flags | O_NONBLOCK);
-  }
-
-  // Set close-on-exec on both ends.
-  (void)::fcntl(pipe_fds[0], F_SETFD, FD_CLOEXEC);
-  (void)::fcntl(pipe_fds[1], F_SETFD, FD_CLOEXEC);
 
   read_fd_ = pipe_fds[0];
   write_fd_ = pipe_fds[1];

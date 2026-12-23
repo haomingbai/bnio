@@ -3,6 +3,7 @@
  * @brief kqueue_context event loop: run, spin, wait, and finish phases.
  */
 
+#include <cerrno>
 #include <chrono>
 #include <limits>
 
@@ -27,14 +28,28 @@ void compute_wait_timespec(async_io::time_point deadline,
   timeout.tv_nsec = static_cast<long>(nanoseconds.count() % billion);
 }
 
+int register_wake_poll(bnio::base::kqueue& queue,
+                       const bnio::base::wake_channel& channel,
+                       void* tag) noexcept {
+  if (!channel.is_open()) return -EBADF;
+  bnio::base::event event(static_cast<std::uintptr_t>(channel.read_fd()),
+                          EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, tag);
+  return queue.control(&event, 1, nullptr, 0, nullptr);
+}
+
 }  // namespace
 
-void kqueue_context::register_wake_poll(int fd, void* udata) noexcept {
-  // EV_CLEAR makes the event edge-triggered: it re-fires only after the
-  // channel is drained. `udata` tags it for process_event().
-  bnio::base::event wake_event(static_cast<std::uintptr_t>(fd), EVFILT_READ,
-                               EV_ADD | EV_CLEAR, 0, 0, udata);
-  (void)queue_.control(&wake_event, 1, nullptr, 0, nullptr);
+int kqueue_context::register_wake_filters() noexcept {
+  if (global_state_) {
+    if (global_state_->wake_open_error < 0) {
+      return global_state_->wake_open_error;
+    }
+    const int error = register_wake_poll(queue_, global_state_->wake_channel_,
+                                         wakeup_user_data());
+    if (error < 0) return error;
+  }
+  return register_wake_poll(queue_, local_state_.wake_channel_,
+                            local_wakeup_user_data());
 }
 
 bool kqueue_context::enter_run() noexcept {
@@ -55,22 +70,21 @@ bool kqueue_context::enter_run() noexcept {
 
   current_context_ = this;
   run_state_.waiting.store(false, std::memory_order_release);
-  if (global_state_ != nullptr) {
+  enter_run_error_ = register_wake_filters();
+  if (enter_run_error_ < 0) {
+    // Keep the worker bound while finish() delivers callbacks and cancels
+    // queued I/O. No filter failure may lead to a blocking wait.
+    run_state_.state.store(context_state::finishing, std::memory_order_release);
+    finish();
+    run_state_.run_active.store(false, std::memory_order_release);
+    return false;
+  }
+
+  // Only a worker committed to checking timers may suppress a directed
+  // wake. While registration can still fail, publishers wake a sleeper.
+  if (global_state_) {
     global_state_->awake_workers.fetch_add(1, std::memory_order_acq_rel);
   }
-
-  // Register the shared wake fd so io_context can wake this worker.
-  if (global_state_ != nullptr && global_state_->wake_channel_.is_open()) {
-    register_wake_poll(global_state_->wake_channel_.read_fd(),
-                       wakeup_user_data());
-  }
-
-  // Register the per-worker channel for directed wakeups.
-  if (local_state_.wake_channel_.is_open()) {
-    register_wake_poll(local_state_.wake_channel_.read_fd(),
-                       local_wakeup_user_data());
-  }
-
   return true;
 }
 

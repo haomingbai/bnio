@@ -5,6 +5,7 @@
 #include <bexec/completion_signatures.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/sender.hpp>
+#include <cerrno>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -25,6 +26,56 @@ struct io_queue_test_operation : kqueue_io_operation_base {
   void complete_submit_stopped() noexcept override {}
   void execute() noexcept override {}
 };
+
+TEST(KqueueOperationTraitsTest, missing_wake_pipe_drains_before_return) {
+  struct entry_observer : kqueue_operation_base {
+    explicit entry_observer(kqueue_context& worker) : worker(worker) {}
+    kqueue_context& worker;
+    unsigned calls = 0;
+    void execute() noexcept override {
+      ++calls;
+      EXPECT_TRUE(worker.is_in_context());
+      EXPECT_EQ(worker.get_global_state()->awake_workers.load(), 0U);
+      (void)worker.stop();
+    }
+  };
+
+  for (bool close_shared : {false, true}) {
+    SCOPED_TRACE(close_shared);
+    kqueue_task_queue_state tasks;
+    kqueue_context worker;
+    ASSERT_EQ(tasks.wake_channel_.open(), 0);
+    worker.set_global_state(&tasks);
+    ASSERT_EQ(worker.queue_init(), 0);
+    auto& pipe = close_shared ? tasks.wake_channel_
+                              : worker.local_state()->wake_channel_;
+    pipe.close();
+
+    entry_observer observer(worker);
+    tasks.push_cpu(observer);
+    receiver completion;
+    completion.context = &worker;
+    kqueue_nop_operation<receiver> io(worker, completion);
+    io.start();
+    worker.run();
+    EXPECT_EQ(worker.enter_run_error(), -EBADF);
+    EXPECT_EQ(observer.calls, 1U);
+    EXPECT_TRUE(completion.state->in_context);
+    EXPECT_EQ(completion.state->error, std::errc::operation_canceled);
+    EXPECT_FALSE(worker.is_in_context());
+    EXPECT_FALSE(worker.is_waiting());
+    EXPECT_EQ(tasks.awake_workers.load(), 0U);
+
+    // A failed entry finished its own drain. A later batch belongs to
+    // the other workers, even while this context is being destroyed.
+    queue_test_operation later;
+    tasks.push_cpu(later);
+    worker.queue_exit();
+    EXPECT_EQ(tasks.pop_cpu_all(), &later);
+    ASSERT_EQ(worker.queue_init(), 0);
+    EXPECT_EQ(worker.enter_run_error(), 0);
+  }
+}
 
 TEST(KqueueOperationTraitsTest, shared_task_queue_separates_cpu_and_io) {
   kqueue_task_queue_state queue;

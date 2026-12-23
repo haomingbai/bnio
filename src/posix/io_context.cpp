@@ -25,7 +25,11 @@ io_context::io_context(const io_context_options& options) noexcept
       immutable_flags_(options.enable_immediate_io) {
   // One shared hint can start Phase 2. Each backend is responsible for
   // reaching all sleepers after the terminal state is published.
+#if defined(BNIO_HAS_IO_CONTEXT_BSD)
+  global_state_.wake_open_error = global_state_.wake_channel_.open();
+#else
   (void)global_state_.wake_channel_.open();
+#endif
 
   global_state_.timeout_heap = &timers_;
   global_state_.try_fetch_timeout_operations =
@@ -130,11 +134,17 @@ std::error_code io_context::run() noexcept {
 
 std::error_code io_context::run_native_loop() noexcept {
   // Destroy the native context (including queue_exit) before run() releases
-  // its worker slot. An open failure keeps the existing ENOMEM mapping.
-  detail::native_context ctx(native_options_);
+  // its worker slot. A failed open has no work to drain on its own.
+  detail::native_context ctx;
+  const int open_result = ctx.queue_init(native_options_);
   ctx.set_global_state(&global_state_);
-  if (!ctx.is_open()) {
+  if (open_result < 0) {
+#if defined(BNIO_HAS_IO_CONTEXT_BSD)
+    return std::error_code(-open_result, std::generic_category());
+#else
+    // Preserve the documented Linux ring-open mapping.
     return std::make_error_code(std::errc::not_enough_memory);
+#endif
   }
   if (!can_start_run()) {
     // A stop raced the open. No native loop will take the queued work.

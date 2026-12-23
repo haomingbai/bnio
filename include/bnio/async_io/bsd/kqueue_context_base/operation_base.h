@@ -195,6 +195,10 @@ struct BNIO_EXPORT kqueue_task_queue_state {
    *  life_state. */
   std::atomic<int> stop_requested{0};
 
+  /** Set once by io_context before any worker starts. The shared pipe
+   *  cannot be replaced while request_stop() can write it without a lock. */
+  int wake_open_error = 0;
+
   /** Phase-2 transition entry: aborts pending timers, publishes stopping,
    *  and wakes sleeping workers. Idempotent; installed by io_context with its
    *  owner. */

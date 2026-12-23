@@ -124,15 +124,10 @@ void kqueue_context::end_wait() noexcept {
 }
 
 int kqueue_context::trigger_wakeup() noexcept {
-  // Shared wake channel when available; otherwise trigger this context's
-  // EVFILT_USER.
-  if (global_state_ != nullptr && global_state_->wake_channel_.is_open()) {
-    // Hold submit_lock so the destructor's close cannot race the write;
-    // re-check after acquiring it, the channel may already be closed.
+  if (global_state_ != nullptr) {
+    // Only a standalone worker has a user event. Serialize shared writes
+    // with the owner's close even when the pipe could not be opened.
     std::lock_guard guard(global_state_->submit_lock);
-    if (!global_state_->wake_channel_.is_open()) {
-      return -EBADF;
-    }
     return global_state_->wake_channel_.wake();
   }
 

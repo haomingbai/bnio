@@ -51,17 +51,19 @@ int kqueue_context::queue_init(const kqueue_context_options& options) noexcept {
     return open_result;
   }
 
-  // The shared wake fd is registered in run(), once set_global_state() has
-  // provided it.
-
-  // Open the per-worker wake channel used for directed wakeups.
-  (void)local_state_.wake_channel_.open();
+  const int wake_result = local_state_.wake_channel_.open();
+  if (wake_result < 0) {
+    // Keep the context closed and retryable. No work belongs to us yet.
+    queue_.close();
+    return wake_result;
+  }
 
   (void)local_state_.pop_cpu_all();
   scheduling_state_.next_registration_sequence = 0;
   event_buffer_ = std::move(events);
   run_state_.run_active.store(false, std::memory_order_release);
   run_state_.waiting.store(false, std::memory_order_release);
+  enter_run_error_ = 0;
   run_state_.queue_initialized = true;
   run_state_.state.store(context_state::running, std::memory_order_release);
   return 0;
