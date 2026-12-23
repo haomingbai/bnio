@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
+#include <poll.h>
 
 #include <array>
 #include <atomic>
 #include <barrier>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -133,6 +135,32 @@ TEST(IoUringRunLoopTest, shared_closing_state_finishes_the_worker) {
   context.run();
 
   EXPECT_EQ(global_state.awake_workers.load(std::memory_order_acquire), 0);
+}
+
+TEST(IoUringRunLoopTest, terminal_wake_remains_readable_for_a_late_poll) {
+  io_uring_task_queue_state tasks;
+  io_uring_context worker;
+  if (!queue_init_shared_or_skip(worker, tasks)) {
+    GTEST_SKIP() << "io_uring is unavailable";
+  }
+
+  // Force the early worker to see a ready shared poll on entry. Its CQE
+  // must not consume the last wake before a peer's SQPOLL thread gets
+  // around to installing that peer's POLL_ADD.
+  {
+    std::lock_guard lock(tasks.submit_lock);
+    tasks.life_state.store(
+        static_cast<int>(bnio::async_io::stop_transition::stopping),
+        std::memory_order_release);
+  }
+  tasks.wake_all_sleeping();
+  worker.run();
+  ASSERT_EQ(worker.enter_run_error(), 0);
+
+  // Register only after the early worker exits, without another write.
+  pollfd late{tasks.wake_channel_.read_fd(), POLLIN, 0};
+  ASSERT_EQ(::poll(&late, 1, 0), 1);
+  EXPECT_NE(late.revents & POLLIN, 0);
 }
 
 // Two-phase stop: aborting (phase 2 in progress) is not yet terminal. A
