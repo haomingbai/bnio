@@ -166,6 +166,20 @@ bnio_add_integration_io_context_test(
   lifecycle_accept_abort_fd_zero
   lifecycle/accept_abort_fd_zero_test.cpp
   PROPERTIES RUN_SERIAL TRUE TIMEOUT 20)
+if(BNIO_PLATFORM_BSD)
+  bnio_add_integration_io_context_test(
+    lifecycle_kqueue_startup
+    lifecycle/kqueue_startup_test.cpp
+    PROPERTIES TIMEOUT 10)
+  # The public-API cases also run with the macOS shared library. On ELF
+  # static builds we can additionally fail the exact pipe or filter call.
+  if(NOT BUILD_SHARED_LIBS AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|FreeBSD)$")
+    set(kqueue_startup bnio_integration_io_context_lifecycle_kqueue_startup_test)
+    target_compile_definitions(${kqueue_startup} PRIVATE BNIO_TEST_WRAP_KQUEUE=1)
+    target_link_options(${kqueue_startup} PRIVATE "LINKER:--wrap=pipe"
+                        "LINKER:--wrap=kevent")
+  endif()
+endif()
 if(BNIO_PLATFORM_LINUX)
   # Linker wrapping intercepts liburing calls only in a static bnio.
   if(NOT BUILD_SHARED_LIBS)
