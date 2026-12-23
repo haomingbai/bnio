@@ -178,9 +178,11 @@ keeps one operation's outcome independent of where it happened to sit in the
 batch when the SQ filled.
 
 Each ready-task pass first drains CQEs to keep the completion ring from
-overflowing, then checks local and shared CPU work before consuming I/O — the
-worker's own local I/O queue first, the shared I/O queue only when the local
-one is empty. Before eventfd wait it publishes the
+overflowing. When the worker reaches I/O submission, it handles the retry
+slot first, then local and shared queues while SQ space remains. After a
+nonempty retry or local batch, the worker rechecks stop before taking the
+next queue. A stop leaves later queues for cancellation and preserves the
+single submit for prepared SQEs. Before blocking the worker publishes the
 local waiting flag, decrements the shared awake count, and repeats the
 CQE/CPU/I/O checks. A producer publishing after that transition wakes exactly
 one sleeping worker through its per-worker wake channel (`wake_one_sleeping`),
@@ -374,11 +376,6 @@ state drives the hook: `should_finish()`, `finish()`, `queue_exit()`, and
 `stopping` as the signal to finish, including a worker racing with late
 registration.
 
-Ready CQEs are collected at the beginning of every ready-task pass. The run
-loop then drains its local CPU list and the shared CPU queue before consuming
-I/O — its own local I/O queue first, the shared I/O queue only when the local
-one is empty.
-
 Parking is a two-stage publication. The worker first marks its local state as
 waiting, then decrements `awake_workers`. It rechecks CQEs and CPU work and
 checks for timer and I/O work before blocking. If work appeared, it
@@ -427,12 +424,17 @@ Starting readiness-backed work only publishes a
 registration table. The backend consequently exposes no public `prepare()`,
 `submit()`, or batch-submit API and has no submission or registration mutex.
 
-CPU completions run before I/O publication is consumed. Immediately before a
-blocking `kevent()` call, the worker marks itself waiting, updates the shared
-awake count, and rechecks events, CPU work, I/O work, and shutdown. Producers
-that observe a waiting worker wake exactly one sleeping worker through its
-per-worker wake channel (falling back to the shared wake channel, a
-best-effort hint on kqueue); no active submission timer is involved.
+The default kqueue policy registers the first nonempty I/O batch, local
+before shared. When periodic checks are enabled, the worker can also
+register a shared batch after a local one. It rechecks stop before taking
+that second batch, as described in the
+[shutdown rules](../lifecycle.md#why-both-consume-loops-refuse-new-io-past-the-stop-observation).
+
+Immediately before a blocking `kevent()` call, the worker marks itself
+waiting, updates the shared awake count, and rechecks events, CPU work,
+I/O work, and shutdown. Producers that observe a waiting worker wake
+one worker through its per-worker wake channel. The shared wake channel
+provides a best-effort fallback on kqueue.
 Worker sleep/wake and the suspend worker-state list are shared with the
 io_uring backend — see
 [`worker-scheduling.md`](worker-scheduling.md).

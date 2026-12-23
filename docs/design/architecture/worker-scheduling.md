@@ -451,15 +451,19 @@ option also checks shared I/O after processing local I/O.
 
 ## 7. I/O handling
 
-`publish_io()` mirrors `post()`: an operation published from a callback that is
-running on this context's run loop goes to the worker's own I/O queue
-(`local_state_.push_io()`); anything else goes to the shared I/O queue
-(`global_state_->push_io()`) and wakes a worker. `consume_io_tasks()` drains the
-local I/O queue first and only then the shared one, taking the whole batch at
-once — the same "first non-empty source wins" order `fetch_cpu_task()` uses.
-Batch unfairness for the shared queue is accepted: io_uring and kqueue are
-batch-capable, and a worker that cannot handle a batch simply leaves it for the
-next fetch pass. There is no I/O stealing, on either queue.
+A worker publishes local I/O when running a callback on its own context.
+Other publishers use the shared queue. Each pop transfers an entire batch.
+
+| Backend | I/O source order per pass |
+|---|---|
+| io_uring | SQ-full retry slot, local, shared. Stop collecting when a batch leaves an unprepared remainder. |
+| kqueue, default | First nonempty queue, local first. |
+| kqueue, periodic checks | Local, then shared. |
+
+Before switching sources after a nonempty batch, both backends
+[recheck stop](../lifecycle.md#why-both-consume-loops-refuse-new-io-past-the-stop-observation).
+If a stop is observed the next queue stays available for cancellation.
+Neither worker steals another worker's local batch.
 
 The defer scheduler bypasses this locality by construction: operations
 initiated through `io_context::get_defer_scheduler()` — `schedule()` and every

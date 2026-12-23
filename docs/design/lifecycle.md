@@ -692,33 +692,11 @@ Once started, the resolver runs synchronously and its result stands. The caller 
 output storage alive until completion. The native `async_io` DNS senders
 sample the token only at startup.
 
-Two teardown rules complete the picture. Both native consume loops drive
-the shared Phase 2 first when they observe a Phase-1 request, then gate on
-`stop_requested() || closing_requested()` up front:
-`io_uring_context::consume_io_tasks()`
-(`src/async_io/linux/io_uring_context_io_tasks.cpp:38`) and
-`kqueue_context::consume_io_tasks()`
-(`src/async_io/bsd/kqueue_context_io_tasks.cpp:35`) route every I/O
-operation consumed in that state straight through the stop channel
-(`drain_io_list_complete_stopped()`) instead of preparing it. On io_uring
-a submit failure on a dying ring (e.g. `EBADFD`) must not surface as a
-generic error where the contract requires the cancellation channel; on
-kqueue an `EV_ADD` during teardown would arm a new event filter and let
-an operation published while `finish()` drains its queues run for real —
-both platforms now refuse new I/O past the stop observation, which also
-implements the not-yet-executed queued-work rule of the stop contract
-uniformly. `kqueue_context::queue_exit()` keeps its alignment with the
-io_uring abort-and-deliver pattern (see "Abnormal close delivers every
-completion"): the guard drains the queues through the stop channel on the
-first pass, and the surrounding `while (consume_io_tasks())` loop still
-guarantees every operation published from an abort completion reaches a
-terminal receiver call. Timer aborts do not arbitrate at all:
-`abort_pending_timer_waits()` stages `timer_completion_kind::canceled` on
-the Phase-2 CAS winner (`complete_stop()`), the kind is fixed at staging
-time, and `execute()` maps it directly to `set_value(operation_canceled)`
-(`include/bnio/detail/posix/io_context/class.h:800`,
-`include/bnio/detail/posix/io_context/timer_wait.h:40`; see
-[`timer.md`](timer.md)).
+Queued I/O is subject to the [batch boundary checks](#why-both-consume-loops-refuse-new-io-past-the-stop-observation)
+below. Timer aborts use a separate rule. The Phase-2 winner assigns
+`timer_completion_kind::canceled` to pending waits. Their `execute()`
+delivers `set_value(operation_canceled)`. A result already staged in the
+ready list remains unchanged. See [timer delivery](timer.md).
 
 One deliberate layering difference remains: the async_io-layer post
 operations (`kqueue_post_operation` / `io_uring_post_operation`) keep
@@ -729,100 +707,39 @@ lifecycle state, so a queued-but-unexecuted post is not reported as
 
 ### Why both consume loops refuse new I/O past the stop observation
 
-Both native `consume_io_tasks()` implementations open with the same
-guard (`stop_requested() || closing_requested()`) and route everything
-they pop from the worker-local and shared I/O queues through
-`drain_io_list_complete_stopped()` — marked stopped and pushed to the
-CPU queue, never prepared.  Three properties justify making the two
-platforms symmetric here instead of leaving kqueue on its historical
-"register anyway, abort later" path:
+Both backends check for stop when entering `consume_io_tasks()`. A worker
+that observes a Phase-1 request first drives the shared stop transition.
+Native `stop()` sets the local state to `finishing`. The group reaches
+terminal shutdown when Phase 2 publishes `stopping`. Either condition
+routes unprepared I/O through `drain_queued_io()` for cancellation.
 
-1. **Liveness.**  The `finish()` drain loop and its nested-publish drain
-   break only when `run_cpu_batch()` *and* `consume_io_tasks()` both report
-   no work.  A
-   receiver that unconditionally republishes an immediately-ready I/O
-   operation (a poll on a permanently readable descriptor, a self-pipe
-   read) after every completion feeds the loop forever if the consume
-   pass really registers the operation: `EV_ADD` succeeds against the
-   still-open kqueue fd, the level-triggered filter fires at once, the
-   completion runs the receiver, and the receiver republishes —
-   `finish()` never returns, and a `join()` barrier would wait forever
-   for `running_workers` to drop (`stop()` itself no longer waits).
-   With the guard, the same
-   republish is consumed and cancelled instead: the receiver observes
-   the stop channel (`set_value(operation_canceled)` for a token-less
-   receiver, `set_stopped()` for a cancelled one), the chain ends, and
-   the next pass finds both sources empty.  The convergence argument is
-   the same one the nested-publish drain already makes —
-   the guard changes the *delivery channel* of republished work, not
-   the loop's drain-until-empty shape.
+A request can arrive while a worker is preparing a batch. Before taking
+the next queue after a nonempty batch, the worker checks for native stop,
+a Phase-1 request or a Phase-2 transition. This check only reads atomics.
+When it observes stop, the next queue remains untouched for the normal
+drain. Linux still submits the SQEs it has already prepared. On kqueue
+the filters already registered remain subject to the existing completion
+and cancellation rules. The check and the next pop are separate. A stop
+request racing that pop can overlap preparation of the newly detached
+batch. There is no check between operations in the same batch.
 
-2. **One queued-work rule.**  The stop contract guarantees that work
-   published before Phase 2 made the stopping state visible completes, and
-   work that never ran reports `operation_canceled`.  With kqueue
-   registering during teardown, which side of that rule an operation
-   landed on depended on a scheduling race between the worker's consume
-   pass and the stop publication; both platforms now decide by state
-   alone.
+Registering a new read filter on an empty pipe could leave a stopping
+worker waiting forever. On a readable pipe it could let queued work
+succeed after the worker observed stop. Skipping registration also
+prevents an error on a closing queue from replacing cancellation.
 
-3. **One error surface.**  A submit or registration failure during
-   teardown (`EBADFD` on a dying ring, `EIO` from `EV_RECEIPT`) would
-   report a generic errno where the contract requires the cancellation
-   channel.  Refusing to prepare anything past the stop observation
-   removes the failure mode instead of mapping its errors.
+**Follow-up I/O during teardown.** On an unclean `queue_exit()`, Linux
+collects available completions and closes the ring before cancelling the
+remaining requests. Kqueue aborts its registrations while the queue is
+still open. On both backends a receiver can publish follow-up I/O. The
+worker cancels that queued work and delivers the completions until a
+full pass finds no more work. The `finish_no_new_io_after_stop` regression
+checks that the worker exits and each operation completes once.
 
-**State coverage.**  `stop_requested()` reads the native context's own
-state and holds for `finishing` (set by the native `stop()`, and by
-`queue_exit()` before its delivery pass) and `finished`.
-`closing_requested()` reads the shared `life_state` and holds only once
-Phase 2 publishes `stop_transition::stopping` (value 2), and once
-`~io_context()` publishes the terminal state. A Phase-1
-`io_context::request_stop()` alone does not trip it. The native consume
-loops call the shared Phase-2 hook before testing the guard, so a worker
-that observes only the request completes the transition and then sees
-`stopping`; a native-only stop (no shared state, standalone context)
-trips it through `stop_requested()`.
-
-**Interaction with `queue_exit()`.**  `queue_exit()` stores
-`finishing`, runs `abort_inflight_io()`, drains the CPU queue, and then
-loops `while (consume_io_tasks()) { abort_inflight_io();
-drain_local_cpu_tasks(); }` to close the nested-publish window: a
-receiver completed by an abort may publish follow-up I/O, and that
-follow-up must itself reach a terminal call.  The guard slots into this
-loop without changing its guarantee: the first consume pass pops
-everything queued and delivers it stopped, `drain_local_cpu_tasks()`
-runs those completions, and any follow-up published from them is
-consumed by the next pass — the loop exits only when a full pass finds
-nothing, exactly as before.  What changes is the channel: follow-up
-work that previously would have been registered against the closing
-kqueue (and could itself complete with a real result, or die on an
-`EV_RECEIPT` error) is now uniformly cancelled.  Every published
-operation still reaches exactly one terminal receiver call, so the
-no-lost-work contract documented in "Abnormal close delivers every
-completion" holds; the
-`finish_no_new_io_after_stop` regression
-(`tests/integration/io_context/lifecycle/`) pins both the liveness
-bound and the per-operation terminal-call accounting.
-
-**Boundary — eager completion is best-effort.**  The guard governs the
-I/O queues — operations are aborted *before* any syscall or registration
-is attempted for them.  An operation whose request completes immediately
-inside `start()` (a non-blocking read that finds data, eager mode) is a
-CPU-queue citizen by construction and never passes through
-`consume_io_tasks()`; like io_uring in the same configuration, bnio does
-not intercept that path during teardown.  This is deliberate: the eager
-probe is a plain syscall that never reaches the submission path, so it
-neither registers kernel state that teardown would have to unwind nor
-touches descriptor lifetime — resource release stays exactly where it
-was without the probe.  Teardown is therefore **best-effort** for this
-class of work: whatever the probe already did is real and is delivered
-as-is, and no attempt is made to un-do it.  Checking whether a stop has
-been requested — and keeping every object the operation touches alive —
-remains the receiver's own responsibility.  A receiver that keeps
-restarting eager-completing work past a stop-channel completion violates
-the stop contract on both platforms alike; the poll-based regression
-above deliberately avoids that path so the guard's contract stays the
-pinned one.
+**Eager completion.** A nonblocking operation that completes in `start()`
+queues only its result for delivery. It bypasses `consume_io_tasks()`,
+so the batch checks cannot undo the syscall. The receiver must keep
+resources alive until completion and stop resubmitting work on shutdown.
 
 ### A failed native enter is reported through run()'s result
 
