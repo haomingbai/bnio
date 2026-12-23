@@ -41,8 +41,12 @@ namespace bnio {
 
 namespace detail {
 
-// Consult the receiver environment through bexec. Qualify calls to this
-// helper so a free function next to the receiver cannot intercept them.
+/**
+ * Queries the stop token in the receiver's bexec environment.
+ *
+ * Call as `detail::stop_requested(receiver)` to keep argument-dependent
+ * lookup from selecting an unrelated overload in the receiver's namespace.
+ */
 template <class Receiver>
 [[nodiscard]] bool stop_requested(const Receiver& receiver) noexcept {
   auto env = bexec::get_env(receiver);
