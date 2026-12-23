@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <semaphore>
 #include <system_error>
 #include <thread>
 
@@ -31,6 +32,17 @@ template <typename Predicate>
     std::this_thread::yield();
   }
   return true;
+}
+
+// A failed assertion must not strand a worker on a lost registration.
+// Publish phase 2 before waking it so finish() aborts any remaining reads.
+void stop_and_join(kqueue_task_queue_state& tasks, kqueue_context& context,
+                   std::thread& worker) {
+  tasks.life_state.store(
+      static_cast<int>(bnio::async_io::stop_transition::stopping),
+      std::memory_order_release);
+  EXPECT_EQ(context.stop(), 0);
+  worker.join();
 }
 
 TEST(KqueueSenderTest, retry_rearms_detached_read) {
@@ -72,13 +84,7 @@ TEST(KqueueSenderTest, retry_rearms_detached_read) {
     const bool done = wait_until(
         [&] { return ops[0].calls.load() + ops[1].calls.load() == count; },
         std::chrono::seconds(2));
-    // A lost registration leaves an inflight read forever. Publish phase 2
-    // before waking the worker so a failed test can still abort that read.
-    global_tasks.life_state.store(
-        static_cast<int>(bnio::async_io::stop_transition::stopping),
-        std::memory_order_release);
-    EXPECT_EQ(context.stop(), 0);
-    worker.join();
+    stop_and_join(global_tasks, context, worker);
     EXPECT_TRUE(done);
     for (int i = 0; i < count; ++i) {
       EXPECT_EQ(ops[i].calls.load(), 1);
@@ -485,17 +491,10 @@ TEST(KqueueSenderTest, stop_aborts_inflight_poll_reports_operation_canceled) {
   bexec::start(operation);  // shared queue; the worker registers it
 
   std::thread worker([&context] { context.run(); });
-  ASSERT_TRUE(wait_until([&] { return context.is_waiting(); },
-                         std::chrono::milliseconds(2000)))
+  EXPECT_TRUE(
+      wait_until([&] { return context.is_waiting(); }, std::chrono::seconds(2)))
       << "worker never parked with the poll in flight";
-
-  // io_context::stop() semantics: publish the stopping state, then stop
-  // the native context (finishing + wake write).
-  global_tasks.life_state.store(
-      static_cast<int>(bnio::async_io::bsd_native::stop_transition::stopping),
-      std::memory_order_release);
-  (void)context.stop();
-  worker.join();
+  stop_and_join(global_tasks, context, worker);
 
   EXPECT_EQ(state->signal, signal_kind::error);
   EXPECT_EQ(state->error, std::make_error_code(std::errc::operation_canceled));
@@ -506,86 +505,75 @@ TEST(KqueueSenderTest, stop_aborts_inflight_poll_reports_operation_canceled) {
   EXPECT_EQ(::close(descriptors[1]), 0);
 }
 
-// EAGAIN re-arm contract at its source (kqueue_context::perform_io_step,
-// src/async_io/bsd/kqueue_context_events.cpp:94).  With two read waiters
-// queued on one pipe read end, process_event() arms the successor
-// *before* the fired head performs its read — and the byte is still in
-// the pipe at that moment, so the kernel reports the successor ready.
-// The head's read then consumes the byte, the successor's perform_io()
-// hits -EAGAIN, and try_rearm_operation() re-arms it to stay in flight.
-// Nothing may deliver -EAGAIN to any receiver: the second waiter must
-// stay silent until new data arrives, then complete normally with
-// exactly one byte.
+// The kernel may coalesce readiness or report a stale event. Both paths
+// must leave the second read pending. retry_rearms_detached_read forces
+// the EAGAIN path independently of the kernel's event timing.
 TEST(KqueueSenderTest, rearm_keeps_second_waiter_pending_until_data_arrives) {
+  struct read_receiver : receiver {
+    explicit read_receiver(std::binary_semaphore& done) : done(done) {}
+    std::binary_semaphore& done;
+    void set_value(std::error_code ec, int result, unsigned flags) noexcept {
+      receiver::set_value(ec, result, flags);
+      done.release();
+    }
+    void set_stopped() noexcept {
+      receiver::set_stopped();
+      done.release();
+    }
+  };
+
+  kqueue_task_queue_state global_tasks;
+  ASSERT_GE(global_tasks.wake_channel_.open(), 0);
   kqueue_context context;
+  context.set_global_state(&global_tasks);
   ASSERT_EQ(context.queue_init(), 0);
 
   int descriptors[2] = {-1, -1};
   ASSERT_EQ(::pipe(descriptors), 0);
+  ASSERT_EQ(::fcntl(descriptors[0], F_SETFL, O_NONBLOCK), 0);
   std::array<char, 1> first_buffer{};
   std::array<char, 1> second_buffer{};
+  std::binary_semaphore first_done{0}, second_done{0};
 
-  receiver first_completion;
-  first_completion.context = &context;
+  read_receiver first_completion(first_done);
   auto first_state = first_completion.state;
   kqueue_read_operation first_operation(
       context, descriptor_view(descriptors[0]),
       buffer_view{first_buffer.data(), first_buffer.size()},
       std::move(first_completion));
 
-  receiver second_completion;
-  second_completion.context = &context;
-  second_completion.stop_on_completion = true;
+  read_receiver second_completion(second_done);
   auto second_state = second_completion.state;
   kqueue_read_operation second_operation(
       context, descriptor_view(descriptors[0]),
       buffer_view{second_buffer.data(), second_buffer.size()},
       std::move(second_completion));
 
-  // The pipe is empty here: both waiters probe -EAGAIN on their first
-  // non-blocking read and publish to the I/O queue.
   bexec::start(first_operation);
   bexec::start(second_operation);
-
   std::thread worker([&context] { context.run(); });
-  ASSERT_TRUE(wait_until([&] { return context.is_waiting(); },
-                         std::chrono::milliseconds(2000)))
+  EXPECT_TRUE(
+      wait_until([&] { return context.is_waiting(); }, std::chrono::seconds(2)))
       << "worker never parked with both waiters registered";
 
-  // One byte fires the armed head; arming the successor races the head's
-  // read by construction (see process_event()).
   EXPECT_EQ(::write(descriptors[1], "a", 1), 1);
-  ASSERT_TRUE(
-      wait_until([&] { return first_state->signal == signal_kind::value; },
-                 std::chrono::milliseconds(2000)))
-      << "first waiter never completed";
+  EXPECT_TRUE(first_done.try_acquire_for(std::chrono::seconds(2)));
+  const bool premature =
+      second_done.try_acquire_for(std::chrono::milliseconds(50));
+  EXPECT_FALSE(premature) << "second waiter completed without data";
+  EXPECT_EQ(::write(descriptors[1], "b", 1), 1);
+  if (!premature) {
+    EXPECT_TRUE(second_done.try_acquire_for(std::chrono::seconds(2)));
+  }
+  stop_and_join(global_tasks, context, worker);
+
+  // Only the worker accesses the receiver state and buffers until join.
+  EXPECT_EQ(first_state->signal, signal_kind::value);
   EXPECT_EQ(first_state->result, 1);
   EXPECT_EQ(first_buffer[0], 'a');
-
-  // The successor was armed while the byte was still pending, so its
-  // ready event raced the head's read: perform_io() hit -EAGAIN and the
-  // re-arm kept it in flight.  Give the run loop a bounded settle window,
-  // then require zero terminal calls on the second waiter.
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  EXPECT_EQ(second_state->signal, signal_kind::none)
-      << "second waiter completed or errored instead of staying pending "
-         "after the raced -EAGAIN";
-
-  // New data completes the re-armed waiter normally.
-  EXPECT_EQ(::write(descriptors[1], "b", 1), 1);
-  ASSERT_TRUE(
-      wait_until([&] { return second_state->signal == signal_kind::value; },
-                 std::chrono::milliseconds(2000)))
-      << "re-armed second waiter never completed after new data";
+  EXPECT_EQ(second_state->signal, signal_kind::value);
   EXPECT_EQ(second_state->result, 1);
   EXPECT_EQ(second_buffer[0], 'b');
-  // Zero -EAGAIN deliveries anywhere: both waiters end on the value
-  // channel (an EAGAIN error would have latched signal_kind::error).
-  EXPECT_EQ(first_state->signal, signal_kind::value);
-  EXPECT_EQ(second_state->signal, signal_kind::value);
-
-  worker.join();
-
   EXPECT_EQ(::close(descriptors[0]), 0);
   EXPECT_EQ(::close(descriptors[1]), 0);
 }
