@@ -417,6 +417,14 @@ public:
 };
 ```
 
+`queue_init()` opens the kqueue and prepares both ends of its private
+wake pipe for nonblocking use. A partial failure closes the new resources
+and returns the negative errno. A native caller binding shared state must
+also open its wake channel before `run()` and keep it alive through
+`queue_exit()`. On entry the worker checks every required registration.
+A failed registration triggers a drain before `run()` returns. Read
+`enter_run_error()` afterwards to obtain the negative errno.
+
 Starting readiness-backed work only publishes a
 `kqueue_io_operation_base`. The run-loop thread is the sole owner of
 `kqueue_helper` preparation, `kevent()` registration, and the active

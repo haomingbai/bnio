@@ -76,7 +76,8 @@ class BNIO_EXPORT kqueue_context {
   /** Disabled: owns a kqueue and single-owner run-loop state. */
   kqueue_context& operator=(kqueue_context&&) = delete;
 
-  /** Initializes the native queue and wakeup event. */
+  /** Opens the queue and private wake pipe. Returns zero or a negative
+   *  errno. A failed initialization leaves the context closed. */
   int queue_init(const kqueue_context_options& options = {}) noexcept;
 
   /**
@@ -154,6 +155,8 @@ class BNIO_EXPORT kqueue_context {
   /**
    * Runs posted work and readiness completions until stopped.
    *
+   * A failed wake registration drains pending work before returning.
+   * Check enter_run_error() for the result.
    * Calling run() again after the loop has finished is unsupported.
    */
   void run() noexcept;

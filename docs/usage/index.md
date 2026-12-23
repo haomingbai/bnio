@@ -166,9 +166,13 @@ Rules that follow from the table:
   they complete with `set_value(operation_canceled, ...)`; on
   `set_stopped()` no byte count is reported.
 - `io_context::run()` returns success on normal shutdown and
-  `operation_canceled` when a stop request prevents entry. A failed native
-  queue open maps to `not_enough_memory`. On Linux, a subsequent failure to
-  enable the ring or install a wake poll reports the specific entry error.
+  `operation_canceled` when a stop request prevents entry. Linux maps a
+  failed ring open to `not_enough_memory` and reports specific errors from
+  enabling the ring or installing wake polls. BSD reports the errno from
+  queue creation, wake pipe setup or filter registration. If the shared
+  pipe could not open at construction, stop and join the context and
+  create a new one. A worker that fails to register a wake filter can
+  still deliver callbacks during its [exit drain](../design/lifecycle.md).
   Use `join()` to wait for all accepted work, including work claimed by
   another thread.
 - With `bexec::sync_wait`, token cancellation yields `std::nullopt`, while a

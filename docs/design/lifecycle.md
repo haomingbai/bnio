@@ -570,7 +570,8 @@ worker or drain callback would wait for that same callback to finish.
 Until the barrier seals entry, `run()` acquires a slot before checking for
 stop. If a stop request arrived before entry or during a successful native
 open, the caller drains shared work and returns `operation_canceled`.
-A failed open returns `not_enough_memory` under the existing error mapping.
+Linux maps a failed ring open to `not_enough_memory`. BSD reports the
+error from opening the kqueue or setting up its private wake pipe.
 If shutdown raced the failure, the last worker's handoff still covers the
 queued work. Without a stop request, a later `run()` can retry the open.
 
@@ -694,13 +695,23 @@ resources alive until completion and stop resubmitting work on shutdown.
 
 ### A failed native enter is reported through run()'s result
 
-The native constructor opens the queue. If it leaves the queue closed,
-`run_native_loop()` returns `not_enough_memory` regardless of the opening
-error. A successful open can still be followed by a Linux entry failure
-when enabling the ring or submitting a wake poll. In that case the worker
-records the negative result in `enter_run_error_`, calls `finish()` and
-returns the corresponding generic-category error. The field belongs to
-the native worker, while shared queues can still have other consumers.
+After `queue_init()` succeeds, the worker still has to install its wake
+sources. Linux may also need to enable the ring. On BSD the shared pipe
+opens once when the high-level context is constructed. Each worker checks
+that result and registers its wake filters before it counts as awake.
+An earlier deadline published during registration can therefore still
+wake a sleeper if the new worker never starts.
+
+If entry fails, the native worker records the first error, marks itself
+finishing and calls `finish()` with its thread-local binding intact.
+The drain can execute shared CPU work and cancel unprepared shared I/O
+even when a sibling worker is healthy. Batches already taken by siblings
+remain theirs. Entry failure alone leaves the group open. The high-level
+`run()` reports the corresponding generic-category error after the drain.
+
+An unsuccessful BSD shared pipe open persists for the lifetime of the
+context. Replacing that pipe in `run()` would race the lock-free stop
+writer. Stop and join the affected context before replacing it.
 
 ### Native context single-owner guarantee
 

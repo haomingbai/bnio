@@ -37,7 +37,8 @@ class BNIO_EXPORT wake_channel {
   wake_channel& operator=(wake_channel&& other) noexcept;
 
   /**
-   * Opens a pipe with non-blocking read and write ends.
+   * Opens a pipe with non-blocking, close-on-exec read and write ends.
+   * A failure to configure either end closes both descriptors.
    *
    * @return 0 on success, or a negative errno on failure.
    */

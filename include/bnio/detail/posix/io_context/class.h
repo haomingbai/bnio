@@ -469,8 +469,9 @@ class BNIO_EXPORT io_context {
    * Runs one native worker on the calling thread until shutdown.
    *
    * @return Success on normal shutdown, operation_canceled on rejected
-   *         entry, not_enough_memory if the native queue failed to open,
-   *         or the backend error if entry failed after opening.
+   *         entry, or a startup error. Linux maps a failed ring open to
+   *         not_enough_memory. BSD preserves the queue or pipe error.
+   *         Both backends report wake registration failures.
    */
   std::error_code run() noexcept;
 
