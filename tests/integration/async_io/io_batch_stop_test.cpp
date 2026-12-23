@@ -10,6 +10,7 @@ using bnio::async_io::stop_transition;
 using bnio::detail::native_context;
 using bnio::detail::native_context_options;
 using bnio::detail::native_io_operation_base;
+using bnio::detail::native_operation_base;
 using bnio::detail::native_task_queue_state;
 
 #if defined(BNIO_HAS_IO_CONTEXT_LINUX)
@@ -73,6 +74,15 @@ class IoBatchStopTest : public testing::Test {
     first.worker = &worker;
   }
 
+  void install_stop_hook() {
+    tasks.complete_stop_owner = &tasks;
+    tasks.complete_stop = [](void* owner) noexcept {
+      auto& state = *static_cast<native_task_queue_state*>(owner);
+      state.life_state.store(static_cast<int>(stop_transition::stopping),
+                             std::memory_order_release);
+    };
+  }
+
   void run_local_then_shared() {
     worker.local_state()->push_io(first);
     tasks.push_io(next);
@@ -95,15 +105,43 @@ TEST_F(IoBatchStopTest, native_stop_during_local_batch_leaves_shared_queued) {
 }
 
 TEST_F(IoBatchStopTest, phase_one_during_local_batch_leaves_shared_queued) {
-  tasks.complete_stop_owner = &tasks;
-  tasks.complete_stop = [](void* owner) noexcept {
-    auto& state = *static_cast<native_task_queue_state*>(owner);
-    state.life_state.store(static_cast<int>(stop_transition::stopping),
-                           std::memory_order_release);
-  };
+  install_stop_hook();
   run_local_then_shared();
   EXPECT_EQ(tasks.life_state.load(),
             static_cast<int>(stop_transition::stopping));
+}
+
+TEST_F(IoBatchStopTest,
+       extra_shared_cpu_batch_requests_stop_before_timer_poll) {
+  struct request_stop : native_operation_base {
+    native_task_queue_state* tasks;
+    void execute() noexcept override {
+      tasks->stop_requested.store(1, std::memory_order_release);
+    }
+  } shared;
+  shared.tasks = &tasks;
+  install_stop_hook();
+
+  // The local CPU batch reaches the interval. The extra shared batch
+  // requests stop, so the next timer fetch must see the completed transition.
+  tasks.timeout_heap = &tasks;
+  tasks.try_fetch_timeout_operations =
+      [](void* owner, bnio::async_io::time_point& deadline,
+         native_operation_base*& operations) noexcept {
+        auto& state = *static_cast<native_task_queue_state*>(owner);
+        EXPECT_EQ(state.life_state.load(),
+                  static_cast<int>(stop_transition::stopping));
+        deadline = bnio::async_io::time_point::max();
+        operations = nullptr;
+        return true;
+      };
+  worker.local_state()->push_cpu(first);
+  tasks.push_cpu(shared);
+  tasks.push_io(next);
+  worker.run();
+  EXPECT_EQ(worker.enter_run_error(), 0);
+  EXPECT_EQ(first.completed, 1);
+  next.expect_cancelled_before_prepare();
 }
 
 #if defined(BNIO_HAS_IO_CONTEXT_LINUX)
