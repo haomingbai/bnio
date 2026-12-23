@@ -142,8 +142,9 @@ struct join_receiver {
 };
 
 // Runs `body` in a child process and reports whether it exited 0 within the
-// watchdog window. The child must use _exit() so no live-thread destructor
-// runs on failure.
+// watchdog window. Failures use _exit() to bypass live thread destructors.
+// On success, each scenario joins its threads before returning. The parent
+// watchdog still bounds a deadlock during shutdown.
 [[nodiscard]] bool run_isolated(void (*body)()) {
   const pid_t pid = ::fork();
   if (pid < 0) {
@@ -200,8 +201,8 @@ void external_stop_and_worker_stop_body() {
   if (!wait_until([&] { return done.load(std::memory_order_acquire); })) {
     ::_exit(1);
   }
-  // Do not join: the child exits below; a still-running run() is harmless.
-  ::_exit(0);
+  stopper.join();
+  worker.join();
 }
 
 // B: two workers both call stop() from receiver callbacks.
@@ -235,12 +236,13 @@ void two_worker_callbacks_stop_body() {
   if (!wait_until([&] { return done.load() >= 2; })) {
     ::_exit(1);
   }
-  ::_exit(0);
+  worker1.join();
+  worker2.join();
 }
 
 // C: the stop() no-worker fallback delivers a queued receiver that calls
-// stop() again on the same thread. Phase 2 has already published stopping,
-// so the re-entrant call is a no-op after the stop-request election.
+// stop() again on the same thread. The nested drain must be able to
+// acquire the shutdown mutex without waiting on the outer receiver.
 void reentrant_stop_in_stop_drain_body() {
   bnio::io_context ctx;
   std::atomic<bool> done{false};
@@ -255,7 +257,7 @@ void reentrant_stop_in_stop_drain_body() {
   if (!wait_until([&] { return done.load(std::memory_order_acquire); })) {
     ::_exit(1);
   }
-  ::_exit(0);
+  stopper.join();
 }
 
 // C2: the same drain receiver calls request_stop() instead. Phase 1 takes
@@ -274,7 +276,7 @@ void reentrant_request_stop_in_stop_drain_body() {
   if (!wait_until([&] { return done.load(std::memory_order_acquire); })) {
     ::_exit(1);
   }
-  ::_exit(0);
+  stopper.join();
 }
 
 // D: stop() returns while the worker is still inside a receiver callback.
@@ -314,7 +316,8 @@ void stop_is_nonblocking_body() {
   if (!wait_until([&] { return done.load(std::memory_order_acquire); })) {
     ::_exit(1);
   }
-  ::_exit(0);
+  stopper.join();
+  worker.join();
 }
 
 // E: join() is the barrier that drains shared work when no worker ran.
@@ -342,7 +345,6 @@ void join_drains_shared_queues_body() {
   if (completed.load(std::memory_order_acquire) != kOps) {
     ::_exit(1);
   }
-  ::_exit(0);
 }
 
 }  // namespace
