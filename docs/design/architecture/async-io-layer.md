@@ -437,12 +437,17 @@ Worker sleep/wake and the suspend worker-state list are shared with the
 io_uring backend — see
 [`worker-scheduling.md`](worker-scheduling.md).
 
-The reactor-specific completion path remains distinct from io_uring: after a
-read or write filter fires, the context performs one bounded nonblocking I/O
-attempt. On `EAGAIN` the detached registration rejoins the queue behind any
-successors. A tail must be armed or have a predecessor. If the queue is
-empty the worker issues a fresh EV_ADD. A terminal result is queued as a
-CPU completion. Poll operations translate filter readiness to poll masks
-without performing an extra data syscall.
+Each `(ident, filter)` queue has one armed head. On a readiness event the
+worker removes that filter, detaches the head and arms its successor before
+attempting I/O. The operation remains inflight while its node is detached.
+Only a node with no successor and either an armed filter or a predecessor
+can be the queue tail.
+
+On `EAGAIN` or `EWOULDBLOCK`, the worker appends the detached node behind
+any remaining waiters. An empty queue needs a fresh `EV_ADD`. A failed
+registration completes the operation once with the registration error.
+After a successful retry registration the operation remains pending and
+can still be cancelled by Phase 2. Poll operations translate readiness
+to poll masks without issuing a data syscall.
 
 ---
