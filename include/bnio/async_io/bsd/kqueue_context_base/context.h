@@ -161,7 +161,13 @@ class BNIO_EXPORT kqueue_context {
    */
   void run() noexcept;
 
-  /** Requests run-loop termination. */
+  /**
+   * Requests termination and wakes the worker. May precede or overlap
+   * run() after initialization. A standalone worker remembers an early
+   * wake in its private pipe. Already registered I/O can still keep
+   * run() active. Wait for both calls to return before teardown.
+   * @return Zero on success or a negative errno on wake failure.
+   */
   int stop() noexcept;
 
   /** Returns whether this context is running on the current thread. */
@@ -174,7 +180,7 @@ class BNIO_EXPORT kqueue_context {
    */
   void set_global_state(kqueue_task_queue_state* state) noexcept;
 
-  /** Returns the bound shared task queue state, or null before run(). */
+  /** Returns the bound shared task queue state, or null in standalone mode. */
   [[nodiscard]] kqueue_task_queue_state* get_global_state() const noexcept {
     return global_state_;
   }
@@ -319,11 +325,10 @@ class BNIO_EXPORT kqueue_context {
    *  state after a wait. */
   void end_wait() noexcept;
 
-  /** Wakes a sleeping run loop through the shared wake channel (written
-   *  under submit_lock), or the local EVFILT_USER trigger in standalone
-   *  mode. */
+  /** Writes the shared channel under submit_lock. A standalone worker
+   *  uses its private pipe until it publishes a wait, then EVFILT_USER. */
   [[nodiscard]] int trigger_wakeup() noexcept;
-  /** Returns the sentinel udata tagging shared wake-channel events. */
+  /** Tags the shared wake pipe or the standalone user event. */
   [[nodiscard]] static void* wakeup_user_data() noexcept;
   /** Returns the sentinel udata tagging this context's own local wakeup
    *  events. */

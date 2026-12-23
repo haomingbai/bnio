@@ -35,7 +35,10 @@ struct kqueue_context_options {
    *  pass; remaining tasks go to the shared CPU queue. 0 means no limit. */
   unsigned local_queue_threshold = 0;
 
-  /** kevent ident for this context's EVFILT_USER trigger (standalone mode). */
+  /**
+   * A standalone run reserves (wakeup_ident, EVFILT_USER) for stop().
+   * Other filters may use the same ident. Shared workers ignore this field.
+   */
   std::uintptr_t wakeup_ident = 1;
 
   /**

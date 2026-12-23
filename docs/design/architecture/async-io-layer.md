@@ -412,6 +412,7 @@ public:
     [[nodiscard]] bool is_waiting() const noexcept;
 
     void run() noexcept;
+    [[nodiscard]] int enter_run_error() const noexcept;
     int stop() noexcept;
     [[nodiscard]] bool is_in_context() const noexcept;
 };
@@ -424,6 +425,11 @@ also open its wake channel before `run()` and keep it alive through
 `queue_exit()`. On entry the worker checks every required registration.
 A failed registration triggers a drain before `run()` returns. Read
 `enter_run_error()` afterwards to obtain the negative errno.
+
+A standalone context has no shared state at `run()` entry. It makes one
+extra registration for `(wakeup_ident, EVFILT_USER)` with `EV_CLEAR`
+before it can publish a wait. Other filters can use the same number.
+Shared workers use their group pipe and skip this registration.
 
 Starting readiness-backed work only publishes a
 `kqueue_io_operation_base`. The run-loop thread is the sole owner of

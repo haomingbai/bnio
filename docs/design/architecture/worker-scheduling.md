@@ -437,8 +437,13 @@ The wakeup protocol is unchanged: the global publication is paired with
 sleeping worker through its per-worker wake channel and falls back to the
 shared wake channel when nobody is suspended.
 
-Standalone kqueue contexts (no `global_state_`) always take the local path; the
-io_uring backend has no standalone mode. When the io_uring submission queue is
+Standalone kqueue contexts have only local queues. Their owner can still
+receive `stop()` from another thread. While the worker advertises a wait,
+`stop()` triggers its registered user event. Otherwise it writes the
+private pipe so an early signal survives until the read filter is installed.
+The queues themselves remain single-threaded.
+
+The io_uring backend has no standalone mode. When the submission queue is
 full, `consume_io_tasks()` stashes the operations it could not prepare in a
 retry slot owned by the run-loop thread (`pending_io_retry_`), so the next
 run-loop pass retries them before popping any queue instead of retrying inline
