@@ -306,4 +306,56 @@ TEST(TimerStopRaceStressTest, wait_admission_during_workerless_stop) {
   }
 }
 
+TEST(TimerStopRaceStressTest, mutations_during_phase_two_detachment) {
+  using timer = bnio::steady_timer;
+  enum class action { reschedule, cancel, destroy };
+  for (int round = 0; round < 8; ++round) {
+    for (const auto change :
+         {action::reschedule, action::cancel, action::destroy}) {
+      SCOPED_TRACE(round);
+      SCOPED_TRACE(static_cast<int>(change));
+      bnio::io_context ctx;
+      const auto far = timer::time_point::max();
+      // A unique earliest slot signals that Phase 2 holds the heap lock.
+      // The intervening nodes widen the window in which target still has
+      // an owner but its mutation must wait for the scan to finish.
+      timer first(ctx, far - std::chrono::hours(2));
+      std::vector<timer> padding;
+      constexpr int slots = 2048;
+      padding.reserve(slots);
+      for (int i = 0; i < slots; ++i) {
+        padding.emplace_back(ctx, far - std::chrono::hours(1));
+      }
+      auto target = std::make_unique<timer>(ctx, far);
+      std::atomic<int> calls{0}, canceled{0};
+      auto wait = target->async_wait().connect(timer_recv{&calls, &canceled});
+      wait.start();
+
+      std::atomic<bool> done{false};
+      std::thread stopper([&] {
+        ctx.stop();
+        done.store(true);
+      });
+      while (first.has_context() && !done.load()) std::this_thread::yield();
+
+      if (change == action::reschedule) {
+        EXPECT_EQ(target->expires_at(timer::time_point{}), 0U);
+        EXPECT_EQ(target->expiry(), timer::time_point{});
+      } else if (change == action::cancel) {
+        EXPECT_EQ(target->cancel(), 0U);
+      } else {
+        target.reset();
+      }
+
+      stopper.join();
+      if (target) {
+        EXPECT_FALSE(target->has_context());
+      }
+      EXPECT_EQ(calls.load(), 1);
+      EXPECT_EQ(canceled.load(), 1);
+      if (HasFailure()) return;
+    }
+  }
+}
+
 }  // namespace

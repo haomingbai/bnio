@@ -3,6 +3,7 @@
 
 #include <array>
 #include <chrono>
+#include <memory>
 #include <random>
 #include <vector>
 
@@ -61,6 +62,32 @@ TEST(TimerStateTest, move_before_start_detaches_the_original_object) {
   EXPECT_EQ(receiver.state->error, std::errc::operation_canceled);
   EXPECT_TRUE(target.has_context());
   ctx.stop();
+}
+
+TEST(TimerStateTest, destroying_a_live_timer_stages_its_registered_wait) {
+  bnio::io_context ctx;
+  auto timer = std::make_unique<bnio::steady_timer>(
+      ctx, bnio::steady_timer::time_point::max());
+  EXPECT_EQ(timer->cancel(), 0U);
+  void_receiver receiver;
+  auto wait = timer->async_wait().connect(receiver);
+  wait.start();
+  timer.reset();
+  EXPECT_EQ(receiver.state->signal, signal_kind::none);
+  ctx.stop();
+  EXPECT_EQ(receiver.state->error, std::errc::operation_canceled);
+}
+
+TEST(TimerStateTest, assigning_into_a_detached_timer_restores_registration) {
+  bnio::io_context stopped, live;
+  stopped.stop();
+  bnio::steady_timer target(stopped);
+  bnio::steady_timer source(live, bnio::steady_timer::time_point::max());
+  target = std::move(source);
+  EXPECT_FALSE(source.has_context());
+  ASSERT_TRUE(target.has_context());
+  EXPECT_EQ(&target.context(), &live);
+  EXPECT_EQ(target.expiry(), bnio::steady_timer::time_point::max());
 }
 
 TEST(TimerStateTest, token_result_is_staged_only_for_registered_waits) {
