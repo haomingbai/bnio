@@ -8,6 +8,8 @@ function(bnio_add_integration_async_io_test name source)
 endfunction()
 
 bnio_add_integration_async_io_test(dns_resolve dns_resolve_test.cpp)
+bnio_add_integration_async_io_test(io_batch_stop io_batch_stop_test.cpp
+                                   PROPERTIES TIMEOUT 10)
 if(BNIO_PLATFORM_LINUX)
   bnio_add_integration_async_io_test(io_uring_cqe_dispatch
                                      io_uring_cqe_dispatch_test.cpp
