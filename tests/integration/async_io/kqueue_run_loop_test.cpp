@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <pthread.h>
+#include <signal.h>
 
 #include <atomic>
 #include <barrier>
@@ -113,6 +115,71 @@ TEST(KqueueRunLoopTest, standalone_stop_before_run_is_remembered) {
   worker.run();
   EXPECT_EQ(worker.enter_run_error(), 0);
   EXPECT_FALSE(worker.is_waiting());
+}
+
+struct deadline_watch {
+  using time_point = kqueue_context::time_point;
+
+  static bool poll(void*, time_point& deadline,
+                   kqueue_operation_base*& ops) noexcept {
+    deadline = time_point::max();
+    ops = nullptr;
+    return true;
+  }
+
+  static bool before_wait(void* heap, time_point& deadline,
+                          kqueue_operation_base*& ops) noexcept {
+    auto& watch = *static_cast<deadline_watch*>(heap);
+    deadline = watch.expiry;
+    ops = nullptr;
+    if (++watch.snapshots <= 2) watch.checked.release();
+    return true;
+  }
+
+  // Far beyond this test's timeout. A second snapshot requires a wakeup.
+  time_point expiry = kqueue_context::clock::now() + std::chrono::minutes(1);
+  unsigned snapshots = 0;  // Worker only.
+  std::counting_semaphore<2> checked{0};
+};
+
+TEST(KqueueRunLoopTest, interrupted_wait_rechecks_the_deadline) {
+  using namespace std::chrono_literals;
+  deadline_watch watch;
+  kqueue_task_queue_state tasks;
+  ASSERT_EQ(tasks.wake_channel_.open(), 0);
+  tasks.timeout_heap = &watch;
+  tasks.try_fetch_timeout_operations = deadline_watch::poll;
+  tasks.fetch_before_wait = deadline_watch::before_wait;
+  kqueue_context worker;
+  worker.set_global_state(&tasks);
+  ASSERT_EQ(worker.queue_init(), 0);
+
+  struct sigaction action{}, previous{};
+  action.sa_handler = [](int) {};
+  ::sigemptyset(&action.sa_mask);
+  ASSERT_EQ(::sigaction(SIGUSR1, &action, &previous), 0);
+  std::thread runner([&] {
+    sigset_t signals;
+    ::sigemptyset(&signals);
+    ::sigaddset(&signals, SIGUSR1);
+    EXPECT_EQ(::pthread_sigmask(SIG_UNBLOCK, &signals, nullptr), 0);
+    worker.run();
+  });
+
+  const bool entered = watch.checked.try_acquire_for(2s);
+  bool rechecked = false;
+  // A signal can land between the final snapshot and kevent(). Repeat
+  // until the worker takes another snapshot, with no pipe writes or posts.
+  for (int attempt = 0; entered && !rechecked && attempt < 100; ++attempt) {
+    EXPECT_EQ(::pthread_kill(runner.native_handle(), SIGUSR1), 0);
+    rechecked = watch.checked.try_acquire_for(5ms);
+  }
+  EXPECT_EQ(worker.stop(), 0);
+  runner.join();
+  EXPECT_EQ(::sigaction(SIGUSR1, &previous, nullptr), 0);
+  EXPECT_TRUE(entered);
+  EXPECT_TRUE(rechecked) << "kevent retried the original relative timeout";
+  EXPECT_EQ(worker.enter_run_error(), 0);
 }
 
 TEST(KqueueRunLoopTest, passive_io_queue_registers_all_published_operations) {
