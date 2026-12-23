@@ -67,15 +67,14 @@ children. After expiry the same storage forms a doubly linked inactive list.
 
 ## Active and Inactive State
 
-A slot has one of these states:
-
-| State | `context` | `active` | Container |
+| State | `context_` | `active` | Container |
 |---|---:|---:|---|
 | Active | non-null | `true` | pairing min-heap |
 | Inactive | non-null | `false` | inactive list |
 | Unregistered | null | `false` | none |
 
-When a timer is registered or its expiry is changed:
+Registration and expiry changes select the container using a snapshot
+of the current time.
 
 ```text
 expiry > clock::now()  -> active: insert into time heap
@@ -143,7 +142,13 @@ thread as soon as the mutex is released, even before `start()` returns.
 `cancel()` detaches the submitted head and count in one step. It leaves the
 expiry and container unchanged. `expires_at()` and `expires_after()` also
 unlink the slot, store its new time, and choose the heap or inactive list
-again. Both operations return the stored number of detached waits.
+again. Each operation returns the number of waits it detached.
+
+A mutation may read a live owner just before Phase 2 detaches the slot.
+It rechecks the owner under the timer mutex. If the slot is now detached,
+`cancel()` returns zero. An expiry change saves the new time and returns
+zero without restoring the registration. Phase 2 owns the pending waits
+it took during detachment.
 
 Taking a batch is O(1). Staging its **k** waits is O(k) under the mutex
 because each wait receives a completion kind and a link into the ready
