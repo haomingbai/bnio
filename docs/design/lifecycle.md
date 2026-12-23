@@ -353,27 +353,22 @@ graph TB
 detail::native_operation_base                (intrusive node: next, result, flags, execute())
     = async_io::linux_native::io_uring_operation_base   (Linux)
     = async_io::bsd_native::kqueue_operation_base       (BSD)
-    ├── detail::native_io_operation_base        (io_context::operation_base;
-    │                                             inflight I/O list links + prepare/perform hooks)
-    │     ├── detail::native_io_operation<Request,Receiver>  (read/write/accept/connect)
-    │     └── detail::native_poll_operation<Receiver>        (descriptor polling)
-    ├── detail::timer_operation_base            (timer completion posting)
-    ├── detail::resolve_operation<Receiver>     (DNS resolution; submitted to the CPU queue)
-    └── io_context::operation                   (CPU-queue work, e.g. posted schedulers)
-
-Composite operations are not necessarily derived from `operation_base`
-themselves. For example, the write-all sender owns a
-`repeat_until` operation, and each repeat iteration owns a child
-`native_io_operation` that is submitted to the native backend. SSL
-read/write uses the same shape: it owns SSL state plus a
-`repeat_until` loop whose children are transport read/write operations.
+    ├── detail::native_io_operation_base        (io_context::operation_base)
+    │     ├── detail::native_io_operation<Kind, Request, Control, Receiver>
+    │     └── detail::native_poll_operation<Kind, Receiver>  (kqueue)
+    ├── detail::timer_operation_base
+    ├── detail::resolve_operation<Kind, Receiver>
+    └── io_context::schedule_sender<Kind>::operation<Receiver>
 ```
 
-Both the Linux and BSD base classes disable copy and move because they are
-intrusive list nodes. The `native_*` aliases in
-`detail/posix/io_context/native_context.h` select the matching backend at build time,
-so the shared `io_context` layer is written against a single platform-neutral
-vocabulary.
+Both native base classes disable copy and move because the queues link
+the operations by address. The [native aliases](../../include/bnio/detail/posix/io_context/native_context.h)
+select the backend at build time.
+
+Composite operations can own child operations. For example, the write-all
+sender uses `repeat_until` and submits a `native_io_operation` on each
+iteration. SSL reads and writes similarly own SSL state and submit
+transport operations as children.
 
 ## Move-Only and Non-Movable Types
 
@@ -436,89 +431,57 @@ Before writing bnio code, verify:
 
 ## Concurrent Shutdown: Submit-Path Locking
 
-Concurrent shutdown — an external thread submitting while another thread
-stops or destroys the context — is handled by the two-phase stop and one
-lock shared by submission and the Phase-2 shutdown publication.
+A thread can submit work while another thread requests stop. As required
+by [Rule 3](#rule-3-io_context-and-operation-storage-must-both-remain-alive),
+the context must stay alive through both calls. The submit lock orders
+shared publication and shutdown. It cannot extend the context lifetime.
 
 ### The submit lock
 
-`global_state_.submit_lock` (a `std::mutex`) serializes the state-involving
-parts of every submission with the Phase-2 stop publication and destruction:
+External callers and the defer scheduler publish CPU tasks and I/O under
+`global_state_.submit_lock`. They check that `life_state` is `none`, enqueue
+and then check whether to wake a worker. Phase 1 leaves admission open.
+If the check observes `aborting` or `stopping`, the caller releases the lock
+and completes the rejected operation inline according to the
+[stop-channel rules](#stop-channel-arbitration).
 
-- `publish_cpu()` and `publish_io()` (their shared-queue path, taken whenever
-  the caller is not a worker of this context) run
-  **lock → check `life_state == none` → enqueue → wake** inside the
-  critical section. The critical section contains only state-involving work;
-  the caller executes the operation afterwards. Only `none` accepts;
-  `aborting` and `stopping` reject and the caller completes inline. A
-  Phase-1 `request_stop()` alone does not reject publications.
-- `complete_stop()` (the Phase-2 CAS winner) aborts pending timer waits
-  first, then publishes `stopping` under the same lock. `~io_context()`
-  publishes the terminal `stopping` state and closes the wake channel under
-  the same lock.
-- Runtime wakeups — publish paths, timer paths, native
-  `notify_one_waiter()` — are bound to the submit lock, so a close can never
-  race one. The stop broadcast runs outside `submit_lock`: `request_stop()`
-  writes the shared wake channel lock-free, and `complete_stop()` delegates
-  its broadcast to the backend `wake_all_sleeping()`, also outside
-  `submit_lock`; under Rule 3 neither may race destruction. On kqueue the
-  shared stop write is lock-free and the per-worker stop writes take only
-  the suspend-list lock; on io_uring the single shared eventfd write is
-  lock-free. Linux workers also take `submit_lock` to check the terminal
-  state and drain the shared eventfd. No shared read can consume the
-  final wake. The per-worker eventfd drain is independent.
+After enqueueing, the publisher can no longer rely on the operation's
+storage. A worker may take the batch and finish the operation before
+publication returns. The publishing thread releases the lock before
+invoking a receiver itself.
 
-`publish_cpu` / `publish_io` **assume the publish happens against a running
-(non-stopped) context**; the in-lock check makes that assumption explicit
-and atomic with the enqueue. When the context is already stopping they do
-not enqueue (the queue may no longer be drained) and return `false`; the
-caller then completes the operation inline, and the final channel of that
-inline completion is decided by the operation's observation-point
-arbitration (see "Stop-channel arbitration" below): a cancelled receiver
-stop token delivers `set_stopped`, while a publish rejected by context stop
-with no token race delivers `set_value(operation_canceled)`. This
-closes both previously-documented shutdown races:
+The Phase-2 winner stages timer cancellations under the timer mutex. It
+then acquires `submit_lock` to publish `stopping`, which waits for shared
+publishers that passed the admission check. A worker publishing to its
+own queues skips this lock and the admission check. That worker remains
+responsible for the local batch through its final drain.
 
-Only the shared-queue path can return `false`. A caller that is itself a
-worker of this context publishes to its own local queue without the lock and
-without the shutdown check, and always reports success: the publisher is the
-thread that drains that queue, and native `finish()` keeps consuming and
-aborting I/O until both queues stay empty, so such an operation is still
-delivered — through the stop channel as `set_value(operation_canceled)`
-when no stop token races, not stranded — even while the context is
-stopping.
+On Linux the lock also orders shared eventfd reads before the terminal
+wake. Workers leave the shared counter readable once they observe
+`stopping`. The [wake protocol](architecture/worker-scheduling.md#51-stop-broadcast-wake_all_sleeping)
+covers delayed SQPOLL registration and the separate kqueue broadcast.
+The destructor closes the shared wake channel under `submit_lock` after
+callers have finished using the context.
 
-- an operation submitted after the last worker's final drain completes
-  inline instead of stranding in a queue no worker ever drains again;
-- an in-flight submission cannot touch the shared queue or the wake channel
-  after the destructor begins tearing the context down.
+### Stop phases
 
-Stopping has two phases:
+1. **`request_stop()`** sets `stop_requested = 1` and writes a shared wake
+   hint. It is lock-free, idempotent and safe in an async signal handler.
+   It leaves timers and queues alone. Waking one worker is enough for that
+   worker to initiate Phase 2.
+2. **`complete_stop()`** elects a single caller by changing `life_state`
+   from `none` to `aborting` with a compare-and-exchange. This caller aborts
+   pending timer waits, stores `stopping` under `submit_lock`, then notifies
+   other callers and broadcasts to sleeping workers outside the lock.
+   Other callers wait until `stopping` is visible. Linux leaves a shared
+   eventfd write readable for late polls. Kqueue writes a shared hint and
+   then each sleeping worker's own channel under the suspend-list lock.
 
-- **Phase 1 — `request_stop()`.** Lock-free and the only context operation
-  valid in an async signal handler. It stores `stop_requested = 1` and
-  writes the shared wake channel as a stop hint: on kqueue that write is not
-  a reliable broadcast, because the first worker to drain the pipe can drop
-  another sleeper's pending `EV_CLEAR` event. One woken worker is enough —
-  it elects Phase 2. It does not abort timers, publish `stopping`, drain, or
-  wait, and it is idempotent.
-- **Phase 2 — `complete_stop()`** (internal, idempotent). One caller is
-  elected by a CAS on `life_state` through `stop_transition::none` (0) →
-  `stop_transition::aborting` (1) → `stop_transition::stopping` (2). The
-  winner aborts pending timer waits, publishes `stopping` under
-  `submit_lock`, calls `notify_all`, and calls the backend
-  `wake_all_sleeping()`. Linux leaves a single shared eventfd write
-  readable even if SQPOLL installs a worker's poll after the write.
-  The kqueue backend writes a shared hint and then each suspended worker's own
-  channel (outside `submit_lock`, under only the suspend-list lock). A loser
-  waits until `stopping` is visible. `life_state` remains a
-  `std::atomic<int>` whose values are the three
-  `bnio::async_io::stop_transition` enumerators: `none` (no stop transition
-  has started; work is accepted), `aborting`, and `stopping`.
-
-`stop()` requests Phase 1. When it sees no worker under the lifecycle lock,
-it also runs Phase 2 and drains the shared queues inline. Otherwise it returns
-without waiting for workers to leave. Only `request_stop()` is signal-safe.
+`stop()` requests Phase 1. Under the lifecycle lock it checks for workers
+and a sealed join barrier. If there are no workers and entry is still open,
+it registers a drain, releases the lock and drains inline after Phase 2.
+Otherwise it returns without waiting for workers to leave. Only
+`request_stop()` is signal-safe.
 
 The context is single-shot. A stop request immediately sets `is_stopped()`
 and prevents entry into a new native run loop. Calls that already entered the
@@ -655,32 +618,20 @@ guarantee it; `request_stop()` alone does not.
 
 ### Stop-channel arbitration
 
-The unified stop contract decouples the internal stopped marker from the
-final receiver signal. `complete_submit_stopped()` — the pure virtual every
-abort path calls
-(`include/bnio/async_io/linux/io_uring_context_base/operation_base.h:240`,
-`include/bnio/async_io/bsd/kqueue_context_base/operation_base.h:266`) —
-only tags the completion as stopped; the abort machinery itself
-(`abort_inflight_io()`, `drain_io_list_complete_stopped()`, publish
-rejection) is unchanged. Arbitration lives at a single point, each
-operation's `execute()`: the `stopped` branch queries the receiver's stop
-token — a cancelled token wins and delivers `set_stopped()`, otherwise the
-abort delivers `set_value(operation_canceled)` with the operation's payload
-(e.g. zero bytes transferred). The `value` / `value_with_ec` branches never
-query the token: real results and kernel `ECANCELED` are delivered
-untouched. See the io_uring I/O operation
-(`include/bnio/detail/linux/io_context_native_io/common.h:204`) and its
-kqueue mirrors (`include/bnio/detail/bsd/io_context_native_io/common.h:131`
-and `:288`). `start()` applies the same rule proactively: its token
-pre-check no longer produces `value(operation_canceled)` directly but tags
-the completion stopped and routes through the same arbitration
-(`include/bnio/detail/linux/io_context_native_io/common.h:157`).
+For high-level I/O, `complete_submit_stopped()` marks an operation for
+cancellation. In `execute()` the stopped branch checks the receiver's
+token. A cancelled token selects `set_stopped()`. Otherwise the receiver
+gets `set_value(operation_canceled, ...)` with the appropriate payload,
+such as zero bytes transferred. The same arbitration applies to a token
+already cancelled at startup, a rejected publication and a queued request
+aborted during shutdown.
 
-`schedule_sender::complete()` arbitrates in the order token →
-`context_->is_stopped()` → `value({})`
-(`include/bnio/detail/posix/io_context/class.h:176`), which makes both
-"queued CPU work that never ran delivers `value(operation_canceled)`" and
-"the token wins the race" hold at the single delivery point.
+The [Linux](../../include/bnio/detail/linux/io_context_native_io/common.h)
+and [BSD](../../include/bnio/detail/bsd/io_context_native_io/common.h)
+operations deliver real results and native errors, including kernel
+`ECANCELED`, without another token check. The high-level `schedule()`
+operation checks the token first, then `context_->is_stopped()`, and
+delivers success if neither requested cancellation.
 
 The [POSIX DNS operation](../../include/bnio/detail/posix/io_context/resolve.h)
 remembers cancellation seen at startup and checks the token again if needed
@@ -688,9 +639,9 @@ at execution. The CPU queue publishes the startup observation to whoever
 takes the operation. A worker, a stop drain and a rejected publisher all
 use the same completion order. Observed cancellation delivers `set_stopped()`.
 Otherwise a stopped context yields `set_value(operation_canceled, 0)`.
-Once started, the resolver runs synchronously and its result stands. The caller keeps the
-output storage alive until completion. The native `async_io` DNS senders
-sample the token only at startup.
+Once started, the resolver runs synchronously and its result stands. The
+caller keeps output storage alive until completion. The native `async_io`
+DNS senders sample the token only at startup.
 
 Queued I/O is subject to the [batch boundary checks](#why-both-consume-loops-refuse-new-io-past-the-stop-observation)
 below. Timer aborts use a separate rule. The Phase-2 winner assigns
