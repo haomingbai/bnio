@@ -703,7 +703,10 @@ An earlier deadline published during registration can therefore still
 wake a sleeper if the new worker never starts.
 
 If entry fails, the native worker records the first error, marks itself
-finishing and calls `finish()` with its thread-local binding intact.
+finishing and calls `finish()`. Wake registration happens with the native
+worker bound to the current thread. Linux ring enablement can fail before
+that binding is installed.
+
 The drain can execute shared CPU work and cancel unprepared shared I/O
 even when a sibling worker is healthy. Batches already taken by siblings
 remain theirs. Entry failure alone leaves the group open. The high-level

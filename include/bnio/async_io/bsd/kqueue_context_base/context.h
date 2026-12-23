@@ -76,8 +76,9 @@ class BNIO_EXPORT kqueue_context {
   /** Disabled: owns a kqueue and single-owner run-loop state. */
   kqueue_context& operator=(kqueue_context&&) = delete;
 
-  /** Opens the queue and private wake pipe. Returns zero or a negative
-   *  errno. A failed initialization leaves the context closed. */
+  /** Opens the queue and private wake pipe. On error, releases any new
+   *  resources and returns a negative errno. Calling again on an open
+   *  context returns -EALREADY and preserves the queue. */
   int queue_init(const kqueue_context_options& options = {}) noexcept;
 
   /**
@@ -162,10 +163,12 @@ class BNIO_EXPORT kqueue_context {
   void run() noexcept;
 
   /**
-   * Requests termination and wakes the worker. May precede or overlap
-   * run() after initialization. A standalone worker remembers an early
-   * wake in its private pipe. Already registered I/O can still keep
-   * run() active. Wait for both calls to return before teardown.
+   * Requests termination and signals the wake source. May precede or
+   * overlap run() after initialization. A standalone worker remembers
+   * an early wake in its private pipe. A shared pipe write can wake a
+   * sibling. Use io_context::stop() to stop the group.
+   * Already registered I/O can keep run() active. Wait for both calls
+   * to return before teardown.
    * @return Zero on success or a negative errno on wake failure.
    */
   int stop() noexcept;

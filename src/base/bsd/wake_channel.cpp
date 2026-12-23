@@ -89,8 +89,8 @@ int wake_channel::wake() noexcept {
       continue;
     }
     if (result < 0 && errno == EAGAIN) {
-      // Best-effort signal: EAGAIN means the pipe is full and workers are
-      // already awake, so treat it as success.
+      // A full pipe already holds a wake hint. A reader can drain it
+      // before another worker sees it, so this does not imply broadcast.
       return 0;
     }
     return result < 0 ? -errno : -EIO;

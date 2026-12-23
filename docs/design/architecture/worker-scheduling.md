@@ -98,6 +98,7 @@ struct kqueue_task_queue_state {
   std::atomic<std::size_t> running_workers;          // worker slots admitted by io_context::run()
   kqueue_worker_state_list workers;                  // sleeping workers (directed-wake targets)
   std::atomic<int> stop_requested;                   // Phase-1 stop request
+  int wake_open_error;                               // shared pipe open result, set before workers start
   using complete_stop_fn = void (*)(void*) noexcept;
   complete_stop_fn complete_stop;                    // idempotent Phase-2 hook
   void* complete_stop_owner;
@@ -227,8 +228,8 @@ directly, targeting every suspended worker rather than just one; a publish
 only needs one worker to drain the queue, so best-effort delivery is
 sufficient there. Directed wakeup targets the `io_context`-level publish paths
 (`publish_cpu()`, `publish_io()`, their deferred variants, timer wakeups),
-where exactly one sleeping worker is enough. Each worker therefore listens to
-**two** wake sources:
+where exactly one sleeping worker is enough. Each worker bound to shared
+state therefore listens to **two** wake sources:
 
 1. The **per-worker** `wake_channel_` carries directed wakes and the kqueue
    Phase-2 broadcast.
