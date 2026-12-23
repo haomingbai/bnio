@@ -171,7 +171,8 @@ detail::timer_slot* detail::timer_state_data::meld(
 
 detail::timer_slot* detail::timer_state_data::merge_pairs(
     detail::timer_slot* first) noexcept {
-  // Two-pass merge: meld adjacent siblings, accumulating into one heap.
+  // Pair adjacent siblings from left to right and immediately meld each
+  // pair into the result. Removing a slot visits each of its children once.
   timer_slot* result = nullptr;
   while (first != nullptr) {
     timer_slot* const second = first->next;

@@ -60,9 +60,10 @@ inactive timer:
 ```
 
 The active form is an intrusive pairing min-heap. Its `previous` link lets an
-arbitrary slot be cut from its parent/sibling chain in O(1) link updates. The
-same storage becomes a doubly linked inactive list after expiry, so no
-allocation or separate registry is needed.
+arbitrary slot be cut from its parent/sibling chain in O(1) link updates.
+Removing a slot also visits its **d** children, melding adjacent pairs into
+one replacement heap in O(d) time. The root can have all other slots as
+children. After expiry the same storage forms a doubly linked inactive list.
 
 ## Active and Inactive State
 
@@ -146,7 +147,8 @@ again. Both operations return the stored number of detached waits.
 
 Taking a batch is O(1). Staging its **k** waits is O(k) under the mutex
 because each wait receives a completion kind and a link into the ready
-list. User callbacks execute after unlocking.
+list. Rescheduling or destroying an active slot also merges its children
+under that lock. User callbacks execute after unlocking.
 
 ## Expiry Processing
 

@@ -403,8 +403,6 @@ comes second and no timer lock is held. Phase 2 handles its own wakeups.
 ```cpp
 void io_context::wake_one_if_all_workers_sleeping() noexcept {
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
-  // Reaching here with all workers sleeping implies a genuine re-arm is
-  // needed (the heap deadline moved earlier, or a wait was canceled).
   if (global_state_.awake_workers.load(std::memory_order_acquire) != 0) {
     return;
   }
@@ -412,11 +410,11 @@ void io_context::wake_one_if_all_workers_sleeping() noexcept {
 }
 ```
 
-Waking exactly one sleeping worker is sufficient: it re-arms at the earlier
-deadline and dispatches it when it fires. The timer entry points stage this
-wake only when the heap deadline moved earlier (or a wait was canceled), so
-reaching the function with all workers sleeping implies a genuine re-arm is
-needed.
+One worker can install the earlier deadline or collect the ready list.
+Timer mutations request this check when the next deadline becomes earlier
+or cancellation stages completions. Starting a wait on an inactive timer
+or with an already stopped token also makes work ready immediately, even
+though the heap deadline stays the same.
 
 ## 6. Lifecycle: unregister
 
