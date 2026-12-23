@@ -67,7 +67,8 @@ struct cancelable_receiver : resolve_receiver {
 
   // An unrelated overload in the receiver's namespace must not replace the
   // environment query at either cancellation point.
-  friend bool stop_requested(const cancelable_receiver&) noexcept {
+  [[maybe_unused]] friend bool stop_requested(
+      const cancelable_receiver&) noexcept {
     ADD_FAILURE() << "unexpected argument-dependent lookup";
     return false;
   }

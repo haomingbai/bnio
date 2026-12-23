@@ -10,6 +10,7 @@
 #include <bexec/sender.hpp>
 #include <cerrno>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <semaphore>
@@ -77,7 +78,7 @@ TEST(KqueueSenderTest, retry_rearms_detached_read) {
     int fds[2];
     ASSERT_EQ(::pipe(fds), 0);
     ASSERT_EQ(::fcntl(fds[0], F_SETFL, O_NONBLOCK), 0);
-    ASSERT_EQ(::write(fds[1], "ab", count), count);
+    ASSERT_EQ(::write(fds[1], "ab", static_cast<std::size_t>(count)), count);
     for (int i = 0; i < count; ++i) {
       ops[i].fd = fds[0];
       context.publish_io(ops[i]);
