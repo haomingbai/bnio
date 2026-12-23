@@ -458,72 +458,41 @@ TEST(IoUringErrorBranchTest, timer_heap_without_fetch_fn_parks_and_wakes) {
   expect_post_wakes_worker(stub, nullptr);
 }
 
-// A directed wake through wake_one_sleeping() writes the worker's local
-// wake channel; the resulting local-eventfd CQE must be collected (drain
-// + re-arm branch) rather than lost, and the run loop finishes normally
-// afterwards.
-TEST(IoUringErrorBranchTest, local_directed_wake_collects_local_cqe) {
-  io_uring_task_queue_state global_tasks;
+void check_directed_wake(bool stop_immediately) {
+  io_uring_task_queue_state tasks;
   io_uring_context context;
-  if (!queue_init_shared_or_skip(context, global_tasks)) {
+  if (!queue_init_shared_or_skip(context, tasks)) {
     GTEST_SKIP() << "io_uring is unavailable";
   }
 
-  std::atomic<bool> run_done{false};
-  std::thread worker([&context, &run_done] {
-    context.run();
-    run_done.store(true, std::memory_order_release);
-  });
+  const int fd = context.local_state()->wake_channel_.read_fd();
+  ASSERT_GE(fd, 0);
+  std::thread worker([&] { context.run(); });
 
-  ASSERT_TRUE(wait_until([&context] { return context.is_waiting(); }))
-      << "worker never parked";
-  ASSERT_TRUE(global_tasks.wake_one_sleeping())
-      << "no sleeping worker found for the directed wake";
-
-  // The worker consumes the local-eventfd CQE and parks again within
-  // microseconds — far faster than is_waiting() could be observed
-  // false — so simply give that pass time to run before finishing.
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
-
-  context.stop();
-
-  ASSERT_TRUE(wait_until([&run_done] { return run_done.load(); }));
+  // is_waiting() becomes true before insertion into the suspend list.
+  // Only a successful wake proves the publisher actually found the worker.
+  const bool sent = wait_until([&] { return tasks.wake_one_sleeping(); });
+  if (sent && !stop_immediately) {
+    // A zero-time poll observes the worker's read without consuming the
+    // eventfd counter itself. A fast sleep/wake cycle cannot hide that read.
+    EXPECT_TRUE(wait_until([&] {
+      pollfd local{fd, POLLIN, 0};
+      return ::poll(&local, 1, 0) == 0;
+    })) << "worker did not drain the local wake";
+  }
+  EXPECT_EQ(context.stop(), 0);
   worker.join();
+  EXPECT_TRUE(sent) << "worker never entered the suspend list";
 }
 
-// Same directed wake, but stop() follows immediately: the local-eventfd
-// CQE is then collected while the context is already stopping, so the
-// in-collect re-arm of the local wake poll reports "not armed" (0)
-// instead of resubmitting — the poll-state distinction introduced with
-// the re-arm policy fix.
-TEST(IoUringErrorBranchTest, stop_after_local_wake_rearms_local_poll_off) {
-  io_uring_task_queue_state global_tasks;
-  io_uring_context context;
-  if (!queue_init_shared_or_skip(context, global_tasks)) {
-    GTEST_SKIP() << "io_uring is unavailable";
-  }
+TEST(IoUringErrorBranchTest, local_directed_wake_collects_local_cqe) {
+  check_directed_wake(/*stop_immediately=*/false);
+}
 
-  std::atomic<bool> run_done{false};
-  std::thread worker([&context, &run_done] {
-    context.run();
-    run_done.store(true, std::memory_order_release);
-  });
-
-  ASSERT_TRUE(wait_until([&context] { return context.is_waiting(); }))
-      << "worker never parked";
-  // Let the worker reach io_uring_enter so the directed wake is
-  // observed from inside the blocking wait, not the preamble.
-  std::this_thread::sleep_for(std::chrono::milliseconds(2));
-
-  // Directed wake first (worker still on the suspend list), stop right
-  // after: the state flips to finishing before the worker can collect
-  // the local-eventfd CQE, so its in-collect re-arm observes the
-  // stopping state.
-  ASSERT_TRUE(global_tasks.wake_one_sleeping());
-  context.stop();
-
-  ASSERT_TRUE(wait_until([&run_done] { return run_done.load(); }));
-  worker.join();
+// The stop can race CQE collection. Both re-arming before the transition
+// and skipping the re-arm after it must let the worker finish.
+TEST(IoUringErrorBranchTest, stop_can_race_local_wake_collection) {
+  check_directed_wake(/*stop_immediately=*/true);
 }
 
 // Receiver that republishes one follow-up I/O operation when its own
