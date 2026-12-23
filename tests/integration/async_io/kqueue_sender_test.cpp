@@ -10,6 +10,7 @@
 #include <bexec/sender.hpp>
 #include <cerrno>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <semaphore>
 #include <system_error>
@@ -45,23 +46,24 @@ void stop_and_join(kqueue_task_queue_state& tasks, kqueue_context& context,
   worker.join();
 }
 
+struct retry_read : kqueue_io_operation_base {
+  int fd = -1;
+  int attempts = 0;
+  std::atomic<int> calls{0};
+  void prepare(kqueue_helper& h) noexcept override { h.prep_read(fd); }
+  bool owns_io_step() const noexcept override { return true; }
+  int perform_io() noexcept override {
+    // Keep the pipe readable so only a missing re-arm can stall this read.
+    if (++attempts == 1) return -EAGAIN;
+    char byte;
+    return static_cast<int>(::read(fd, &byte, 1));
+  }
+  void complete_submit_error(int error) noexcept override { result = error; }
+  void complete_submit_stopped() noexcept override { result = -ECANCELED; }
+  void execute() noexcept override { ++calls; }
+};
+
 TEST(KqueueSenderTest, retry_rearms_detached_read) {
-  struct retry_read : kqueue_io_operation_base {
-    int fd = -1;
-    int attempts = 0;
-    std::atomic<int> calls{0};
-    void prepare(kqueue_helper& h) noexcept override { h.prep_read(fd); }
-    bool owns_io_step() const noexcept override { return true; }
-    int perform_io() noexcept override {
-      // Keep the pipe readable so only a missing re-arm can stall this read.
-      if (++attempts == 1) return -EAGAIN;
-      char byte;
-      return static_cast<int>(::read(fd, &byte, 1));
-    }
-    void complete_submit_error(int error) noexcept override { result = error; }
-    void complete_submit_stopped() noexcept override { result = -ECANCELED; }
-    void execute() noexcept override { ++calls; }
-  };
   for (int count : {1, 2}) {
     SCOPED_TRACE(count);
     // With two reads the fired head must rejoin behind its successor.
@@ -93,6 +95,82 @@ TEST(KqueueSenderTest, retry_rearms_detached_read) {
     }
     ::close(fds[0]);
     ::close(fds[1]);
+  }
+}
+
+// CPU work posted by perform_io() runs after process_event() has either
+// re-armed the read or selected its registration error. Inspect the node
+// there, on its owning worker, before asking finish() to cancel any wait.
+TEST(KqueueSenderTest, retry_completes_once_on_rearm_failure_or_stop) {
+  struct stop_after_retry : kqueue_operation_base {
+    stop_after_retry(kqueue_task_queue_state& tasks, retry_read& op)
+        : tasks(tasks), op(op) {}
+    kqueue_task_queue_state& tasks;
+    retry_read& op;
+    bool armed = false;
+    void execute() noexcept override {
+      const auto& node = op.registrations[0];
+      EXPECT_NE(node.wait_next, &node);
+      EXPECT_NE(node.wait_prev, &node);
+      armed = node.armed;
+      tasks.life_state.store(
+          static_cast<int>(bnio::async_io::stop_transition::stopping),
+          std::memory_order_release);
+    }
+  };
+  struct pending_read : retry_read {
+    pending_read(kqueue_context& context, bool fail)
+        : context(context),
+          stop(*context.get_global_state(), *this),
+          fail_rearm(fail) {}
+    kqueue_context& context;
+    stop_after_retry stop;
+    bool fail_rearm;
+    bool stopped = false;
+    int perform_io() noexcept override {
+      if (++attempts != 1) return -EIO;
+      (void)context.post(stop);
+      char byte;
+      // Simulate another reader consuming the only ready byte.
+      const auto n = ::read(fd, &byte, 1);
+      EXPECT_EQ(n, 1);
+      if (n != 1) return -EIO;
+      // Invalidate only the retry's key, leaving the real descriptor open.
+      if (fail_rearm) registrations[0].ident = static_cast<std::uintptr_t>(-1);
+      return -EAGAIN;
+    }
+    void complete_submit_stopped() noexcept override { stopped = true; }
+  };
+
+  for (bool fail : {false, true}) {
+    SCOPED_TRACE(fail);
+    int fds[2];
+    ASSERT_EQ(::pipe(fds), 0);
+    ASSERT_EQ(::fcntl(fds[0], F_SETFL, O_NONBLOCK), 0);
+    ASSERT_EQ(::write(fds[1], "a", 1), 1);
+    kqueue_task_queue_state tasks;
+    kqueue_context context;
+    context.set_global_state(&tasks);
+    ASSERT_EQ(context.queue_init(), 0);
+    pending_read op(context, fail);
+    op.fd = fds[0];
+    context.publish_io(op);
+    context.run();
+
+    EXPECT_EQ(op.attempts, 1);
+    EXPECT_EQ(op.calls.load(), 1);
+    EXPECT_EQ(op.registration_count, 0);
+    EXPECT_EQ(op.stop.armed, !fail);
+    EXPECT_EQ(op.stopped, !fail);
+    if (fail) {
+      EXPECT_LT(op.result, 0);
+      EXPECT_NE(op.result, -EAGAIN);
+      EXPECT_NE(op.result, -ECANCELED);
+    } else {
+      EXPECT_EQ(op.result, -ECANCELED);
+    }
+    EXPECT_EQ(::close(fds[0]), 0);
+    EXPECT_EQ(::close(fds[1]), 0);
   }
 }
 
