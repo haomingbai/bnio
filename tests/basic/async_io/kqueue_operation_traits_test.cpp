@@ -1,5 +1,6 @@
 #include <bnio/async_io/bsd/kqueue_context.h>
 #include <gtest/gtest.h>
+#include <poll.h>
 
 #include <array>
 #include <bexec/completion_signatures.hpp>
@@ -26,6 +27,19 @@ struct io_queue_test_operation : kqueue_io_operation_base {
   void complete_submit_stopped() noexcept override {}
   void execute() noexcept override {}
 };
+
+TEST(KqueueOperationTraitsTest, early_standalone_stop_leaves_a_readable_pipe) {
+  kqueue_context worker;
+  ASSERT_EQ(worker.queue_init(), 0);
+  pollfd wake{worker.local_state()->wake_channel_.read_fd(), POLLIN, 0};
+  EXPECT_EQ(::poll(&wake, 1, 0), 0);
+  EXPECT_EQ(worker.stop(), 0);
+  EXPECT_EQ(::poll(&wake, 1, 0), 1);
+  EXPECT_NE(wake.revents & POLLIN, 0);
+  worker.run();
+  EXPECT_EQ(worker.enter_run_error(), 0);
+  EXPECT_EQ(::poll(&wake, 1, 0), 0);
+}
 
 TEST(KqueueOperationTraitsTest, missing_wake_pipe_drains_before_return) {
   struct entry_observer : kqueue_operation_base {

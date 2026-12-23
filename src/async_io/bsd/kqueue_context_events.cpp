@@ -153,8 +153,9 @@ bool kqueue_context::dispatch_event_result(
 bool kqueue_context::drain_wake_channel(void* udata) noexcept {
   switch (classify_udata(udata)) {
     case event_udata_kind::shared_wake:
-      // Drain the shared channel so its edge-triggered EVFILT_READ can
-      // re-fire on the next write.
+      // The shared pipe must be drained to rearm its read edge. In
+      // standalone mode this tag denotes EVFILT_USER instead. EV_CLEAR
+      // resets the trigger when kevent returns it.
       if (global_state_ != nullptr) {
         (void)global_state_->wake_channel_.drain();
       }

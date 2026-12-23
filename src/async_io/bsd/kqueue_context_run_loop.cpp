@@ -40,14 +40,21 @@ int register_wake_poll(bnio::base::kqueue& queue,
 }  // namespace
 
 int kqueue_context::register_wake_filters() noexcept {
+  // The caller can bind shared state after queue_init(). Only a worker
+  // still using local queues at run entry needs its own user event.
+  int error;
   if (global_state_) {
     if (global_state_->wake_open_error < 0) {
       return global_state_->wake_open_error;
     }
-    const int error = register_wake_poll(queue_, global_state_->wake_channel_,
-                                         wakeup_user_data());
-    if (error < 0) return error;
+    error = register_wake_poll(queue_, global_state_->wake_channel_,
+                               wakeup_user_data());
+  } else {
+    bnio::base::event user(options_.wakeup_ident, EVFILT_USER,
+                           EV_ADD | EV_CLEAR, 0, 0, wakeup_user_data());
+    error = queue_.control(&user, 1, nullptr, 0, nullptr);
   }
+  if (error < 0) return error;
   return register_wake_poll(queue_, local_state_.wake_channel_,
                             local_wakeup_user_data());
 }

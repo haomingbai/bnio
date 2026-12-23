@@ -4,7 +4,6 @@
  */
 
 #include <cassert>
-#include <cerrno>
 #include <mutex>
 
 #include "kqueue_context_internal.h"
@@ -131,10 +130,10 @@ int kqueue_context::trigger_wakeup() noexcept {
     return global_state_->wake_channel_.wake();
   }
 
-  // Standalone mode: trigger own kqueue's EVFILT_USER.
-  if (!queue_.is_open()) {
-    return -EINVAL;
-  }
+  // A standalone stop can precede run() or race filter installation.
+  // A pipe byte survives late registration. Once waiting is published
+  // the user event is installed, so NOTE_TRIGGER has a target.
+  if (!is_waiting()) return local_state_.wake_channel_.wake();
   bnio::base::event trigger(options_.wakeup_ident, EVFILT_USER, 0, NOTE_TRIGGER,
                             0, wakeup_user_data());
   return queue_.control(&trigger, 1, nullptr, 0, nullptr);

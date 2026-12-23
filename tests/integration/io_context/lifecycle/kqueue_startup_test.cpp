@@ -3,6 +3,7 @@
 #include <sys/resource.h>
 
 #include <cerrno>
+#include <cstdint>
 #include <system_error>
 #include <utility>
 
@@ -52,6 +53,8 @@ struct startup_failure {
   unsigned registration;
   bnio::io_context* stop_during_open = nullptr;
   bool injected = false;
+  int filter = EVFILT_READ;
+  std::uintptr_t ident = 0;
 };
 
 thread_local startup_failure* fault = nullptr;
@@ -75,8 +78,9 @@ extern "C" int __wrap_kevent(int fd, const struct kevent* changes, int count,
                              struct kevent* events, int capacity,
                              const timespec* timeout) {
   if (fault && fault->registration && count == 1 &&
-      changes->filter == EVFILT_READ && (changes->flags & EV_ADD) &&
+      changes->filter == fault->filter && (changes->flags & EV_ADD) &&
       --fault->registration == 0) {
+    fault->ident = changes->ident;
     std::exchange(fault, nullptr)->injected = true;
     errno = ENOMEM;
     return -1;
@@ -132,6 +136,32 @@ TEST(KqueueStartupTest, registration_failure_reports_errno_after_delivery) {
     ctx.stop();
     EXPECT_EQ(task.calls, 1U);
   }
+}
+
+TEST(KqueueStartupTest, user_filter_failure_drains_standalone_work) {
+  bnio::detail::native_context_options options;
+  options.wakeup_ident = 91;
+  bnio::detail::native_context worker;
+  ASSERT_EQ(worker.queue_init(options), 0);
+  unsigned calls = 0;
+  void_receiver receiver;
+  receiver.completions = &calls;
+  bnio::async_io::bsd_native::kqueue_post_operation task(worker, receiver);
+  task.start();
+  // Bound the run even if the registration hook is bypassed.
+  EXPECT_EQ(worker.stop(), 0);
+  startup_failure failure{1};
+  failure.filter = EVFILT_USER;
+  fault = &failure;
+  worker.run();
+  fault = nullptr;
+  EXPECT_TRUE(failure.injected);
+  EXPECT_EQ(failure.ident, options.wakeup_ident);
+  EXPECT_EQ(worker.enter_run_error(), -ENOMEM);
+  EXPECT_EQ(calls, 1U);
+  EXPECT_FALSE(worker.is_waiting());
+  worker.queue_exit();
+  EXPECT_EQ(calls, 1U);
 }
 
 #endif
