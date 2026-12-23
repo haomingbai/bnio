@@ -5,6 +5,7 @@
 #include <bexec/operation_state.hpp>
 #include <chrono>
 #include <memory>
+#include <semaphore>
 #include <thread>
 #include <vector>
 
@@ -70,6 +71,49 @@ struct batch_receiver {
     }
   }
 };
+
+TEST(KqueueRunLoopTest, standalone_stop_wakes_a_waiting_worker) {
+  using namespace std::chrono_literals;
+  kqueue_context_options options;
+  options.wakeup_ident = 73;
+  kqueue_context worker;
+  ASSERT_EQ(worker.queue_init(options), 0);
+  std::binary_semaphore done{0};
+  std::thread runner([&] {
+    worker.run();
+    done.release();
+  });
+
+  const auto deadline = std::chrono::steady_clock::now() + 3s;
+  while (!worker.is_waiting() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  const bool waiting = worker.is_waiting();
+  // is_waiting() precedes the final recheck. Give the worker a chance
+  // to block as well. The stop result detects a missing filter either way.
+  const bool premature = done.try_acquire_for(10ms);
+  const int error = worker.stop();
+  const bool woke = premature || done.try_acquire_for(1s);
+  // The private pipe has an independent registration. Rescue a missed
+  // user event only after recording the result, before any assertions.
+  if (!woke) (void)worker.local_state()->wake_channel_.wake();
+  runner.join();
+  EXPECT_TRUE(waiting);
+  EXPECT_FALSE(premature);
+  EXPECT_EQ(error, 0);
+  EXPECT_TRUE(woke);
+  EXPECT_EQ(worker.enter_run_error(), 0);
+  EXPECT_FALSE(worker.is_waiting());
+}
+
+TEST(KqueueRunLoopTest, standalone_stop_before_run_is_remembered) {
+  kqueue_context worker;
+  ASSERT_EQ(worker.queue_init(), 0);
+  EXPECT_EQ(worker.stop(), 0);
+  worker.run();
+  EXPECT_EQ(worker.enter_run_error(), 0);
+  EXPECT_FALSE(worker.is_waiting());
+}
 
 TEST(KqueueRunLoopTest, passive_io_queue_registers_all_published_operations) {
   kqueue_context context;
