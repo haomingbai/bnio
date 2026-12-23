@@ -5,14 +5,11 @@ call `io_context::run()`. It covers the worker suspend list, the unified
 `fetch_cpu_task()` path, and the directed (single worker) wakeup used by the
 `io_context` publish paths.
 
-Work stealing is intentionally not part of the design: the shared MPSC CPU
-queue already distributes work fairly, and a steal probe would add a global
-lock and cache-line traffic to every idle transition. Removing it lets the
-worker-local queue drop its atomics entirely (see §2.1).
-
-The design is identical for both native backends. `kqueue_task_queue_state`
-(BSD) and `io_uring_task_queue_state` (Linux) are field-for-field
-corresponding; every reference below names the kqueue types for brevity.
+Workers share published batches. They never inspect one another's private
+queues. This keeps the local queue operations free of atomics and avoids
+a global lock on the idle path. It does not guarantee an even division of
+work. Both backends use the same suspend-list protocol. Examples use the
+kqueue names and call out backend differences where they matter.
 
 ## 1. Problem statement
 
@@ -98,7 +95,7 @@ struct kqueue_task_queue_state {
   std::atomic<kqueue_operation_base*> cpu_head;      // shared MPSC CPU queue
   std::atomic<kqueue_io_operation_base*> io_head;    // shared MPSC I/O queue
   std::atomic<std::size_t> awake_workers;            // workers not blocked in the poller
-  std::atomic<std::size_t> running_workers;          // total workers inside io_context::run() (active + suspended + entering)
+  std::atomic<std::size_t> running_workers;          // worker slots admitted by io_context::run()
   kqueue_worker_state_list workers;                  // sleeping workers (directed-wake targets)
   std::atomic<int> stop_requested;                   // Phase-1 stop request
   using complete_stop_fn = void (*)(void*) noexcept;
@@ -110,56 +107,55 @@ struct kqueue_task_queue_state {
 };
 ```
 
-`running_workers` counts every thread currently inside `io_context::run()` —
-whether it is actively processing work, suspended in the poller, or still
-entering the run loop. It is incremented by `io_context::run()` **before any
-check** and decremented on every run() return path (`release_worker_slot()`);
-the native backends never touch it directly. The early increment closes the
-use-after-free window in `join()`: a worker that has entered `run()` but not
-yet `enter_run()` is still counted, so the join barrier waits for it. A
-`stop()` fallback drain only checks the count to decide whether a worker can
-still deliver shared work; it never waits. `join()` waits for the count to
-reach zero. The count feeds the wake fast path
-(`awake_workers >= running_workers`, §5).
+Under the shutdown mutex, `io_context::run()` checks whether a joiner
+has sealed entry. If entry is still open, it increments `running_workers`
+before opening the native queue. That slot covers startup, active work,
+sleep and native teardown. A failed startup also releases its slot.
+The last worker can exchange its slot for a counted fallback drain under
+the same mutex. The [join barrier](../lifecycle.md) waits for both worker
+slots and concurrent drains to reach zero before sealing entry.
+
+`awake_workers` tracks native workers outside the sleep handshake. The
+publish path compares it with `running_workers` to decide whether to
+look for a sleeper (§5).
 
 ## 3. The fetch path: `fetch_cpu_task()`
 
-Every worker obtains CPU work through one entry point, tried in order:
-
-```
-local queue  →  shared CPU queue
-```
+The ordinary CPU fetch takes the entire first nonempty batch. A standalone
+kqueue context has only a local queue.
 
 ```cpp
 kqueue_operation_base* kqueue_context::fetch_cpu_task() noexcept {
-  // 1. Worker-local queue first: fastest and preserves locality.
-  if (kqueue_operation_base* operations = local_state_.pop_cpu_all())
+  if (auto* operations = local_state_.pop_cpu_all()) {
     return operations;
-
-  // 2. Shared CPU queue.
-  if (kqueue_operation_base* operations = global_state_->pop_cpu_all())
-    return operations;
-
-  return nullptr;
-}
-```
-
-Each level takes the whole batch at once (`pop_cpu_all()`), and the run loop stops at the first level that yields
-a batch. Because a batch is fetched and executed before the loop checks
-again, work never piles up on one thread's stack.
-
-`run_cpu_batch()` is the run-loop wrapper: fetch one batch, execute it, return
-whether anything ran.
-
-```cpp
-bool kqueue_context::run_cpu_batch() noexcept {
-  if (kqueue_operation_base* operations = fetch_cpu_task()) {
-    execute_tasks(operations);
-    return true;
   }
-  return false;
+  return global_state_ ? global_state_->pop_cpu_all() : nullptr;
+}
+
+bool kqueue_context::run_cpu_batch() noexcept {
+  return execute_tasks(fetch_cpu_task());
 }
 ```
+
+`execute_tasks()` saves the next link and clears it before calling each
+operation. A callback can release the current operation or reuse its
+storage. Work it posts is picked up by a later fetch.
+
+### Optional checks during CPU work
+
+With the default `cpu_batch_interval = 0`, continuous CPU work can starve
+timers and queued I/O. Continuous local work can also starve shared CPU
+tasks. A positive interval counts consecutive ready passes in which
+`run_cpu_batch()` found work. The first batch counts whether it came from
+the local or the shared queue. An empty fetch resets the counter.
+
+At the interval the worker resets its counter and checks for stop. If it
+can continue, it directly takes one extra shared CPU batch if available,
+checks for stop again, then checks timers and I/O independently. The
+extra batch, spin checks, sleep rechecks and shutdown drains do not count
+towards the next interval. Nothing preempts a callback or splits a batch.
+The option offers opportunities to check other sources without bounding
+completion latency. See §7 for the I/O queues on each backend.
 
 ## 4. Sleep/wake transitions
 
@@ -183,8 +179,10 @@ void kqueue_context::begin_wait() noexcept {
 
 ### 4.2 `end_wait()` — leave the suspend list
 
-Waking up is the mirror image; the worker unlinks itself **before** processing
-any work.
+The worker unlinks on every exit from the wait path. It can already
+have run CPU callbacks while rechecking work on the suspend list.
+The `waiting` flag surrounds the link and unlink operations, so observing
+it alone cannot establish that the worker is on the list.
 
 ```cpp
 void kqueue_context::end_wait() noexcept {
@@ -269,48 +267,26 @@ the shared wake channel only when nobody is suspended:
 
 ```cpp
 void io_context::wake_one_sleeping_locked() noexcept {
-  // 0 == stop_transition::none; aborting and stopping both skip the wake.
-  if (global_state_.life_state.load(std::memory_order_acquire) !=
-      static_cast<int>(async_io::stop_transition::none)) {
+  if (!accepts_shared_work()) {
     return;
   }
 
-  // Fast path: when every worker that entered run() is still awake
-  // (awake_workers >= running_workers), nobody is suspended and
-  // there is no worker to wake.  The two acquire loads are not
-  // synchronised with each other — this is a racy advisory check
-  // that only decides whether to skip the expensive suspend.lock
-  // acquisition and the fallback broadcast write.  running_workers
-  // is the run()-level counter incremented before enter_run(), so it
-  // may transiently include workers that have not yet joined the
-  // awake set — that only makes the fast path skip more often
-  // (harmless, same cost as before).  A false negative (a worker
-  // just entered begin_wait but awake_workers has not yet been
-  // decremented) merely delays the wake by one run-loop iteration,
-  // which is harmless; a false positive falls through to the
-  // existing path and finds nobody to wake — same cost as before.
+  // Skip the list lookup when the counts indicate no sleepers.
   if (global_state_.awake_workers.load(std::memory_order_acquire) >=
       global_state_.running_workers.load(std::memory_order_acquire)) {
     return;
   }
 
   if (!global_state_.wake_one_sleeping()) {
-    wake_locked();   // nobody suspended → broadcast
+    wake_locked();   // no directed target, try the shared channel
   }
 }
 ```
 
-The **fast path** is a racy advisory check: when `awake_workers >=
-running_workers`, every worker that entered `run()` is still awake, so nobody
-is suspended and there is no worker to wake. It exists to skip the `suspend.lock`
-acquisition and the fallback broadcast write on the hot publish path. A false
-negative (a worker entered `begin_wait()` but has not yet decremented
-`awake_workers`) merely delays the wake by one run-loop iteration, which is
-harmless; a false positive falls through to the existing path and finds nobody
-to wake, costing the same as before. Because `running_workers` is the
-`run()`-level counter (incremented before `enter_run()`), it may transiently
-include workers that have not yet joined the awake set — the check then skips
-less often, never incorrectly.
+The two loads give an advisory estimate. A worker entering the native
+loop already has a slot, so startup can cause an extra list lookup. A
+worker entering sleep may still count as awake. It rechecks the queues
+after decrementing the count and before blocking.
 
 The directed write is safe against the worker's destruction because the
 worker unregisters under the suspend list lock before its context is
@@ -437,18 +413,6 @@ foundation of the UAF guarantee: any thread holding the suspend list lock is
 either before unregister (node alive) or after it (node already unlinked and
 no longer reachable).
 
-### Optional checks during CPU work
-
-Both native options default `cpu_batch_interval` to zero. Strict CPU
-priority can starve timers and pending I/O. Continuous local work can also
-starve shared tasks. With a positive interval the ready loop counts completed
-CPU batches, including shared batches, across passes. It resets the counter
-on an empty CPU pass or at the configured interval. At that boundary the
-worker checks stop, executes a shared CPU batch if available, checks stop
-again, polls timers and attempts I/O submission independently. No callback
-is preempted. The Linux retry slot keeps priority. On kqueue, enabling the
-option also checks shared I/O after processing local I/O.
-
 ## 7. I/O handling
 
 A worker publishes local I/O when running a callback on its own context.
@@ -520,46 +484,21 @@ reaching the fatal-error routing.
 
 ## 9. Run-loop integration
 
-The run-loop phase machine uses `run_cpu_batch()` as its single CPU-work
-entry:
+A ready pass first collects native completions. It then tries the CPU
+fetch and [optional periodic checks](#optional-checks-during-cpu-work).
+After an empty CPU fetch the worker checks timers, then queued I/O in the
+order described in §7. Finding work returns it to the ready phase. With
+no work it checks for shutdown before spinning or sleeping.
 
-```
-handle_run_ready_tasks:
-    collect ready native events (non-blocking)
-    run_cpu_batch()                    → local → shared, one batch
-    consume_timeout_operations()
-    consume_io_tasks()                 → local → shared, one batch
-    wait for work (spin, then block)
-```
+The worker calls `begin_wait()` before its final checks so publishers can
+find it. It can collect events, run a CPU batch or prepare I/O while still
+linked. It also takes a [final timer snapshot](../timer.md) to choose the
+native timeout. New work or a stop can end the wait path before the
+blocking call. In either case `end_wait()` removes the worker from the
+list before the next phase.
 
-I/O follows the same local-then-shared order as CPU work: `consume_io_tasks()`
-pops the worker's own I/O queue first and falls back to the shared I/O queue
-when local work permits. A batch the worker cannot prepare (io_uring
-SQ full) is stashed in the run-loop retry slot and retried by the next pass
-before any queue is popped, rather than retried inline. A worker reaches the
-stop drain only after Phase 2 published `stopping`: `should_finish()`,
-`finish()`, `queue_exit()`, and `consume_io_tasks()` all complete the pending
-transition (abort timer waits, publish `stopping`) before acting on the stop
-state. On stop, `abort_inflight_io()` drains the retry slot
-and **both** I/O queues and completes everything left with `-ECANCELED` /
-`complete_submit_stopped()`, so operations still held anywhere — including
-those a `finish()` callback published — are delivered instead of leaked.
-
-The blocking wait path is:
-
-```
-wait_for_io_work:
-    begin_wait()                       → link into suspend list
-    recheck events / cpu / timer / io  → end_wait() + rerun if any work
-    compute deadline from timer heap
-    block in native poller (both wake fds registered)
-    end_wait()                         → unlink from suspend list
-    recheck cpu / timer / io           → run_ready_tasks
-```
-
-`begin_wait()` is called **before** the recheck so a publisher that lands
-during the recheck window finds the worker in the suspend list and can wake
-it; `end_wait()` unlinks the worker before it processes any work.
+For shutdown, see [the I/O batch boundary](../lifecycle.md#why-both-consume-loops-refuse-new-io-past-the-stop-observation)
+and the rules for delivering queued and inflight work.
 
 ### 9.1 Wake-poll re-arm policy and the no-unbounded-block invariant
 
@@ -589,8 +528,6 @@ point, so transient pressure never half-closes the context):
   after the re-arms so a completion racing the stop transition can never leave
   the worker parked without a wake source.
 
-Together these guarantee the invariant that the blocking native wait
-(`io_uring_enter` / `kevent()`) is never entered unbounded without a wake
-source. It needs a submitted wake poll whose notification remains observable,
-a bounded timeout, or inflight kernel operations completing during graceful
-stop.
+On Linux, an unbounded `io_uring_enter` wait needs a submitted wake poll
+whose notification remains observable or an inflight operation that can
+complete during graceful stop.
