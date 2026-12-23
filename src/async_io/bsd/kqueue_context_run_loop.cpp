@@ -252,8 +252,8 @@ kqueue_context::run_phase kqueue_context::wait_for_io_work() noexcept {
   const bool collected_events = collect_ready_events(true, timeout_pointer);
   end_wait();
 
-  // A timeout only returns to the ready phase, which re-decides before the
-  // worker sleeps again.
+  // A finite wait can expire or be interrupted. In both cases return to
+  // the ready phase and compute the next timeout from a fresh snapshot.
   if (collected_events || timeout_pointer != nullptr || run_cpu_batch() ||
       consume_timeout_operations() || consume_io_tasks()) {
     return run_phase::run_ready_tasks;

@@ -8,6 +8,13 @@
 
 namespace bnio::async_io::bsd_native {
 
+// A finite kevent timeout is relative. Reusing it after EINTR would add
+// time already spent asleep. Let the run loop take a new timer snapshot.
+[[nodiscard]] constexpr bool retry_interrupted_wait(const timespec* timeout,
+                                                    bool finishing) noexcept {
+  return timeout == nullptr && !finishing;
+}
+
 inline void kqueue_context::operation_queue::push(
     kqueue_operation_base& operation) noexcept {
   operation.next = head;

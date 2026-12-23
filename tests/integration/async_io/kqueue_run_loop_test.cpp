@@ -156,12 +156,12 @@ TEST(KqueueRunLoopTest, interrupted_wait_rechecks_the_deadline) {
 
   struct sigaction action{}, previous{};
   action.sa_handler = [](int) {};
-  ::sigemptyset(&action.sa_mask);
+  sigemptyset(&action.sa_mask);
   ASSERT_EQ(::sigaction(SIGUSR1, &action, &previous), 0);
   std::thread runner([&] {
     sigset_t signals;
-    ::sigemptyset(&signals);
-    ::sigaddset(&signals, SIGUSR1);
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGUSR1);
     EXPECT_EQ(::pthread_sigmask(SIG_UNBLOCK, &signals, nullptr), 0);
     worker.run();
   });

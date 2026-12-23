@@ -11,6 +11,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "../../../src/async_io/bsd/kqueue_context_internal.h"
 #include "../../support/async_io/kqueue_context_test_support.h"
 
 namespace {
@@ -27,6 +28,17 @@ struct io_queue_test_operation : kqueue_io_operation_base {
   void complete_submit_stopped() noexcept override {}
   void execute() noexcept override {}
 };
+
+TEST(KqueueOperationTraitsTest, only_a_running_unbounded_wait_retries_eintr) {
+  using bnio::async_io::bsd_native::retry_interrupted_wait;
+  const timespec remaining{1, 0};
+  const timespec expired{};
+  EXPECT_TRUE(retry_interrupted_wait(nullptr, false));
+  EXPECT_FALSE(retry_interrupted_wait(nullptr, true));
+  EXPECT_FALSE(retry_interrupted_wait(&remaining, false));
+  EXPECT_FALSE(retry_interrupted_wait(&expired, false));
+  EXPECT_FALSE(retry_interrupted_wait(&remaining, true));
+}
 
 TEST(KqueueOperationTraitsTest, early_standalone_stop_leaves_a_readable_pipe) {
   kqueue_context worker;

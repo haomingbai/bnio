@@ -35,14 +35,13 @@ unsigned kqueue_context::collect_event_tasks(
   timespec no_wait{};
   const timespec* timeout = wait ? wait_timeout : &no_wait;
   int ready_count = 0;
-  for (;;) {
+  do {
     ready_count =
         queue_.control(nullptr, 0, event_buffer_.get(),
                        static_cast<int>(options_.event_batch_window), timeout);
-    if (ready_count != -EINTR || !wait || should_finish()) {
-      break;
-    }
-  }
+    if (ready_count != -EINTR || !wait) break;
+    // Still observe a signal-driven stop on every interrupted wait.
+  } while (retry_interrupted_wait(timeout, should_finish()));
   if (ready_count <= 0) {
     return 0;
   }
