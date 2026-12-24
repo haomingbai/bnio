@@ -1,4 +1,5 @@
 #include <bnio/async_io/ip/endpoint.h>
+#include <bnio/async_io/linux/io_uring_operations/random_access_file.h>
 #include <bnio/async_io/linux/io_uring_operations/socket.h>
 #include <gtest/gtest.h>
 #include <netinet/in.h>
@@ -6,6 +7,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <limits>
 #include <system_error>
 
 #include "../../support/async_io/io_uring_context_test_support.h"
@@ -13,6 +15,28 @@
 namespace {
 
 using namespace bnio_async_io_io_uring_test;
+
+TEST(IoUringSenderTest, pre_stopped_token_precedes_file_validation) {
+  io_uring_context context;
+  if (!queue_init_or_skip(context)) {
+    GTEST_SKIP() << "io_uring is unavailable";
+  }
+  bexec::inplace_stop_source source;
+  ASSERT_TRUE(source.request_stop());
+  stopped_receiver recv;
+  recv.context = &context;
+  recv.env = stop_env{source.get_token()};
+  recv.stop_on_completion = true;
+  auto state = recv.state;
+
+  bnio::async_io::linux_native::io_uring_random_access_read_operation read(
+      context, bnio::async_io::random_access_file{}, buffer_view{},
+      std::numeric_limits<std::uint64_t>::max(), std::move(recv));
+  bexec::start(read);
+  context.run();
+
+  EXPECT_EQ(state->signal, signal_kind::stopped);
+}
 
 TEST(IoUringSenderTest, post_operation_runs_on_context_thread) {
   io_uring_context context;
