@@ -4,8 +4,6 @@
  */
 
 #include <cerrno>
-#include <chrono>
-#include <limits>
 
 #include "../cpu_batch.h"
 #include "../wait_deadline.h"
@@ -13,20 +11,6 @@
 
 namespace bnio::async_io::bsd_native {
 namespace {
-
-/**
- * @brief Fills timeout with the remaining time until deadline (zero if past).
- */
-void compute_wait_timespec(async_io::time_point deadline,
-                           timespec& timeout) noexcept {
-  const auto remaining =
-      std::max(deadline - async_io::clock::now(), async_io::duration::zero());
-  const auto nanoseconds =
-      std::chrono::ceil<std::chrono::nanoseconds>(remaining);
-  constexpr auto billion = std::chrono::nanoseconds::period::den;
-  timeout.tv_sec = static_cast<time_t>(nanoseconds.count() / billion);
-  timeout.tv_nsec = static_cast<long>(nanoseconds.count() % billion);
-}
 
 int register_wake_poll(bnio::base::kqueue& queue,
                        const bnio::base::wake_channel& channel,
@@ -242,8 +226,7 @@ kqueue_context::run_phase kqueue_context::wait_for_io_work() noexcept {
 
   timespec timeout{};
   const timespec* timeout_pointer = nullptr;
-  async_io::time_point deadline{};
-  if (compute_io_wait_timeout(deadline, timeout, timeout_pointer)) {
+  if (compute_io_wait_timeout(timeout, timeout_pointer)) {
     end_wait();
     return should_finish() ? run_phase::finish_drain
                            : run_phase::run_ready_tasks;
@@ -262,8 +245,7 @@ kqueue_context::run_phase kqueue_context::wait_for_io_work() noexcept {
 }
 
 bool kqueue_context::compute_io_wait_timeout(
-    async_io::time_point& deadline, timespec& timeout,
-    const timespec*& timeout_pointer) noexcept {
+    timespec& timeout, const timespec*& timeout_pointer) noexcept {
   timeout_pointer = nullptr;
   if (global_state_ == nullptr || global_state_->timeout_heap == nullptr ||
       global_state_->try_fetch_timeout_operations == nullptr) {
@@ -271,7 +253,7 @@ bool kqueue_context::compute_io_wait_timeout(
   }
 
   kqueue_operation_base* timeout_operations = nullptr;
-  deadline =
+  const auto deadline =
       async_io::detail::wait_deadline(*global_state_, timeout_operations);
 
   if (timeout_operations != nullptr) {
@@ -284,7 +266,7 @@ bool kqueue_context::compute_io_wait_timeout(
   }
 
   if (deadline != async_io::time_point::max()) {
-    compute_wait_timespec(deadline, timeout);
+    async_io::detail::compute_wait_timespec(deadline, timeout);
     timeout_pointer = &timeout;
   }
   return false;

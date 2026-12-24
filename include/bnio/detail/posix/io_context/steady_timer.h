@@ -12,7 +12,10 @@
 #include <bnio/export.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <type_traits>
 
 namespace bnio {
 
@@ -57,9 +60,7 @@ class BNIO_EXPORT steady_timer {
   template <class Rep, class Period>
   steady_timer(io_context& context,
                std::chrono::duration<Rep, Period> expiry_after) noexcept
-      : steady_timer(context,
-                     clock::now() +
-                         std::chrono::duration_cast<duration>(expiry_after)) {}
+      : steady_timer(context, relative_deadline(expiry_after)) {}
 
   /**
    * Cancels pending waits and unregisters the timer from its context.
@@ -129,8 +130,7 @@ class BNIO_EXPORT steady_timer {
   template <class Rep, class Period>
   [[nodiscard]] std::size_t expires_after(
       std::chrono::duration<Rep, Period> expiry_after) noexcept {
-    return expires_at(clock::now() +
-                      std::chrono::duration_cast<duration>(expiry_after));
+    return expires_at(relative_deadline(expiry_after));
   }
 
   /**
@@ -148,6 +148,33 @@ class BNIO_EXPORT steady_timer {
   friend class detail::timer_operation_base;
   template <class Receiver>
   friend class detail::timer_wait_operation;
+
+  // Widen before scaling. Even a representable delay can overflow when
+  // added to the clock reading. Preserve duration_cast's truncation.
+  template <class Rep, class Period>
+  static time_point relative_deadline(
+      std::chrono::duration<Rep, Period> delay) noexcept {
+    const auto now = clock::now();
+#if defined(__SIZEOF_INT128__)
+    using wide = std::conditional_t<std::is_integral_v<Rep> && sizeof(Rep) <= 8,
+                                    __int128_t, long double>;
+#else
+    using wide = long double;
+#endif
+    using ticks = std::chrono::duration<wide, duration::period>;
+    auto delta = std::chrono::duration_cast<ticks>(delay).count();
+    if constexpr (std::is_floating_point_v<wide>) {
+      if (std::isnan(delta)) return now;
+      delta = std::trunc(delta);
+    }
+    const wide expiry =
+        static_cast<wide>(now.time_since_epoch().count()) + delta;
+    if (expiry >= static_cast<wide>(duration::max().count()))
+      return time_point::max();
+    if (expiry <= static_cast<wide>(duration::min().count()))
+      return time_point::min();
+    return time_point{duration{static_cast<duration::rep>(expiry)}};
+  }
 
   /** Moves other's expiry here and re-registers with the same context;
    *  shared by move construction and move assignment. */

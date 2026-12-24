@@ -366,13 +366,12 @@ class BNIO_EXPORT kqueue_context {
   [[nodiscard]] run_phase wait_for_io_work() noexcept;
 
   /**
-   * Fetches due timer operations, stores the earliest deadline, and fills
+   * Fetches due timer operations and fills
    * @p timeout with the time remaining; @p timeout_pointer is null when
    * unbounded. Returns true when work was found or finish was requested.
    */
   [[nodiscard]] bool compute_io_wait_timeout(
-      async_io::time_point& deadline, timespec& timeout,
-      const timespec*& timeout_pointer) noexcept;
+      timespec& timeout, const timespec*& timeout_pointer) noexcept;
 
   /**
    * Completes a shared stop request whose phase 2 has not run yet: invokes

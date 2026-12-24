@@ -3,34 +3,14 @@
  * @brief io_uring_context event loop: run, spin, wait, and finish phases.
  */
 
-#include <algorithm>
 #include <cassert>
 #include <cerrno>
-#include <chrono>
 
 #include "../cpu_batch.h"
 #include "../wait_deadline.h"
 #include "io_uring_context_internal.h"
 
 namespace bnio::async_io::linux_native {
-namespace {
-
-/**
- * @brief Fills timeout with the remaining time until deadline (zero if past).
- */
-void compute_wait_timespec(async_io::time_point deadline,
-                           __kernel_timespec& timeout) noexcept {
-  const auto remaining =
-      std::max(deadline - async_io::clock::now(), async_io::duration::zero());
-  const auto nanoseconds =
-      std::chrono::ceil<std::chrono::nanoseconds>(remaining);
-  constexpr auto billion = std::chrono::nanoseconds::period::den;
-  timeout.tv_sec =
-      static_cast<__kernel_time64_t>(nanoseconds.count() / billion);
-  timeout.tv_nsec = static_cast<long long>(nanoseconds.count() % billion);
-}
-
-}  // namespace
 
 void io_uring_task_queue_state::leave_awake_worker() noexcept {
   async_io::detail::leave_awake_worker(*this);
@@ -306,9 +286,8 @@ io_uring_context::run_phase io_uring_context::prepare_wait_timeout(
     return run_phase::wait_for_work;
   }
 
-  async_io::time_point deadline{};
   io_uring_operation_base* timeout_operations = nullptr;
-  deadline =
+  const auto deadline =
       async_io::detail::wait_deadline(*global_state_, timeout_operations);
 
   if (timeout_operations != nullptr) {
@@ -323,7 +302,7 @@ io_uring_context::run_phase io_uring_context::prepare_wait_timeout(
 
   // No work found; arm the blocking wait with the nearest timer deadline.
   if (deadline != async_io::time_point::max()) {
-    compute_wait_timespec(deadline, timeout);
+    async_io::detail::compute_wait_timespec(deadline, timeout);
     timeout_pointer = &timeout;
   }
   return run_phase::wait_for_work;
