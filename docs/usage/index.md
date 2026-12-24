@@ -109,6 +109,13 @@ contract — no bnio `completion_signatures` include it, and no bnio receiver
 implements it. Receivers may also expose `get_env()` when they need to
 provide stop tokens or other receiver environment queries.
 
+Value signatures describe the actual arguments. For example,
+`set_value_t(std::error_code, std::size_t)` accepts a receiver with only
+`void set_value(std::error_code&&, std::size_t&&) && noexcept` for the value
+channel. The sender passes both arguments as rvalues, including on error.
+Move an accepted socket into the object that will own it. Copy any status
+or count you need beyond the callback.
+
 ### Cancellation and stop
 
 Which channel a cancellation fires on depends only on its source:
