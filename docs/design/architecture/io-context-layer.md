@@ -428,10 +428,14 @@ Two contracts apply to the streaming family:
 
 #### Write-All as `state + repeat_until`
 
-Write-all is implemented as a sender adaptor, not as a special io_uring
-operation. The operation owns a small state object plus a `repeat_until`
-operation. Each repeat iteration creates a fresh child sender for the current
-slice:
+Read-all and write-all use the same loop. The operation owns the transfer
+state and a directly initialized `repeat_until` operation. Each iteration
+creates a child for the next buffer slice. A `then` step updates the state
+and returns only the status. The final receiver takes the byte count from
+the state, preserving partial progress on failure. A zero-byte success
+ends a read at EOF and reports a broken pipe for a nonempty write.
+
+The write path follows this sequence.
 
 ```mermaid
 stateDiagram-v2

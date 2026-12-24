@@ -191,7 +191,11 @@ Rules that follow from the table:
   context stop yields an engaged optional carrying `operation_canceled`.
 - `when_all` over children aborted by a context stop aggregates their
   `set_value(operation_canceled, ...)` completions instead of
-  short-circuiting with `set_stopped()`.
+  short-circuiting with `set_stopped()`. The scheduler's read-all,
+  write-all and DNS senders, timer waits and `join()` support this
+  composition even with an empty receiver environment. Connecting
+  these senders is nonthrowing for nothrow-movable receivers. Keep
+  `join()` off worker threads and out of stop and join callbacks.
 - High-level DNS checks the receiver token at startup and, if still active,
   again at execution. Cancellation observed at either point delivers
   `set_stopped()` without writing endpoints. The context stop check follows
