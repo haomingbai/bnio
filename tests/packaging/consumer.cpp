@@ -1,4 +1,4 @@
-#include <bnio/async_io/ip/address.h>
+#include <bnio/bnio.h>
 
 int main() {
   const auto address = bnio::async_io::ip::address::loopback_v4();
