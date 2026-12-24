@@ -1,11 +1,95 @@
 #include <gtest/gtest.h>
 
 #include <bexec/bexec.hpp>
+#include <system_error>
 #include <thread>
+#include <utility>
 
 #include "../../support/io_context/io_context_runtime_test_support.h"
 
 namespace {
+
+struct scheduled_result {
+  bnio::io_context& caller;
+  int& deliveries;
+  std::error_code& error;
+  auto get_env() const noexcept {
+    return bexec::env_with_scheduler{caller.get_post_scheduler()};
+  }
+  void set_value(int n) noexcept {
+    EXPECT_TRUE(caller.is_in_context());
+    EXPECT_EQ(n, 42);
+    ++deliveries;
+    caller.stop();
+  }
+  void set_stopped() noexcept {
+    ADD_FAILURE() << "unexpected token cancellation";
+    caller.stop();
+  }
+  void set_error(std::error_code ec) noexcept {
+    error = ec;
+    ++deliveries;
+    caller.stop();
+  }
+  void set_error(std::exception_ptr) noexcept {
+    ADD_FAILURE() << "unexpected scheduling exception";
+    caller.stop();
+  }
+};
+
+TEST(IoContextSchedulerTest, bexec_on_returns_through_the_callers_queue) {
+  bnio::io_context target, caller;
+  int deliveries = 0;
+  std::error_code error;
+  auto work = bexec::on(target.get_defer_scheduler(),
+                        bexec::just() | bexec::then([&]() noexcept {
+                          EXPECT_TRUE(target.is_in_context());
+                          target.stop();
+                          return 42;
+                        }));
+  auto op = bexec::connect(std::move(work),
+                           scheduled_result{caller, deliveries, error});
+  bexec::start(op);
+  EXPECT_FALSE(target.run());
+  EXPECT_EQ(deliveries, 0);
+  EXPECT_FALSE(caller.run());
+  EXPECT_EQ(deliveries, 1);
+  EXPECT_FALSE(error);
+}
+
+TEST(IoContextSchedulerTest, bexec_starts_on_does_not_run_after_context_stop) {
+  bnio::io_context target, caller;
+  target.stop();
+  int deliveries = 0;
+  std::error_code error;
+  bool ran = false;
+  auto work = bexec::starts_on(target.get_dispatch_scheduler(),
+                               bexec::just() | bexec::then([&]() noexcept {
+                                 ran = true;
+                                 return 42;
+                               }));
+  auto op = bexec::connect(std::move(work),
+                           scheduled_result{caller, deliveries, error});
+  bexec::start(op);
+  EXPECT_FALSE(ran);
+  EXPECT_EQ(deliveries, 1);
+  EXPECT_EQ(error, std::errc::operation_canceled);
+}
+
+TEST(IoContextSchedulerTest, bexec_on_propagates_return_context_failure) {
+  bnio::io_context caller;
+  caller.stop();
+  bexec::run_loop target;
+  int deliveries = 0;
+  std::error_code error;
+  auto op = bexec::connect(bexec::on(target.get_scheduler(), bexec::just(42)),
+                           scheduled_result{caller, deliveries, error});
+  bexec::start(op);
+  target.finish();
+  target.run();
+  EXPECT_EQ(deliveries, 1);
+  EXPECT_EQ(error, std::errc::operation_canceled);
+}
 
 TEST(IoContextSchedulerTest,
      dispatch_scheduler_schedule_posts_outside_context) {
