@@ -635,6 +635,9 @@ the underlying bytes:
   storage either. A read operation calls `prepare()` on the adapter and
   `commit(n)` after a successful step, so the underlying container grows in
   place and must not be destroyed or replaced while the operation is pending.
+  The built-in adapters pass the requested increment to the underlying
+  container. A `prepare(n)` beyond its maximum size throws
+  `std::length_error` and preserves the previous prepared region.
   `consume(n)` is available for caller-side framing.
 
 `async_read` / `async_write` are read-all / write-all; use
