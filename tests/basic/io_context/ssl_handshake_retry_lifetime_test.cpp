@@ -21,10 +21,13 @@
 
 #include <bexec/just.hpp>
 #include <bexec/operation_state.hpp>
+#include <bexec/run_loop.hpp>
 #include <bexec/sender.hpp>
+#include <bexec/then.hpp>
 #include <cstddef>
 #include <memory>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -263,7 +266,10 @@ class SslHandshakeRetryLifetimeTest : public ::testing::Test {
   [[nodiscard]] bool run_and_destroy(sync_transport transport,
                                      handshake_type type,
                                      FactoryBuilder build_factory,
-                                     completion_record& record) {
+                                     completion_record& record,
+                                     bexec::run_loop* loop = nullptr) {
+    std::thread worker;
+    if (loop) worker = std::thread([loop] { loop->run(); });
     bnio::ssl::context& ssl_context =
         type == handshake_type::server ? *server_context_ : *client_context_;
     stream_type stream{std::move(transport), ssl_context};
@@ -282,6 +288,10 @@ class SslHandshakeRetryLifetimeTest : public ::testing::Test {
     owner.reset(operation);
 
     bexec::start(*operation);
+    if (loop) {
+      loop->finish();
+      worker.join();
+    }
 
     // The receiver deletes the operation from inside the inline completion;
     // the owner is empty only when that deletion happened exactly once.
@@ -291,6 +301,30 @@ class SslHandshakeRetryLifetimeTest : public ::testing::Test {
   std::unique_ptr<bnio::ssl::context> client_context_;
   std::unique_ptr<bnio::ssl::context> server_context_;
 };
+
+TEST_F(SslHandshakeRetryLifetimeTest,
+       cross_thread_retry_can_delete_the_operation_in_the_last_callback) {
+  const auto hello = make_client_hello();
+  for (int i = 0; i < 64; ++i) {
+    completion_record record;
+    bexec::run_loop loop;
+    const bool released = run_and_destroy(
+        sync_transport{}, handshake_type::server,
+        [&](stream_type& stream) {
+          preload_client_hello(stream, hello);
+          return [&](const std::error_code&) noexcept {
+            return bexec::then(
+                bexec::schedule(loop.get_scheduler()), []() noexcept {
+                  return std::make_error_code(std::errc::permission_denied);
+                });
+          };
+        },
+        record, &loop);
+    ASSERT_TRUE(released);
+    ASSERT_EQ(record.errors, 1U);
+    ASSERT_EQ(record.last_error, std::errc::permission_denied);
+  }
+}
 
 TEST_F(SslHandshakeRetryLifetimeTest,
        inline_transport_error_terminal_does_not_touch_the_operation) {
