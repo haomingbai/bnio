@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/bsd/kqueue_context_base.h>
 #include <bnio/detail/error_code.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
@@ -63,18 +64,19 @@ class kqueue_receiver_operation : public kqueue_io_operation_base {
     switch (completion_) {
       case kqueue_receiver_completion::value:
         if (this->result < 0) {
-          bexec::set_value(
+          bnio::detail::set_status_value(
               std::move(receiver_),
               std::error_code(-this->result, std::generic_category()),
               this->result, this->flags);
         } else {
-          bexec::set_value(std::move(receiver_), bnio::detail::empty_error_code,
-                           this->result, this->flags);
+          bnio::detail::set_status_value(std::move(receiver_),
+                                         bnio::detail::empty_error_code,
+                                         this->result, this->flags);
         }
         break;
       case kqueue_receiver_completion::value_with_ec:
-        bexec::set_value(std::move(receiver_), error_, this->result,
-                         this->flags);
+        bnio::detail::set_status_value(std::move(receiver_), error_,
+                                       this->result, this->flags);
         break;
       case kqueue_receiver_completion::stopped:
         // Canceled token wins; otherwise report operation_canceled.
@@ -83,7 +85,7 @@ class kqueue_receiver_operation : public kqueue_io_operation_base {
         } else {
           bexec::set_value(std::move(receiver_),
                            std::make_error_code(std::errc::operation_canceled),
-                           0, 0);
+                           0, 0U);
         }
         break;
     }

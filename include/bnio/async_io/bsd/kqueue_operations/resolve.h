@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/bsd/kqueue_context_base.h>
 #include <bnio/async_io/dns.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/query.hpp>
@@ -98,7 +99,7 @@ class kqueue_resolve_operation : public kqueue_operation_base {
     std::size_t count = 0;
     const std::error_code ec =
         bnio::async_io::resolve_dns(query_, result_, count);
-    bexec::set_value(std::move(receiver_), ec, count);
+    bnio::detail::set_status_value(std::move(receiver_), ec, count);
   }
 
   kqueue_context* context_;

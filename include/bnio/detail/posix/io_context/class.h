@@ -18,6 +18,7 @@
 #include <bnio/detail/posix/io_context/options.h>
 #include <bnio/detail/posix/io_context/steady_timer.h>
 #include <bnio/detail/posix/io_context/timer_types.h>
+#include <bnio/detail/status_value.h>
 #include <bnio/export.h>
 #include <bnio/io_context_cpo.h>
 #include <bnio/ip.h>
@@ -182,7 +183,8 @@ class BNIO_EXPORT io_context {
                            std::make_error_code(std::errc::operation_canceled));
           return;
         }
-        bexec::set_value(std::move(receiver_), bnio::detail::empty_error_code);
+        bnio::detail::set_status_value(std::move(receiver_),
+                                       bnio::detail::empty_error_code);
       }
 
       io_context* context_;

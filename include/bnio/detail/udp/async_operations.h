@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/socket_view.h>
 #include <bnio/buffer.h>
+#include <bnio/detail/status_value.h>
 #include <bnio/ip.h>
 
 #include <bexec/completion_signatures.hpp>
@@ -59,7 +60,8 @@ class udp_receive_operation {
     /** Commits received bytes on success, then completes the parent. */
     void set_value(std::error_code ec, std::size_t size) noexcept {
       if (!ec) operation_->holder_.commit(size);
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     /** Completes the parent receiver as stopped. */
@@ -223,7 +225,8 @@ class udp_send_operation {
 
     /** Completes the parent receiver with @p ec and @p size. */
     void set_value(std::error_code ec, std::size_t size) noexcept {
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     /** Completes the parent receiver as stopped. */

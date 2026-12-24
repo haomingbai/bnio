@@ -11,6 +11,7 @@
 #include <bnio/async_io/linux/detail/io_uring_receiver_operation.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 #include <bnio/detail/error_code.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/query.hpp>
@@ -155,12 +156,13 @@ class io_uring_poll_sender_operation : public io_uring_io_operation_base {
                            std::error_code(-result, std::generic_category()),
                            0U);
         } else {
-          bexec::set_value(std::move(receiver_), bnio::detail::empty_error_code,
-                           static_cast<unsigned>(result));
+          bnio::detail::set_status_value(std::move(receiver_),
+                                         bnio::detail::empty_error_code,
+                                         static_cast<unsigned>(result));
         }
         break;
       case completion_kind::value_with_ec:
-        bexec::set_value(std::move(receiver_), error_, 0U);
+        bnio::detail::set_status_value(std::move(receiver_), error_, 0U);
         break;
       case completion_kind::stopped:
         // set_stopped only for a cancelled stop token; otherwise report

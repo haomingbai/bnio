@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/bsd/detail/kqueue_receiver_operation.h>
 #include <bnio/detail/error_code.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
@@ -35,7 +36,8 @@ class kqueue_post_operation : public kqueue_operation_base {
     if (stopped_) {
       bexec::set_stopped(std::move(receiver_));
     } else {
-      bexec::set_value(std::move(receiver_), bnio::detail::empty_error_code);
+      bnio::detail::set_status_value(std::move(receiver_),
+                                     bnio::detail::empty_error_code);
     }
   }
 

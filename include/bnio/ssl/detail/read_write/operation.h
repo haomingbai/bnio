@@ -7,6 +7,7 @@
 #ifndef BNIO_SSL_DETAIL_READ_WRITE_OPERATION_H_
 #define BNIO_SSL_DETAIL_READ_WRITE_OPERATION_H_
 
+#include <bnio/detail/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/read_write/step.h>
 
@@ -105,9 +106,9 @@ class io_operation {
       if (!ec) {
         state_.buffer.commit(bytes);
       }
-      bexec::set_value(std::move(receiver_), ec, bytes);
+      bnio::detail::set_status_value(std::move(receiver_), ec, bytes);
     } else {
-      bexec::set_value(std::move(receiver_), ec, state_.bytes);
+      bnio::detail::set_status_value(std::move(receiver_), ec, state_.bytes);
     }
   }
 

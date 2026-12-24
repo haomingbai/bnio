@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/linux/io_uring_context_base.h>
 #include <bnio/detail/error_code.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
@@ -75,16 +76,18 @@ class io_uring_receiver_operation : public io_uring_io_operation_base {
         // The CQE handler only updates result/flags, never completion_; a
         // negative result must re-derive ec or the error would be masked.
         if (result < 0) {
-          bexec::set_value(std::move(receiver_),
-                           std::error_code(-result, std::generic_category()),
-                           result, flags);
+          bnio::detail::set_status_value(
+              std::move(receiver_),
+              std::error_code(-result, std::generic_category()), result, flags);
         } else {
-          bexec::set_value(std::move(receiver_), bnio::detail::empty_error_code,
-                           result, flags);
+          bnio::detail::set_status_value(std::move(receiver_),
+                                         bnio::detail::empty_error_code, result,
+                                         flags);
         }
         break;
       case io_uring_receiver_completion::value_with_ec:
-        bexec::set_value(std::move(receiver_), error_, result, flags);
+        bnio::detail::set_status_value(std::move(receiver_), error_, result,
+                                       flags);
         break;
       case io_uring_receiver_completion::stopped:
         // Token arbitration: set_stopped only for a cancelled stop token;
@@ -94,7 +97,7 @@ class io_uring_receiver_operation : public io_uring_io_operation_base {
         } else {
           bexec::set_value(std::move(receiver_),
                            std::error_code(ECANCELED, std::generic_category()),
-                           0, 0);
+                           0, 0U);
         }
         break;
     }

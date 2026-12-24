@@ -5,6 +5,7 @@
 
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
+#include <bnio/detail/status_value.h>
 #include <bnio/io_context.h>
 #else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_
@@ -55,7 +56,7 @@ class resolve_operation : public native_operation_base {
     // until it returns. A later stop cannot replace its result.
     std::size_t count = 0;
     const std::error_code ec = async_io::resolve_dns(query_, result_, count);
-    bexec::set_value(std::move(receiver_), ec, count);
+    bnio::detail::set_status_value(std::move(receiver_), ec, count);
   }
 
  private:

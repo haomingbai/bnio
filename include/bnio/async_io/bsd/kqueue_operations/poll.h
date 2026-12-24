@@ -10,6 +10,7 @@
 #include <bnio/async_io/bsd/detail/kqueue_receiver_operation.h>
 #include <bnio/async_io/descriptor_view.h>
 #include <bnio/detail/error_code.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/query.hpp>
@@ -122,12 +123,13 @@ class kqueue_poll_sender_operation : public kqueue_io_operation_base {
                            std::error_code(-result, std::generic_category()),
                            0U);
         } else {
-          bexec::set_value(std::move(receiver_), bnio::detail::empty_error_code,
-                           static_cast<unsigned>(result));
+          bnio::detail::set_status_value(std::move(receiver_),
+                                         bnio::detail::empty_error_code,
+                                         static_cast<unsigned>(result));
         }
         break;
       case completion_kind::value_with_ec:
-        bexec::set_value(std::move(receiver_), error_, 0U);
+        bnio::detail::set_status_value(std::move(receiver_), error_, 0U);
         break;
       case completion_kind::stopped:
         // A canceled token wins; an abort without one reports

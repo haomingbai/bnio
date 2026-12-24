@@ -9,6 +9,7 @@
 
 #include <bnio/buffer.h>
 #include <bnio/detail/local/async_operations.h>
+#include <bnio/detail/status_value.h>
 #include <bnio/local/acceptor.h>
 #include <bnio/local/socket.h>
 
@@ -24,8 +25,8 @@ namespace detail {
 template <class Scheduler, class Receiver>
 void local_accept_operation<Scheduler, Receiver>::child_receiver::set_value(
     std::error_code ec, int fd) noexcept {
-  bexec::set_value(std::move(operation_->receiver_), ec,
-                   local::stream_socket(fd));
+  bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                 local::stream_socket(fd));
 }
 
 }  // namespace detail

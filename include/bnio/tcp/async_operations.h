@@ -8,6 +8,7 @@
 #define BNIO_TCP_ASYNC_OPERATIONS_H_
 
 #include <bnio/buffer.h>
+#include <bnio/detail/status_value.h>
 #include <bnio/detail/tcp/async_operations.h>
 #include <bnio/tcp/acceptor.h>
 #include <bnio/tcp/socket.h>
@@ -24,7 +25,8 @@ namespace detail {
 template <class Scheduler, class Receiver>
 void tcp_accept_operation<Scheduler, Receiver>::child_receiver::set_value(
     std::error_code ec, int fd) noexcept {
-  bexec::set_value(std::move(operation_->receiver_), ec, tcp::socket(fd));
+  bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                 tcp::socket(fd));
 }
 
 }  // namespace detail

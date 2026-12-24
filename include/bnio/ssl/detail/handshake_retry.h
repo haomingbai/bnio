@@ -7,6 +7,7 @@
 #ifndef BNIO_SSL_DETAIL_HANDSHAKE_RETRY_H_
 #define BNIO_SSL_DETAIL_HANDSHAKE_RETRY_H_
 
+#include <bnio/detail/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/context.h>
 #include <bnio/ssl/detail/common.h>
@@ -172,7 +173,7 @@ class handshake_retry_operation
   void on_terminal_staged() noexcept { kick(driver_action::complete); }
 
   void deliver_value(std::error_code ec) noexcept {
-    bexec::set_value(std::move(this->receiver_), ec);
+    bnio::detail::set_status_value(std::move(this->receiver_), ec);
   }
 
  private:

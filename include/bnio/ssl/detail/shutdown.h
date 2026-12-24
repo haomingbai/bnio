@@ -7,6 +7,7 @@
 #ifndef BNIO_SSL_DETAIL_SHUTDOWN_H_
 #define BNIO_SSL_DETAIL_SHUTDOWN_H_
 
+#include <bnio/detail/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/state_machine.h>
 
@@ -48,7 +49,7 @@ class shutdown_operation
   }
 
   void deliver_value(std::error_code ec) noexcept {
-    bexec::set_value(std::move(this->receiver_), ec);
+    bnio::detail::set_status_value(std::move(this->receiver_), ec);
   }
 
  private:

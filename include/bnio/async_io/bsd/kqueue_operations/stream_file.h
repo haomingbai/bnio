@@ -12,6 +12,7 @@
 #include <bnio/async_io/bsd/kqueue_operations/file_common.h>
 #include <bnio/async_io/buffer_view.h>
 #include <bnio/async_io/descriptor_view.h>
+#include <bnio/detail/status_value.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -93,8 +94,9 @@ class kqueue_stream_file_read_request {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec,
-                     static_cast<std::size_t>(std::max(0, result)));
+    bnio::detail::set_status_value(
+        std::forward<Receiver>(receiver), ec,
+        static_cast<std::size_t>(std::max(0, result)));
   }
 
  private:
@@ -173,8 +175,9 @@ class kqueue_stream_file_write_request {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec,
-                     static_cast<std::size_t>(std::max(0, result)));
+    bnio::detail::set_status_value(
+        std::forward<Receiver>(receiver), ec,
+        static_cast<std::size_t>(std::max(0, result)));
   }
 
  private:
@@ -227,7 +230,8 @@ class kqueue_raw_stream_file_read_request
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned flags) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec, result, flags);
+    bnio::detail::set_status_value(std::forward<Receiver>(receiver), ec, result,
+                                   flags);
   }
 };
 
@@ -252,7 +256,8 @@ class kqueue_raw_stream_file_write_request
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned flags) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec, result, flags);
+    bnio::detail::set_status_value(std::forward<Receiver>(receiver), ec, result,
+                                   flags);
   }
 };
 

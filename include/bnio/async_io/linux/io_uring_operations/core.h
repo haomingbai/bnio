@@ -11,6 +11,7 @@
 #include <bnio/async_io/linux/io_uring_operations/helpers.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 #include <bnio/detail/error_code.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
@@ -64,7 +65,8 @@ class io_uring_post_operation : public io_uring_operation_base {
     if (stopped_) {
       bexec::set_stopped(std::move(receiver_));
     } else {
-      bexec::set_value(std::move(receiver_), bnio::detail::empty_error_code);
+      bnio::detail::set_status_value(std::move(receiver_),
+                                     bnio::detail::empty_error_code);
     }
   }
 

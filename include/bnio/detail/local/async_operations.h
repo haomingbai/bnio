@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/buffer.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
@@ -59,7 +60,8 @@ class local_read_operation {
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
       if (!ec) operation_->holder_.commit(size);
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     void set_stopped() noexcept {
@@ -167,7 +169,8 @@ class local_write_operation {
     }
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     void set_stopped() noexcept {
@@ -375,7 +378,8 @@ class local_receive_operation {
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
       if (!ec) operation_->holder_.commit(size);
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     void set_stopped() noexcept {
@@ -493,7 +497,8 @@ class local_send_operation {
     }
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     void set_stopped() noexcept {

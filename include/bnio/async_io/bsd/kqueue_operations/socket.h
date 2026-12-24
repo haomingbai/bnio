@@ -15,6 +15,7 @@
 #include <bnio/async_io/local/endpoint.h>
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/async_io/socket_view.h>
+#include <bnio/detail/status_value.h>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -85,8 +86,9 @@ class kqueue_receive_request {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec,
-                     static_cast<std::size_t>(std::max(0, result)));
+    bnio::detail::set_status_value(
+        std::forward<Receiver>(receiver), ec,
+        static_cast<std::size_t>(std::max(0, result)));
   }
 
  private:
@@ -132,8 +134,9 @@ class kqueue_send_request {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec,
-                     static_cast<std::size_t>(std::max(0, result)));
+    bnio::detail::set_status_value(
+        std::forward<Receiver>(receiver), ec,
+        static_cast<std::size_t>(std::max(0, result)));
   }
 
  private:
@@ -206,8 +209,9 @@ class kqueue_receive_from_request {
       }
       *endpoint_ = *endpoint;
     }
-    bexec::set_value(std::forward<Receiver>(receiver), ec,
-                     static_cast<std::size_t>(std::max(0, result)));
+    bnio::detail::set_status_value(
+        std::forward<Receiver>(receiver), ec,
+        static_cast<std::size_t>(std::max(0, result)));
   }
 
  private:
@@ -285,8 +289,9 @@ class kqueue_local_receive_from_request {
       }
       *endpoint_ = *endpoint;
     }
-    bexec::set_value(std::forward<Receiver>(receiver), ec,
-                     static_cast<std::size_t>(std::max(0, result)));
+    bnio::detail::set_status_value(
+        std::forward<Receiver>(receiver), ec,
+        static_cast<std::size_t>(std::max(0, result)));
   }
 
  private:
@@ -349,8 +354,9 @@ class kqueue_send_to_request {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec,
-                     static_cast<std::size_t>(std::max(0, result)));
+    bnio::detail::set_status_value(
+        std::forward<Receiver>(receiver), ec,
+        static_cast<std::size_t>(std::max(0, result)));
   }
 
  private:
@@ -428,7 +434,8 @@ class kqueue_accept_request {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec, result);
+    bnio::detail::set_status_value(std::forward<Receiver>(receiver), ec,
+                                   result);
   }
 
  private:
@@ -501,7 +508,7 @@ class kqueue_connect_request {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int,
                  unsigned) noexcept {
-    bexec::set_value(std::forward<Receiver>(receiver), ec);
+    bnio::detail::set_status_value(std::forward<Receiver>(receiver), ec);
   }
 
  private:

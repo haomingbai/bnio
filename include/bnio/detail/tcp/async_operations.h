@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/socket_view.h>
 #include <bnio/buffer.h>
+#include <bnio/detail/status_value.h>
 #include <bnio/ip.h>
 
 #include <bexec/completion_signatures.hpp>
@@ -56,7 +57,8 @@ class tcp_read_operation {
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
       if (!ec) operation_->holder_.commit(size);
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     void set_stopped() noexcept {
@@ -163,7 +165,8 @@ class tcp_write_operation {
     }
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
-      bexec::set_value(std::move(operation_->receiver_), ec, size);
+      bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
+                                     size);
     }
 
     void set_stopped() noexcept {

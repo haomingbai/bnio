@@ -5,6 +5,7 @@
 
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_WRITE_ALL_H_
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
+#include <bnio/detail/status_value.h>
 #include <bnio/io_context.h>
 #else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_WRITE_ALL_H_
@@ -260,7 +261,7 @@ class write_all_operation {
 
  private:
   void complete_value(std::error_code ec, std::size_t bytes_written) noexcept {
-    bexec::set_value(std::move(receiver_), ec, bytes_written);
+    bnio::detail::set_status_value(std::move(receiver_), ec, bytes_written);
   }
 
   void complete_stopped() noexcept { bexec::set_stopped(std::move(receiver_)); }

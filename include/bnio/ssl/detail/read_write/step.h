@@ -7,6 +7,7 @@
 #ifndef BNIO_SSL_DETAIL_READ_WRITE_STEP_H_
 #define BNIO_SSL_DETAIL_READ_WRITE_STEP_H_
 
+#include <bnio/detail/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/read_write/state.h>
 
@@ -369,14 +370,14 @@ class step_operation {
   }
 
   void complete_value(std::error_code ec, std::size_t bytes) noexcept {
-    bexec::set_value(std::move(receiver_), ec, bytes);
+    bnio::detail::set_status_value(std::move(receiver_), ec, bytes);
   }
 
   void complete_error(std::error_code error) noexcept {
     // Passed through set_value(ec, bytes) so repeat_receiver takes the
     // complete_value path; done=true ensures repeat_until exits.
     state_->done = true;
-    bexec::set_value(std::move(receiver_), error, state_->bytes);
+    bnio::detail::set_status_value(std::move(receiver_), error, state_->bytes);
   }
 
   void complete_stopped() noexcept { bexec::set_stopped(std::move(receiver_)); }

@@ -9,6 +9,7 @@
 
 #include <bnio/async_io/dns.h>
 #include <bnio/async_io/linux/io_uring_context_base.h>
+#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/query.hpp>
@@ -124,7 +125,7 @@ class io_uring_resolve_operation : public io_uring_operation_base {
     std::size_t count = 0;
     const std::error_code ec =
         bnio::async_io::resolve_dns(query_, result_, count);
-    bexec::set_value(std::move(receiver_), ec, count);
+    bnio::detail::set_status_value(std::move(receiver_), ec, count);
   }
 
   io_uring_context* context_;
