@@ -230,6 +230,12 @@ class BNIO_EXPORT io_uring_context {
   [[nodiscard]] io_uring_io_operation_base* prepare_io_batch(
       io_uring_io_operation_base* operations, unsigned& prepared) noexcept;
 
+  /** True for either way of requesting kernel SQ polling. */
+  [[nodiscard]] bool sqpoll_enabled() const noexcept {
+    return options_.enable_sqpoll ||
+           (options_.setup_flags & IORING_SETUP_SQPOLL) != 0;
+  }
+
   /** Resolves short submits without re-preparing. On failure @p pending
    *  counts entries without a confirmed submit. */
   [[nodiscard]] int submit_prepared(unsigned& pending, bool retry) noexcept;
@@ -243,6 +249,9 @@ class BNIO_EXPORT io_uring_context {
   /** Collects ready CQEs, closes the ring and stages fallback completions
    *  for any remaining inflight operations. */
   void retire_ring(unsigned unconfirmed = 0, int error = 0) noexcept;
+
+  /** Cancels kernel work while the ring and all operations are still live. */
+  void cancel_inflight(cqe_collector& collector) noexcept;
 
   /** Stages a submission error, or cancellation when @p error is zero. */
   void complete_unfinished_io(io_uring_io_operation_base& op,

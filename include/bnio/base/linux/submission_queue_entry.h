@@ -63,6 +63,9 @@ class BNIO_EXPORT submission_queue_entry {
   /** Associates 64-bit user data with this SQE. */
   void set_data64(std::uint64_t data) noexcept;
 
+  /** Prepares cancellation by user data. @see io_uring_prep_cancel */
+  void prep_cancel(void* user_data, int flags) noexcept;
+
   /** Prepares a no-operation SQE. @see io_uring_prep_nop */
   void prep_nop() noexcept;
 

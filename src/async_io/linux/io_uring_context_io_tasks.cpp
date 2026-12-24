@@ -128,8 +128,7 @@ int io_uring_context::submit_prepared(unsigned& pending, bool retry) noexcept {
     if (result >= 0) {
       const auto accepted = static_cast<unsigned>(result);
       // SQPOLL consumes asynchronously. Its return count is only a hint.
-      if (accepted >= pending || options_.enable_sqpoll ||
-          (options_.setup_flags & IORING_SETUP_SQPOLL) != 0) {
+      if (accepted >= pending || sqpoll_enabled()) {
         return 0;
       }
       if (accepted != 0) {

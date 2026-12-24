@@ -65,6 +65,17 @@ void ring::queue_exit() noexcept {
   }
 }
 
+int ring::register_sync_cancel(io_uring_sync_cancel_reg& request) noexcept {
+#if defined(BNIO_HAS_SYNC_CANCEL)
+  return io_uring_register_sync_cancel(&ring_, &request);
+#else
+  (void)request;
+  return -EOPNOTSUPP;
+#endif
+}
+
+int ring::sqring_wait() noexcept { return io_uring_sqring_wait(&ring_); }
+
 int ring::submit() noexcept { return io_uring_submit(&ring_); }
 
 int ring::submit_and_wait(unsigned wait_nr) noexcept {

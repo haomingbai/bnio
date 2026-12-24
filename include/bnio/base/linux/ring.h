@@ -12,6 +12,8 @@
 #include <bnio/export.h>
 #include <liburing.h>
 
+struct io_uring_sync_cancel_reg;
+
 namespace bnio::base {
 class params;
 }  // namespace bnio::base
@@ -58,6 +60,14 @@ class BNIO_EXPORT ring {
 
   /** Releases the ring if it is open. */
   void queue_exit() noexcept;
+
+  /** Issues a synchronous cancel without flushing pending SQEs.
+   *  Returns -EOPNOTSUPP with liburing before 2.3.
+   *  @see io_uring_register_sync_cancel */
+  int register_sync_cancel(io_uring_sync_cancel_reg& request) noexcept;
+
+  /** Waits for a free SQ slot on a polling ring. @see io_uring_sqring_wait */
+  int sqring_wait() noexcept;
 
   /** Submits queued SQEs. @see io_uring_submit */
   int submit() noexcept;

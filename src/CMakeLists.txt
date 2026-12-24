@@ -10,6 +10,9 @@ target_link_libraries(
 
 if(BNIO_PLATFORM_LINUX)
   add_subdirectory(base/linux)
+  if(LIBURING_VERSION VERSION_GREATER_EQUAL "2.3")
+    target_compile_definitions(bnio PRIVATE BNIO_HAS_SYNC_CANCEL=1)
+  endif()
   target_link_libraries(bnio PUBLIC PkgConfig::LIBURING
                                     OpenSSL::SSL
                                     OpenSSL::Crypto)
