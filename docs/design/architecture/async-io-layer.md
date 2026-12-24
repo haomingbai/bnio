@@ -421,6 +421,11 @@ public:
 };
 ```
 
+The worker normalizes `event_batch_window == 0` to one event.
+When the count exceeds the `int` range of `kevent()` or the event array
+would exceed `PTRDIFF_MAX` bytes, `queue_init()` returns `-EINVAL` before
+allocating the event buffer. A caller can correct the options and retry.
+
 `queue_init()` opens the kqueue and prepares both ends of its private
 wake pipe for nonblocking use. A partial failure closes the new resources
 and returns the negative errno. A native caller binding shared state must

@@ -21,7 +21,8 @@ struct kqueue_context_options {
    */
   unsigned entries = 256;
 
-  /** Maximum number of ready kevents collected in one batch. */
+  /** Maximum number of ready kevents collected in one batch. Zero selects
+   *  one event. The count must fit in int and the array in ptrdiff_t. */
   unsigned event_batch_window = 64;
 
   /** Non-blocking event collection rounds before the run loop blocks. */
