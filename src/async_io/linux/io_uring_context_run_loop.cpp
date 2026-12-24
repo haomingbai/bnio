@@ -84,7 +84,6 @@ bool io_uring_context::fail_enter_run(bool awake_worker_added) noexcept {
   // run() must not return while posted operations still owe terminal calls:
   // deliver them through finish() (receivers run on this thread) before
   // bailing out. finish() tolerates the broken ring.
-  run_state_.state.store(context_state::finishing, std::memory_order_release);
   finish();
   if (awake_worker_added) {
     global_state_->leave_awake_worker();
@@ -425,6 +424,8 @@ void io_uring_context::abort_and_deliver_completions() noexcept {
 }
 
 void io_uring_context::finish() noexcept {
+  // Reentrant submissions during any drain must not prepare new SQEs.
+  run_state_.state.store(context_state::finishing, std::memory_order_release);
   // Error exits reach finish() with phase 2 still pending; close it first so
   // timer waits are aborted before the drain below.
   complete_pending_stop();
@@ -433,6 +434,9 @@ void io_uring_context::finish() noexcept {
   // so no operation is silently dropped.
   drain_local_tasks(/*include_cqe=*/true);
 
+  // Only a forced exit can still have inflight requests. Retire their
+  // ring before a cancellation receiver can release operation storage.
+  if (inflight_io_head_ != nullptr) ring_.queue_exit();
   abort_and_deliver_completions();
 
   run_state_.state.store(context_state::finished, std::memory_order_release);

@@ -117,39 +117,15 @@ int io_uring_context::init_ring_params(
 }
 
 void io_uring_context::queue_exit() noexcept {
-  // Stage aborted timers before draining, even if run() was never called.
-  // The binding survives queue_exit(). The destructor checks it again
-  // unless the owner explicitly unbinds after teardown.
-  complete_pending_stop();
-
-  // Only an unclean teardown (never run, fatal error, forced close) still owes
-  // terminal calls; a finished context must not touch sibling workers' queues.
-  // A ring can be opened before binding a group. No work may be
-  // published until binding, so there is nothing to fetch in that case.
-  const bool unclean = global_state_ != nullptr &&
-                       run_state_.state.load(std::memory_order_acquire) !=
-                           context_state::finished;
-
-  if (unclean) {
-    // Mark finishing (not finished) so the delivery observes a coherent
-    // state. Receivers run synchronously on this thread.
-    run_state_.state.store(context_state::finishing, std::memory_order_release);
-
-    // Deliver real results the kernel already posted: their buffer access is
-    // over, and the ring must stay open to collect them.
-    drain_local_tasks(/*include_cqe=*/true);
+  // Closing an unbound ring owes no callbacks. A finished worker may
+  // still owe the group a stop transition, but must leave peers' queues alone.
+  if (global_state_ && run_state_.state.load(std::memory_order_acquire) !=
+                           context_state::finished) {
+    finish();
+  } else {
+    complete_pending_stop();
   }
-
-  // Close the ring before delivering cancellations. queue_exit() tears down
-  // the io_uring instance and unmaps its queues, so afterwards the kernel no
-  // longer accesses user buffers; a receiver is then free to release them.
-  // During an unclean teardown the state is still finishing, so the consume
-  // path below cannot prepare or submit against the closed ring.
   ring_.queue_exit();
-
-  if (unclean) {
-    abort_and_deliver_completions();
-  }
   run_state_.state.store(context_state::finished, std::memory_order_release);
 
   poll_state_.eventfd_poll_pending = false;
