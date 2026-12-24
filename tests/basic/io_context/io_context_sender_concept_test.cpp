@@ -1,8 +1,89 @@
+#include <bnio/bnio.h>
 #include <gtest/gtest.h>
+
+#include <concepts>
+#include <tuple>
 
 #include "../../support/io_context/io_context_test_support.h"
 
 namespace {
+
+// A value signature T permits a receiver whose only overload takes T&&.
+// Also reject implicit conversions such as int -> unsigned on cancellation.
+template <class... Payload>
+struct status_receiver {
+  unsigned& calls;
+  template <class... Args>
+  void set_value(Args&&...) && noexcept {
+    static_assert(std::same_as<std::tuple<Args...>,
+                               std::tuple<std::error_code, Payload...>>);
+    ++calls;
+  }
+  void set_stopped() && noexcept { ADD_FAILURE() << "unexpected token stop"; }
+};
+
+template <class... Payload, class Sender>
+void check_inline(Sender sender) {
+  using receiver = status_receiver<Payload...>;
+  static_assert(
+      bexec::receiver_of<receiver, typename Sender::completion_signatures>);
+  unsigned calls = 0;
+  auto op = bexec::connect(std::move(sender), receiver{calls});
+  bexec::start(op);
+  EXPECT_EQ(calls, 1u);
+}
+
+TEST(IoContextSenderConceptTest, deliver_exact_value_signatures) {
+  bnio::io_context context;
+  auto scheduler = context.get_post_scheduler();
+  bnio::steady_timer timer(context);
+  context.stop();
+
+  std::array<char, 1> bytes{};
+  std::array<bnio::ip::endpoint, 1> endpoints{};
+  bnio::tcp_socket socket;
+  bnio::local::stream_socket local;
+  bnio::tcp_acceptor listener;
+  bnio::udp::socket datagram;
+  check_inline(bexec::schedule(scheduler));
+  check_inline(timer.async_wait());
+  check_inline<std::size_t>(scheduler.async_resolve(
+      "127.0.0.1", "80", bnio::dns_result_view(endpoints)));
+  check_inline<std::size_t>(
+      scheduler.async_read(socket.view(), bnio::buffer(bytes)));
+  check_inline<std::size_t>(
+      socket.async_read_some(scheduler, bnio::buffer(bytes)));
+  check_inline<std::size_t>(local.async_write(scheduler, bnio::buffer(bytes)));
+  check_inline<std::size_t>(
+      datagram.async_receive(scheduler, bnio::buffer(bytes)));
+  check_inline<bnio::tcp_socket>(listener.async_accept(scheduler));
+  check_inline<unsigned>(
+      scheduler.async_poll(bnio::async_io::descriptor_view{}, POLLIN));
+
+  bnio::ssl::context tls(bnio::ssl::context_method::tls_client);
+  bnio::ssl::tcp::stream<bnio::tcp_socket> stream(bnio::tcp_socket{}, tls);
+  check_inline<std::size_t>(
+      stream.async_read(scheduler, bnio::mutable_buffer{}));
+}
+
+TEST(IoContextSenderConceptTest, native_completion_values_and_flags) {
+  bnio::detail::native_context context;
+  unsigned calls = 0;
+  status_receiver<int, unsigned> raw{calls};
+#if defined(BNIO_HAS_IO_CONTEXT_LINUX)
+  bnio::async_io::linux_native::io_uring_nop_operation nop(context, raw);
+#else
+  bnio::async_io::bsd_native::kqueue_nop_operation nop(context, raw);
+#endif
+  nop.complete_submit_stopped();
+  nop.execute();
+  auto poll = bexec::connect(
+      context.async_poll(bnio::async_io::descriptor_view{}, POLLIN),
+      status_receiver<unsigned>{calls});
+  poll.complete_submit_error(-EBADF);
+  poll.execute();
+  EXPECT_EQ(calls, 2u);
+}
 
 TEST(IoContextSenderConceptTest, sender_concepts) {
   bnio::io_context context;
