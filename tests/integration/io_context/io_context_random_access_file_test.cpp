@@ -1,11 +1,10 @@
 #include <gtest/gtest.h>
 
-#include "../../support/io_context/io_context_runtime_test_support.h"
+#include <cstdint>
+#include <limits>
+#include <utility>
 
-// Interface tests for bnio::async_io::random_access_file. The positioned
-// overloads used here (async_read_some/async_write_some/async_read/
-// async_write with an explicit offset) are provided by a follow-up change;
-// this file is not wired into any CMakeLists target yet.
+#include "../../support/io_context/io_context_runtime_test_support.h"
 
 namespace {
 
@@ -20,6 +19,47 @@ constexpr std::string_view kContent = "0123456789abcdef";
   EXPECT_EQ(::pwrite(fd, kContent.data(), kContent.size(), 0),
             static_cast<ssize_t>(kContent.size()));
   return fd;
+}
+
+TEST(IoContextRandomAccessFileTest, invalid_offset_never_uses_stream_position) {
+  for (const bool eager : {false, true}) {
+    for (const bool writing : {false, true}) {
+      SCOPED_TRACE(eager);
+      SCOPED_TRACE(writing);
+      bnio::io_context_options options;
+      options.enable_immediate_io = eager;
+      bnio::io_context context(options);
+      if (!context_available(context)) GTEST_SKIP() << "I/O unavailable";
+      const int fd = make_content_file();
+      ASSERT_GE(fd, 0);
+      ASSERT_EQ(::lseek(fd, 2, SEEK_SET), 2);
+      bnio::async_io::random_access_file file(fd);
+      auto scheduler = context.get_post_scheduler();
+      // The all-ones bit pattern means "use the file position" to io_uring.
+      constexpr auto offset = std::numeric_limits<std::uint64_t>::max();
+      std::array<char, 2> bytes{'X', 'Y'};
+      auto check = [&](auto work) {
+        byte_receiver receiver;
+        receiver.context = &context;
+        auto op = bexec::connect(std::move(work), receiver);
+        bexec::start(op);
+        EXPECT_FALSE(context.run());
+        EXPECT_EQ(receiver.state->signal, signal_kind::error);
+        EXPECT_EQ(receiver.state->error, std::errc::value_too_large);
+      };
+      if (writing) {
+        check(scheduler.async_write_some(
+            file, bnio::buffer(std::as_const(bytes)), offset));
+      } else {
+        check(scheduler.async_read(file, bnio::buffer(bytes), offset));
+      }
+      EXPECT_EQ(::lseek(fd, 0, SEEK_CUR), 2);
+      EXPECT_EQ(bytes[0], 'X');
+      EXPECT_EQ(::pread(fd, bytes.data(), bytes.size(), 2), 2);
+      EXPECT_EQ(bytes[0], '2');
+      EXPECT_EQ(::close(fd), 0);
+    }
+  }
 }
 
 TEST(IoContextRandomAccessFileTest, view_wraps_descriptor_without_ownership) {

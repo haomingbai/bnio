@@ -203,6 +203,45 @@ struct loopback_listener {
   return {sockets[0], sockets[1]};
 }
 
+TEST(IoContextEagerOptionalTest, stopped_context_cannot_transfer_ready_bytes) {
+  struct result {
+    int& calls;
+    void set_value(std::error_code ec, std::size_t bytes) noexcept {
+      EXPECT_EQ(ec, std::errc::operation_canceled);
+      EXPECT_EQ(bytes, 0u);
+      ++calls;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  for (bool eager : {true, false}) {
+    bnio::io_context_options options;
+    options.enable_immediate_io = eager;
+    bnio::io_context context(options);
+    auto sockets = make_socketpair();
+    bnio::local::stream_socket left(sockets[0]), right(sockets[1]);
+    ASSERT_EQ(::send(sockets[1], "a", 1, 0), 1);
+    int calls = 0;
+    std::array<char, 1> buffer{'b'};
+    auto read = bexec::connect(context.get_post_scheduler().async_read_some(
+                                   left.view(), bnio::buffer(buffer)),
+                               result{calls});
+    auto write =
+        bexec::connect(context.get_defer_scheduler().async_write(
+                           left.view(), bnio::buffer(std::as_const(buffer))),
+                       result{calls});
+    context.stop();
+    bexec::start(read);
+    bexec::start(write);
+    EXPECT_EQ(calls, 2);
+    EXPECT_EQ(buffer[0], 'b');
+    char byte = 0;
+    EXPECT_EQ(::recv(sockets[0], &byte, 1, MSG_DONTWAIT), 1);
+    EXPECT_EQ(byte, 'a');
+    EXPECT_EQ(::recv(sockets[1], &byte, 1, MSG_DONTWAIT), -1);
+    EXPECT_TRUE(errno == EAGAIN || errno == EWOULDBLOCK);
+  }
+}
+
 template <bool Eager>
 void recv_ready_success() {
   bnio::io_context context(eager_options<Eager>());
