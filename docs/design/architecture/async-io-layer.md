@@ -249,30 +249,24 @@ pending Phase 2 first, so the timer aborts that Phase 2 stages are delivered
 by the same drain. A fatal ring or wake-channel error therefore cannot exit
 the loop with receivers left silent.
 
-Delivery through the stop path is two-stage. `complete_submit_error()`
-selects an error for `execute()` to deliver through `set_value(ec, ...)`. `complete_submit_stopped()` only
-marks the completion as stopped (the stop channel); the final signal is
-decided by the token arbitration in each operation's `execute()` stopped
-branch: if the receiver's stop token is cancelled, the operation delivers
-`set_stopped()`; otherwise it delivers
-`set_value(operation_canceled, ...)` — the not-yet-executed queued-work
-rule of the context stop contract. The `value`/`value_with_ec` branches of
-`execute()` never consult the token, so already-completed results and
-kernel-level `ECANCELED` are delivered unchanged.
+The [native receiver operation](../../../include/bnio/async_io/detail/receiver_operation.h)
+checks for token cancellation at startup, including before reporting an
+invalid positioned offset. Both platforms retain the signed result and flags
+from the final attempt. A submission or registration error replaces an
+earlier result with the negative errno and clears the flags, including on
+rearm. Typed poll senders adapt the raw result and deliver a zero mask for
+any error.
 
-The stopped branch of `execute()` carries no result: the request never ran,
-so it delivers `-1` as the native result and `0` as the flags instead of
-synthesizing a value. Byte-count models clamp with `std::max(0, result)`, so
-a cancelled read or write still observes `0` bytes, and `connect` ignores the
-result entirely. A descriptor-yielding model has no clamp available —
-`kqueue_accept_request` and `io_uring_accept_request` forward `result`
-verbatim, `0` is a legal descriptor, and `tcp::socket` owns whatever it is
-handed, so a synthesized `0` wrapped the process's stdin in an owning socket
-(`O_NONBLOCK` in the constructor, `close()` in the destructor). `-1` is the
-only value that can mean "no descriptor", and for the same reason it is the
-right value for the abort channel generally: all three sites —
-`native_io_operation` on both platforms and the kqueue `io_request` — deliver
-it.
+`complete_submit_stopped()` marks an abort. At delivery, an observed token
+stop selects `set_stopped()`. Otherwise the receiver gets
+`set_value(operation_canceled, ...)`. A kernel completion, even one with
+`ECANCELED`, keeps its own status without a second token check.
+
+An aborted accept always reports an invalid descriptor (`-1`), including the
+raw Linux accept operation. A successful accept can legitimately return
+descriptor zero. Other aborted raw operations report zero result and flags.
+The higher-level requests use zero bytes for aborted reads and writes and
+preserve prior progress on a composed transfer.
 
 An SQ with no free slot delays the next wait until the kernel consumes
 entries. A failed submit after the worker has prepared a wake poll follows
