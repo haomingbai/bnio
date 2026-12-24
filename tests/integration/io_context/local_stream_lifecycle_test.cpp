@@ -57,7 +57,10 @@ void unlink_quietly(const char* path) { (void)::unlink(path); }
 
 // Phase runner: every phase connects its senders on the caller's stack and
 // stops the context when all targeted completions have landed.
-void run_phase(bnio::io_context& context) { context.run(); }
+void run_phase(bnio::io_context& context) {
+  ASSERT_FALSE(context.is_stopped());
+  EXPECT_FALSE(context.run());
+}
 
 TEST(LocalStreamLifecycleTest, open_bind_listen_accept_connect_over_path) {
   bnio::io_context context;
