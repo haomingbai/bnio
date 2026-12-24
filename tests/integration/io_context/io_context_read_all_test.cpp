@@ -9,12 +9,18 @@
 // io_context_read_write_test.cpp).
 
 #include <bnio/local.h>
+#include <bnio/ssl.h>
+#include <bnio/tcp.h>
+#include <bnio/udp.h>
 #include <gtest/gtest.h>
 
 #include <array>
 #include <atomic>
+#include <bexec/just.hpp>
 #include <cerrno>
 #include <cstring>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -23,6 +29,104 @@
 #include "../../support/io_context/io_context_runtime_test_support.h"
 
 namespace {
+
+struct dynamic_read_result {
+  std::optional<std::string>& bytes;
+  unsigned& calls;
+  bool stopped;
+  std::size_t count = 0;
+  stop_env env{};
+
+  stop_env get_env() const noexcept { return env; }
+
+  void check() noexcept {
+    ++calls;
+    EXPECT_EQ(*bytes, count ? "prefixabc" : "prefix");
+    // No pending rollback may touch the container after delivery.
+    bytes.reset();
+  }
+
+  void set_value(std::error_code ec, std::size_t n) noexcept {
+    EXPECT_TRUE(ec);
+    EXPECT_FALSE(stopped);
+    EXPECT_EQ(n, count);
+    check();
+  }
+  void set_stopped() noexcept {
+    EXPECT_TRUE(stopped);
+    check();
+  }
+};
+
+TEST(IoContextReadAllTest, dynamic_reads_release_unused_bytes_before_delivery) {
+  bnio::io_context ctx;
+  auto scheduler = ctx.get_post_scheduler();
+  ctx.stop();
+  bnio::tcp::socket tcp;
+  bnio::local::stream_socket local;
+  bnio::udp::socket udp;
+  bnio::local::datagram_socket datagram;
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  bnio::ssl::tcp::stream tls{bnio::local::stream_socket{}, ssl};
+  bexec::inplace_stop_source source;
+  (void)source.request_stop();
+  auto check = [&](auto read, bool token) {
+    std::optional<std::string> bytes{"prefix"};
+    unsigned calls = 0;
+    dynamic_read_result result{bytes, calls, token};
+    if (token) result.env.token = source.get_token();
+    auto op = bexec::connect(read(bnio::dynamic_buffer(*bytes)), result);
+    bexec::start(op);
+    EXPECT_EQ(calls, 1u);
+    EXPECT_FALSE(bytes.has_value());
+  };
+  for (bool token : {false, true}) {
+    check([&](auto b) { return tcp.async_read(scheduler, b); }, token);
+    check([&](auto b) { return local.async_read_some(scheduler, b); }, token);
+    check([&](auto b) { return udp.async_receive(scheduler, b); }, token);
+    check([&](auto b) { return datagram.async_receive(scheduler, b); }, token);
+  }
+  check([&](auto b) { return tls.async_read_some(scheduler, b); }, true);
+}
+
+struct partial_reader {
+  auto async_read(bnio::async_io::stream_socket_view, bnio::mutable_buffer b,
+                  int) const {
+    std::memcpy(b.data(), "abc", 3);
+    return bexec::just(std::make_error_code(std::errc::connection_reset),
+                       std::size_t{3});
+  }
+};
+
+TEST(IoContextReadAllTest, dynamic_reads_keep_reported_partial_progress) {
+  bnio::tcp::socket tcp;
+  std::optional<std::string> bytes{"prefix"};
+  unsigned calls = 0;
+  auto op = bexec::connect(
+      tcp.async_read(partial_reader{}, bnio::dynamic_buffer(*bytes)),
+      dynamic_read_result{bytes, calls, false, 3});
+  bexec::start(op);
+  EXPECT_EQ(calls, 1u);
+}
+
+TEST(IoContextReadAllTest, unstarted_dynamic_reads_release_their_reservation) {
+  bnio::io_context ctx;
+  bnio::udp::socket udp;
+  std::vector<std::byte> bytes{std::byte{42}};
+  auto make = [&] {
+    return udp.async_receive(ctx.get_post_scheduler(),
+                             bnio::dynamic_buffer(bytes));
+  };
+  (void)make();
+  EXPECT_EQ(bytes.size(), 1u);
+  {
+    auto sender = make();
+    auto op = bexec::connect(std::move(sender), byte_receiver{});
+    (void)op;
+  }
+  EXPECT_EQ(bytes.size(), 1u);
+  EXPECT_EQ(bytes.front(), std::byte{42});
+}
 
 TEST(IoContextReadAllTest, read_all_fills_buffer_exactly) {
   bnio::io_context context;
