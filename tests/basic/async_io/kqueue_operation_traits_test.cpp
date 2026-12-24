@@ -30,6 +30,29 @@ struct io_queue_test_operation : kqueue_io_operation_base {
   void execute() noexcept override {}
 };
 
+TEST(KqueueOperationTraitsTest, registration_error_replaces_previous_result) {
+  struct completion {
+    unsigned& calls;
+    void set_value(std::error_code ec, int result, unsigned flags) noexcept {
+      ++calls;
+      EXPECT_EQ(ec.value(), EIO);
+      EXPECT_EQ(result, -EIO);
+      EXPECT_EQ(flags, 0u);
+    }
+    void set_stopped() noexcept { ADD_FAILURE() << "no stop token"; }
+  };
+
+  kqueue_context worker;
+  unsigned calls = 0;
+  kqueue_poll_operation op(worker, bnio::async_io::descriptor_view{}, POLLIN,
+                           completion{calls});
+  op.result = -EAGAIN;
+  op.flags = 42u;
+  op.complete_submit_error(-EIO);
+  op.execute();
+  EXPECT_EQ(calls, 1u);
+}
+
 TEST(KqueueOperationTraitsTest,
      invalid_event_count_is_rejected_before_allocation) {
   kqueue_context worker;

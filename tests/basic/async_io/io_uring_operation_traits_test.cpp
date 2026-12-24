@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <poll.h>
 
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <type_traits>
@@ -23,6 +24,40 @@ struct io_queue_test_operation
   void complete_submit_stopped() noexcept override {}
   void execute() noexcept override {}
 };
+
+TEST(IoUringOperationTraitsTest, raw_accept_reports_only_real_descriptors) {
+  struct completion {
+    int expected;
+    int& count;
+    void set_value(std::error_code ec, int fd, unsigned flags) noexcept {
+      ++count;
+      EXPECT_EQ(ec.value(), -expected);
+      EXPECT_EQ(fd, expected == -ECANCELED ? -1 : expected);
+      EXPECT_EQ(flags, 0u);
+    }
+    void set_stopped() noexcept { ADD_FAILURE() << "no stop token"; }
+  };
+
+  io_uring_context worker;
+  for (const int status : {0, -EIO, -ECANCELED}) {
+    SCOPED_TRACE(status);
+    int calls = 0;
+    io_uring_accept_operation op(worker, bnio::async_io::stream_socket_view{},
+                                 0, completion{status, calls});
+    if (status == -ECANCELED) {
+      op.complete_submit_stopped();
+    } else if (status < 0) {
+      // A submit error may follow a CQE that requested a rearm.
+      op.result = -EAGAIN;
+      op.flags = 42u;
+      op.complete_submit_error(status);
+    } else {
+      op.result = 0;  // The kernel can return stdin as a successful accept.
+    }
+    op.execute();
+    EXPECT_EQ(calls, 1);
+  }
+}
 
 TEST(IoUringOperationTraitsTest, shared_task_queue_separates_cpu_and_io) {
   bnio::async_io::linux_native::io_uring_task_queue_state queue;
