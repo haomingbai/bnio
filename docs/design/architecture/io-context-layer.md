@@ -491,9 +491,15 @@ SSL write step and their own retry policy. `ssl::tcp::stream::async_read()` rema
 read-some operation because TLS records and application protocol frames do not
 map cleanly to a caller's buffer size.
 
-The SSL state machine delivers its final completion through a schedule handoff
-(`post_receiver`). The priority between what that handoff observes and what
-the state machine already staged is fixed:
+Each transport completion must fit the exact window offered by the memory
+BIO. An excessive count returns `make_no_ssl_error()` before committing or
+consuming bytes. If a custom transport factory or its child connection
+throws after the public operation has started, the operation reports
+`std::errc::protocol_error` and preserves prior plaintext progress.
+
+Handshake and shutdown deliver the final completion through a schedule
+handoff (`post_receiver`). If the scheduler throws while creating or
+connecting the post, the operation delivers inline with the same priority.
 
 1. A receiver stop token that is cancelled wins over everything: the handoff
    delivers `set_stopped()` even when a completion is staged (`set_stopped()`
@@ -538,14 +544,13 @@ rules:
 1. Every OpenSSL call whose failure is reported through the queue
    (`SSL_do_handshake`, `SSL_shutdown`, `SSL_read`, `SSL_write`, the
    memory-BIO steps, and the `ssl::context` loaders) is immediately preceded
-   by `detail::clear_ssl_errors()`. The first entry popped after a failure
+   by `base::clear_errors()`. The first entry popped after a failure
    is then necessarily one the failing call itself enqueued. Clearing again
-   after `last_ssl_error()` pops its entry discards the rest of that
+   after `base::last_error()` pops its entry discards the rest of that
    failure's error stack, so no entry can leak into a later queue reader.
-2. A failure path that never reaches OpenSSL — the handshake's `!valid()`
-   branch — completes with `make_no_ssl_error()` directly and never touches
-   the queue. On that path the queue can only hold stale entries, so
-   reading it at all is pure misattribution.
+2. Invalid stream checks and out-of-window transport counts report
+   `make_no_ssl_error()` directly. Neither check calls OpenSSL or reads the
+   thread-local queue.
 
 An empty queue is no longer papered over with `protocol_error`:
 `make_no_ssl_error()` is `-1` in the OpenSSL error category (message: "no
