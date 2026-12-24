@@ -1,8 +1,13 @@
+#include <bnio/local.h>
+#include <bnio/udp.h>
 #include <gtest/gtest.h>
 
 #include <array>
 #include <bexec/bexec.hpp>
 #include <concepts>
+#include <limits>
+#include <stdexcept>
+#include <string>
 #include <system_error>
 #include <thread>
 #include <tuple>
@@ -118,6 +123,116 @@ TEST(IoContextSchedulerTest, composed_operations_keep_status_only_delivery) {
   auto op = bexec::connect(std::move(work), result{calls});
   bexec::start(op);
   EXPECT_EQ(calls, 1u);
+}
+
+struct cancelled_socket_result {
+  unsigned& calls;
+  void set_value(std::error_code ec, std::size_t n) noexcept {
+    EXPECT_EQ(ec, std::errc::operation_canceled);
+    EXPECT_EQ(n, 0u);
+    ++calls;
+  }
+  template <class Socket>
+  void set_value(std::error_code ec, Socket socket) noexcept {
+    EXPECT_EQ(ec, std::errc::operation_canceled);
+    EXPECT_EQ(socket.native_handle(), -1);
+    ++calls;
+  }
+  void set_stopped() noexcept { ADD_FAILURE(); }
+};
+
+TEST(IoContextSchedulerTest,
+     socket_owners_compose_without_an_exception_channel) {
+  bnio::io_context ctx;
+  auto scheduler = ctx.get_post_scheduler();
+  ctx.stop();
+  bnio::tcp::socket tcp;
+  bnio::local::stream_socket stream;
+  bnio::tcp::acceptor listener;
+  bnio::local::stream_acceptor local_listener;
+  bnio::udp::socket udp;
+  bnio::local::datagram_socket datagram;
+  bnio::ip::endpoint address;
+  bnio::async_io::local::endpoint path;
+  std::array<char, 4> bytes{};
+  std::string input("a");
+  auto check = [](auto sender) {
+    unsigned calls = 0;
+    auto result = cancelled_socket_result{calls};
+    if constexpr (noexcept(bexec::connect(std::move(sender), result))) {
+      auto work = bexec::when_all(std::move(sender));
+      static_assert(std::same_as<bexec::error_types_of_t<decltype(work)>,
+                                 bexec::type_list<>>);
+      auto op = bexec::connect(std::move(work), result);
+      bexec::start(op);
+      EXPECT_EQ(calls, 1u);
+    } else {
+      ADD_FAILURE() << "socket connect must be noexcept with io_context";
+    }
+  };
+  check(tcp.async_read(scheduler, bnio::dynamic_buffer(input)));
+  EXPECT_EQ(input, "a");
+  check(tcp.async_write_some(scheduler, bytes));
+  check(stream.async_read_some(scheduler, bytes));
+  check(stream.async_write(scheduler, bytes));
+  check(listener.async_accept(scheduler));
+  check(local_listener.async_accept(scheduler));
+  check(udp.async_receive_from(scheduler, bytes, address));
+  check(udp.async_send(scheduler, bytes));
+  check(datagram.async_receive(scheduler, bytes));
+  check(datagram.async_send_to(scheduler, bytes, path));
+}
+
+TEST(IoContextSchedulerTest, failed_accept_never_adopts_the_error_payload) {
+  struct failed_accept {
+    int payload;
+    auto async_accept(bnio::async_io::stream_socket_view, int) {
+      return bexec::just(std::make_error_code(std::errc::bad_file_descriptor),
+                         payload);
+    }
+  };
+  struct receiver {
+    int& fd;
+    void set_value(std::error_code ec, bnio::tcp::socket socket) noexcept {
+      EXPECT_EQ(ec, std::errc::bad_file_descriptor);
+      fd = socket.release();
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  bnio::tcp::acceptor listener;
+  for (int payload : {-EBADF, std::numeric_limits<int>::max()}) {
+    int fd = 1;
+    auto op = bexec::connect(listener.async_accept(failed_accept{payload}),
+                             receiver{fd});
+    bexec::start(op);
+    EXPECT_EQ(fd, -1);
+  }
+}
+
+TEST(IoContextSchedulerTest, external_socket_factory_can_throw_during_connect) {
+  struct throwing_scheduler {
+    unsigned& calls;
+    auto async_read(bnio::async_io::stream_socket_view,
+                    bnio::mutable_buffer bytes, int flags) {
+      ++calls;
+      EXPECT_EQ(flags, MSG_PEEK);
+      if (bytes.size()) throw std::runtime_error("read");
+      return bexec::just(std::error_code{}, std::size_t{});
+    }
+  };
+  bnio::tcp::socket socket;
+  unsigned calls = 0;
+  std::string bytes("a");
+  auto sender = socket.async_read(throwing_scheduler{calls},
+                                  bnio::dynamic_buffer(bytes), MSG_PEEK);
+  EXPECT_EQ(calls, 0u);
+  static_assert(!noexcept(
+      bexec::connect(std::move(sender), cancelled_socket_result{calls})));
+  EXPECT_THROW(
+      (void)bexec::connect(std::move(sender), cancelled_socket_result{calls}),
+      std::runtime_error);
+  EXPECT_EQ(calls, 1u);
+  EXPECT_EQ(bytes, "a");
 }
 
 TEST(IoContextSchedulerTest, deferred_scope_join_observes_scheduler_shutdown) {
