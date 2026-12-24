@@ -292,9 +292,9 @@ drains its queues run for real, so on kqueue too the drained operations
 are routed through the stop channel instead of being registered. See
 [`lifecycle.md`](../lifecycle.md) for the full teardown rules.
 
-On an unclean `queue_exit()`, the worker collects posted completions and
-closes the ring before delivering cancellations for remaining inflight
-and queued operations. Each aborted operation's `execute()` delivers
+On forced exit, including an unclean `queue_exit()`, the worker collects
+posted completions and closes the ring before delivering cancellations
+for remaining inflight requests. Each aborted operation's `execute()` delivers
 `set_stopped()` for a cancelled token or `set_value(operation_canceled, ...)`
 otherwise. Explicit teardown leaves the shared state bound.
 

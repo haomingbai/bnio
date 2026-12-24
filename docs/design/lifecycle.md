@@ -528,14 +528,14 @@ need to unbind workers.
 
 `queue_exit()` no longer discards pending work on either platform. It marks
 the context finishing and delivers a terminal completion for every operation
-that was published. On Linux, `io_uring_context::queue_exit()` first drains
-the completions the kernel has already posted, then closes the ring, and only
-then aborts and delivers the remaining inflight and shared-queued I/O with
-`-ECANCELED`; with no stop token racing, each aborted completion is delivered
-as `set_value(operation_canceled)`. Closing the ring first guarantees that the
-kernel no longer accesses user buffers when a receiver runs. The cost is that
-a completion not yet posted at that point is reported as
-`operation_canceled` rather than as its real result. On BSD,
+that was published. On Linux, explicit teardown, shared shutdown and fatal exits
+use the same `finish()` path. It marks the worker finishing, collects ready
+completions and closes the ring if any requests remain in flight. Only then
+can an outstanding request receive a synthetic cancellation. A completion
+already collected keeps its real result. A request that never obtained an
+SQE has no kernel lifetime to retire.
+
+On BSD,
 `kqueue_context::queue_exit()` (`src/async_io/bsd/kqueue_context.cpp`) keeps
 the original order — guarded by a not-already-finished precondition, it marks
 finishing, aborts inflight I/O, drains local CPU tasks, and consumes I/O tasks
@@ -548,16 +548,13 @@ run-loop errors, which route through the `finish_drain` phase (drain → abort �
 deliver) instead of exiting the loop directly.
 
 Both `queue_exit()` implementations complete a pending Phase 2 first, so an
-unclean teardown aborts timer waits before its delivery pass. The reordered
-Linux path relies on closing the ring to retire inflight requests. bnio
-submits poll-armed socket and pipe requests without `IOSQE_ASYNC`, for which
-cancellation on ring teardown is synchronous; io-wq-backed work is not used
-and would need its own guarantee. The normal stop path likewise completes
-Phase 2 before draining: each worker drives `complete_stop()` from
-`should_finish()`, `finish()`, `queue_exit()`, or `consume_io_tasks()`.
-`finish()` then drains ready CQEs, aborts the remaining inflight I/O while
-the ring is still open, and the ring is closed when the native context is
-destroyed.
+unclean teardown aborts timer waits before its delivery pass. A graceful native
+`io_uring_context::stop()` waits for submitted requests to finish.
+A shared stop can force the close described above. Closing the ring prevents
+future submission and CQE dispatch from that worker. It is not a general
+kernel completion fence for arbitrary raw SQEs. Follow the
+[buffer lifetime rules](../usage/index.md#buffers-and-dynamic-buffers)
+and use natural completion for work that requires a confirmed kernel result.
 
 Two boundaries keep that statement scoped. First, it covers the teardown
 paths above, not `~io_context()` itself: the destructor publishes the
