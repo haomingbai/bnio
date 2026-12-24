@@ -125,11 +125,14 @@ struct teardown_owner {
 // Before the fix the inflight read was aborted (and its receiver executed)
 // while the ring was still open, so the kernel could still access the buffer
 // the receiver was about to release.
-void check_ring_closed_before_cancel(bool shared_stop) {
+void check_ring_closed_before_cancel(bool shared_stop, bool sqpoll = false) {
   auto owner = std::make_unique<teardown_owner>();
   owner->global_tasks = std::make_unique<io_uring_task_queue_state>();
   owner->context = std::make_unique<io_uring_context>();
-  if (!queue_init_shared_or_skip(*owner->context, *owner->global_tasks)) {
+  io_uring_context_options options;
+  options.enable_sqpoll = sqpoll;
+  if (!queue_init_shared_or_skip(*owner->context, *owner->global_tasks,
+                                 options)) {
     GTEST_SKIP() << "io_uring is unavailable";
   }
 
@@ -231,6 +234,10 @@ TEST(IoUringTeardownOrderTest, queue_exit_closes_ring_before_cancel_delivery) {
 
 TEST(IoUringTeardownOrderTest, shared_stop_closes_ring_before_cancel_delivery) {
   check_ring_closed_before_cancel(true);
+}
+
+TEST(IoUringTeardownOrderTest, sqpoll_retires_pending_read_before_callback) {
+  check_ring_closed_before_cancel(true, true);
 }
 
 }  // namespace
