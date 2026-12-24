@@ -1,5 +1,6 @@
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <poll.h>
 #include <unistd.h>
 
 #include <array>
@@ -60,13 +61,25 @@ struct abort_observer_receiver {
   io_uring_context* context = nullptr;
   bool* delivered = nullptr;
   bool* ring_open_at_delivery = nullptr;
+  int* read_end = nullptr;
+  int write_end = -1;
   delivery_kind* kind = nullptr;
   std::error_code* error = nullptr;
 
-  void set_value(std::error_code ec, int /*result*/,
-                 unsigned /*flags*/) noexcept {
+  void observe() noexcept {
     *delivered = true;
     *ring_open_at_delivery = context->is_open();
+    // Drop the last application reference as a cancellation handler may.
+    // An inflight kernel read would still keep the pipe reader alive.
+    ASSERT_EQ(::close(std::exchange(*read_end, -1)), 0);
+    pollfd writer{write_end, 0, 0};
+    ASSERT_EQ(::poll(&writer, 1, 0), 1);
+    EXPECT_NE(writer.revents & POLLERR, 0);
+  }
+
+  void set_value(std::error_code ec, int /*result*/,
+                 unsigned /*flags*/) noexcept {
+    observe();
     if (ec) {
       *kind = delivery_kind::error;
       *error = ec;
@@ -76,8 +89,7 @@ struct abort_observer_receiver {
   }
 
   void set_stopped() noexcept {
-    *delivered = true;
-    *ring_open_at_delivery = context->is_open();
+    observe();
     *kind = delivery_kind::stopped;
   }
 };
@@ -141,6 +153,8 @@ void check_ring_closed_before_cancel(bool shared_stop) {
 
   abort_observer_receiver pending_recv;
   pending_recv.context = owner->context.get();
+  pending_recv.read_end = &owner->pending_pipe[0];
+  pending_recv.write_end = owner->pending_pipe[1];
   pending_recv.delivered = &owner->pending_delivered;
   pending_recv.ring_open_at_delivery = &owner->pending_ring_open_at_delivery;
   pending_recv.kind = &owner->pending_kind;
@@ -207,7 +221,7 @@ void check_ring_closed_before_cancel(bool shared_stop) {
 
   (void)::close(owner->trigger_pipe[0]);
   (void)::close(owner->trigger_pipe[1]);
-  (void)::close(owner->pending_pipe[0]);
+  if (owner->pending_pipe[0] >= 0) (void)::close(owner->pending_pipe[0]);
   (void)::close(owner->pending_pipe[1]);
 }
 
