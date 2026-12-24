@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bexec/bexec.hpp>
 #include <concepts>
 #include <system_error>
@@ -62,6 +63,59 @@ TEST(IoContextSchedulerTest,
           scheduler.async_poll(bnio::async_io::descriptor_view{}, POLLIN),
           scheduler.schedule()),
       result{calls});
+  bexec::start(op);
+  EXPECT_EQ(calls, 1u);
+}
+
+TEST(IoContextSchedulerTest, composed_operations_keep_status_only_delivery) {
+  struct result {
+    unsigned& calls;
+    void set_value(std::error_code read, std::size_t bytes_read,
+                   std::error_code write, std::size_t bytes_written,
+                   std::error_code timer, std::error_code dns,
+                   std::size_t count) noexcept {
+      for (auto ec : {read, write, timer, dns}) {
+        EXPECT_EQ(ec, std::errc::operation_canceled);
+      }
+      EXPECT_EQ(bytes_read, 0u);
+      EXPECT_EQ(bytes_written, 0u);
+      EXPECT_EQ(count, 0u);
+      ++calls;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  bnio::io_context ctx;
+  auto scheduler = ctx.get_post_scheduler();
+  bnio::steady_timer timer(ctx);
+  std::array<bnio::ip::endpoint, 1> endpoints{};
+  std::array<char, 8> input{};
+  const std::array<char, 8> output{};
+  const auto fd = bnio::async_io::descriptor_view{};
+  const auto resolve = scheduler.async_resolve(
+      "127.0.0.1", "80", bnio::dns_result_view(endpoints));
+  const auto read = scheduler.async_read(fd, bnio::buffer(input));
+  struct accepts_result {
+    void set_value(std::error_code, std::size_t) noexcept {}
+    void set_stopped() noexcept {}
+  };
+  static_assert(noexcept(bexec::connect(resolve, accepts_result{})));
+  static_assert(noexcept(bexec::connect(read, accepts_result{})));
+  struct throwing_receiver : accepts_result {
+    throwing_receiver(throwing_receiver&&) noexcept(false) {}
+  };
+  static_assert(
+      !noexcept(bexec::connect(read, std::declval<throwing_receiver>())));
+  static_assert(
+      !noexcept(bexec::connect(resolve, std::declval<throwing_receiver>())));
+
+  ctx.stop();
+  unsigned calls = 0;
+  auto work =
+      bexec::when_all(read, scheduler.async_write(fd, bnio::buffer(output)),
+                      timer.async_wait(), resolve, ctx.join());
+  static_assert(std::same_as<bexec::error_types_of_t<decltype(work)>,
+                             bexec::type_list<>>);
+  auto op = bexec::connect(std::move(work), result{calls});
   bexec::start(op);
   EXPECT_EQ(calls, 1u);
 }
