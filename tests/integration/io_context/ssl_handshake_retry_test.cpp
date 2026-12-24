@@ -106,10 +106,8 @@ struct recording_resume_factory {
 };
 
 // Factory whose sender completes asynchronously through the io_context
-// schedule sender. The factory child therefore finishes after start_wait_round
-// returns: the driver wins the epoch CAS, and the child's later completion
-// takes the failed-CAS path and kicks the driver. This is the shape of real
-// user work such as a timer or a remote certificate fetch.
+// schedule sender. The child resumes the idle driver after start_wait_round
+// returns, as it would after a timer or a remote certificate fetch.
 struct async_resume_factory {
   bnio::io_context::post_scheduler scheduler;
   std::shared_ptr<retry_record> record;

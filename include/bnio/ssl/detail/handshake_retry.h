@@ -22,7 +22,7 @@
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
-#include <cstdint>
+#include <cassert>
 #include <optional>
 #include <system_error>
 #include <type_traits>
@@ -59,7 +59,8 @@ class handshake_retry_operation
    * Receiver handed to the factory's sender.
    *
    * get_env forwards the downstream environment so the stop token reaches the
-   * user's work; results are stored in this operation. Accepts only
+   * user's work. Its completion stages either another attempt or a
+   * terminal post. Accepts only
    * set_value(std::error_code) and set_stopped().
    */
   class retry_receiver {
@@ -68,35 +69,38 @@ class handshake_retry_operation
     // operation class is still incomplete.
     using env_type = decltype(bexec::get_env(std::declval<receiver_type&>()));
 
-    retry_receiver(handshake_retry_operation& operation,
-                   std::uint64_t epoch) noexcept
-        : operation_(&operation), epoch_(epoch) {}
+    explicit retry_receiver(handshake_retry_operation& operation) noexcept
+        : operation_(&operation) {}
 
     [[nodiscard]] env_type get_env() const noexcept {
       return bexec::get_env(operation_->receiver_);
     }
 
     void set_value(std::error_code ec) noexcept {
-      operation_->child_value(epoch_, ec);
+      if (!ec) {
+        operation_->kick(driver_action::ssl_attempt);
+        return;
+      }
+      // Returning a pause would expose an internal status or loop forever.
+      operation_->post_complete_value(
+          is_handshake_pause(ec)
+              ? std::make_error_code(std::errc::protocol_error)
+              : ec);
     }
 
-    void set_stopped() noexcept { operation_->child_stopped(epoch_); }
+    void set_stopped() noexcept { operation_->post_complete_stopped(); }
 
    private:
     handshake_retry_operation* operation_;
-    std::uint64_t epoch_;
   };
 
   using retry_operation_type = decltype(bexec::connect(
       std::declval<retry_sender_type>(), std::declval<retry_receiver>()));
 
-  // Factory invocation, sender move, and connect are the only steps that can
-  // throw; take the try/catch route only when one of them can.
-  static constexpr bool retry_nothrow =
-      std::is_nothrow_invocable_v<factory_type&, const std::error_code&> &&
-      std::is_nothrow_move_constructible_v<retry_sender_type> &&
-      noexcept(bexec::connect(std::declval<retry_sender_type>(),
-                              std::declval<retry_receiver>()));
+  // The factory returns by value and connects directly in child storage.
+  static constexpr bool retry_nothrow = noexcept(bexec::connect(
+      std::declval<factory_type&>()(std::declval<const std::error_code&>()),
+      std::declval<retry_receiver>()));
 
   static constexpr bool nothrow_connect =
       base::nothrow_move && std::is_nothrow_move_constructible_v<Factory>;
@@ -139,10 +143,10 @@ class handshake_retry_operation
         kick(driver_action::ssl_attempt);
         return;
       case resume_action::finish:
-        kick(driver_action::finish);
+        this->post_complete_value(bnio::ssl::base::empty_error_code);
         return;
       case resume_action::fail:
-        kick(driver_action::fail);
+        this->post_complete_error(this->pending_error_);
         return;
       case resume_action::pause:
         kick(driver_action::wait);
@@ -169,141 +173,50 @@ class handshake_retry_operation
   }
 
  private:
-  enum class driver_action : int {
-    none = 0,
-    // Run one SSL_do_handshake attempt (and flush its output).
-    ssl_attempt,
-    // Invoke the factory for the last callback-driven pause and start its
-    // wait sender.
-    wait,
-    // Process the result stored by the factory child.
-    child_done,
-    // The pending output flush finished after a successful handshake.
-    finish,
-    // The pending output flush finished after a fatal SSL error.
-    fail,
-    // operation_base staged a terminal completion; submit its post.
-    complete,
-  };
+  enum class driver_action { idle, running, ssl_attempt, wait, complete };
 
-  /**
-   * Publishes one action and makes sure a driver processes it.
-   *
-   * A re-entrant call finds the driver token held and returns; the active
-   * driver picks the action up. The seq_cst exchanges prevent a lost wakeup.
-   */
+  // One child is outstanding at a time. Its only completion either takes
+  // the idle driver or publishes the next action for the active driver.
+  // In particular, an inline callback cannot replace its own child during
+  // start(). A failed release means there is already another action to run.
   void kick(driver_action action) noexcept {
-    pending_.store(action, std::memory_order_seq_cst);
-    drive();
-  }
-
-  /**
-   * Single-winner driver loop.
-   *
-   * Synchronous rounds run iteratively instead of recursing. Terminal
-   * completions are only recorded by their callbacks; driver_action::complete
-   * posts as the last action and returns without touching any member.
-   */
-  void drive() noexcept {
-    if (driver_active_.exchange(true, std::memory_order_seq_cst)) {
+    if (driver_.exchange(action, std::memory_order_acq_rel) !=
+        driver_action::idle) {
       return;
     }
 
     for (;;) {
-      const driver_action action =
-          pending_.exchange(driver_action::none, std::memory_order_seq_cst);
-      switch (action) {
-        case driver_action::none:
-          if (handle_none()) {
-            return;
-          }
-          break;
-        case driver_action::finish:
-          handle_finish();
-          break;
-        case driver_action::fail:
-          handle_fail();
-          break;
-        case driver_action::complete:
-          handle_complete();
-          return;
-        case driver_action::ssl_attempt:
-          handle_attempt();
-          break;
-        case driver_action::wait:
-          handle_wait();
-          break;
-        case driver_action::child_done:
-          handle_child_done();
-          break;
+      if (action == driver_action::complete) {
+        // The receiver can destroy this operation inside the post.
+        this->submit_staged_completion();
+        return;
+      }
+      // No new child can publish until this action starts it.
+      driver_.store(driver_action::running, std::memory_order_relaxed);
+      if (action == driver_action::ssl_attempt) {
+        run_ssl_attempt();
+      } else {
+        assert(action == driver_action::wait);
+        start_wait_round();
+      }
+
+      action = driver_action::running;
+      if (driver_.compare_exchange_strong(action, driver_action::idle,
+                                          std::memory_order_acq_rel,
+                                          std::memory_order_acquire)) {
+        // Do not recheck the slot: another thread can already have deleted it.
+        return;
       }
     }
   }
 
-  /**
-   * Second half of the no-lost-wakeup handoff.
-   *
-   * Releases the token, then re-checks the staged action: either this load sees
-   * a concurrent kick, or the kicker's exchange sees the release. Returns true
-   * when the driver may return.
-   */
-  [[nodiscard]] bool handle_none() noexcept {
-    driver_active_.store(false, std::memory_order_seq_cst);
-    if (pending_.load(std::memory_order_seq_cst) == driver_action::none) {
-      return true;
-    }
-    if (driver_active_.exchange(true, std::memory_order_seq_cst)) {
-      return true;
-    }
-    return false;
-  }
-
-  // Success: the output was flushed; stage the empty error code. The terminal
-  // hook queues `complete`, posted as the driver's last action.
-  void handle_finish() noexcept {
-    this->post_complete_value(bnio::ssl::base::empty_error_code);
-  }
-
-  // Fatal: the alert was flushed; stage the SSL error captured before it.
-  void handle_fail() noexcept {
-    this->post_complete_error(this->pending_error_);
-  }
-
-  // Terminal post last: the schedule post may complete inline and destroy
-  // *this.
-  void handle_complete() noexcept { this->submit_staged_completion(); }
-
-  // The attempt may stage finish/fail/pause, or the terminal hook may queue
-  // `complete`; the next iteration picks it up.
-  void handle_attempt() noexcept { (void)run_ssl_attempt(); }
-
-  void handle_wait() noexcept { (void)start_wait_round(); }
-
-  // A terminal result is left to the next iteration, which posts it;
-  // otherwise the driver runs another SSL attempt.
-  void handle_child_done() noexcept {
-    if (process_child_result()) {
-      return;
-    }
-    pending_.store(driver_action::ssl_attempt, std::memory_order_seq_cst);
-  }
-
-  /**
-   * Performs one SSL handshake attempt.
-   *
-   * A failed attempt computes SSL_get_error() once. Transport pauses go to
-   * operation_base, which drives the flush/read/write step and resumes through
-   * resume(resume_action::handshake); every other result goes to
-   * classify_ssl_result(). Returns true when a terminal completion was staged
-   * (ZERO_RETURN, with no flush).
-   */
-  [[nodiscard]] bool run_ssl_attempt() noexcept {
+  void run_ssl_attempt() noexcept {
     bnio::ssl::base::clear_errors();
     const int result = SSL_do_handshake(native_ssl(*this->stream_));
     if (result == 1) {
       // Success: flush whatever the handshake queued, then finish.
       this->flush_then(resume_action::finish);
-      return false;
+      return;
     }
 
     const int error = SSL_get_error(native_ssl(*this->stream_), result);
@@ -311,170 +224,52 @@ class handshake_retry_operation
       // Transport progress: flush pending output and perform the requested
       // read or write; resume(handshake) then runs another attempt.
       this->handle_ssl_error_value(error, resume_action::handshake);
-      return false;
+      return;
     }
-    return classify_ssl_result(error);
-  }
-
-  /**
-   * Classifies a callback-driven SSL_do_handshake() error.
-   *
-   * Transport pauses were already filtered by run_ssl_attempt(). Returns true
-   * when a terminal completion was staged.
-   */
-  [[nodiscard]] bool classify_ssl_result(int error) noexcept {
     if (const std::optional<handshake_pause_reason> reason =
             lookup_handshake_pause(error)) {
       // A pause is not an error: do not read the OpenSSL error queue.
       last_pause_ = make_handshake_pause_error(*reason);
       this->flush_then(resume_action::pause);
-      return false;
+      return;
     }
 
     if (error == SSL_ERROR_ZERO_RETURN) {
       // Orderly close: terminal, no flush (like a transport EOF).
       this->post_complete_value(
           std::make_error_code(std::errc::connection_reset));
-      return true;
+      return;
     }
 
     // Hard failure: the write BIO may hold a fatal alert (e.g. an ALPN
     // rejection), so flush before reporting the error.
     this->pending_error_ = bnio::ssl::base::last_error();
     this->flush_then(resume_action::fail);
-    return false;
   }
 
-  /**
-   * Invokes the factory for the last callback-driven pause and starts one wait
-   * round.
-   *
-   * Returns true when this function completed the operation; a factory throw
-   * maps to std::errc::protocol_error. The epoch CAS hands the round to either
-   * the driver or the child; the loser processes the stored result.
-   */
-  [[nodiscard]] bool start_wait_round() noexcept {
-    // The epoch handoff lets emplace_from retire the previous child
-    // before invoking the factory for this round.
-    const std::uint64_t child_epoch = epoch_.load(std::memory_order_acquire);
+  void start_wait_round() noexcept {
+    auto connect_child = [this]() noexcept(retry_nothrow) {
+      return bexec::connect(factory_(std::as_const(last_pause_)),
+                            retry_receiver(*this));
+    };
     if constexpr (retry_nothrow) {
-      emplace_wait_child(child_epoch);
+      child_operation_.emplace_from(connect_child);
     } else {
       try {
-        emplace_wait_child(child_epoch);
+        child_operation_.emplace_from(connect_child);
       } catch (...) {
-        // A throwing factory or connect is a contract violation; there is no
-        // other completion channel.
         this->post_complete_value(
             std::make_error_code(std::errc::protocol_error));
-        return true;
+        return;
       }
     }
-
     bexec::start(*child_operation_);
-
-    // Race the child receiver to claim the round; the loser processes the
-    // stored completion.
-    std::uint64_t expected = child_epoch;
-    if (epoch_.compare_exchange_strong(expected, child_epoch + 1,
-                                       std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
-      return false;
-    }
-
-    // The child won (synchronous completion): stage the handoff for this
-    // still-active driver.
-    kick(driver_action::child_done);
-    return false;
-  }
-
-  /**
-   * Invokes the stored factory (by value, as a non-const lvalue) with the
-   * const-lvalue pause code and connects its sender.
-   */
-  void emplace_wait_child(std::uint64_t child_epoch) {
-    child_operation_.emplace_from(
-        // noexcept(retry_nothrow) lets the compiler drop unreachable
-        // exception-cleanup edges.
-        [this, child_epoch]() noexcept(retry_nothrow) {
-          // Non-const factory, const pause code: the value categories the
-          // concept checks.
-          auto sender = factory_(std::as_const(last_pause_));
-          return bexec::connect(std::move(sender),
-                                retry_receiver(*this, child_epoch));
-        });
-  }
-
-  /**
-   * Handles the result stored by the factory child.
-   *
-   * Returns true when the operation completed, false to run another SSL
-   * attempt.
-   */
-  [[nodiscard]] bool process_child_result() noexcept {
-    if (child_stopped_) {
-      this->post_complete_stopped();
-      return true;
-    }
-    if (child_error_) {
-      if (is_handshake_pause(child_error_)) {
-        // A pause from the factory would leak to the public receiver or loop
-        // forever; report a protocol violation instead.
-        this->post_complete_value(
-            std::make_error_code(std::errc::protocol_error));
-      } else {
-        this->post_complete_value(child_error_);
-      }
-      return true;
-    }
-    return false;
-  }
-
-  void child_value(std::uint64_t child_epoch, std::error_code ec) noexcept {
-    child_error_ = ec;
-    child_stopped_ = false;
-    finish_child(child_epoch);
-  }
-
-  void child_stopped(std::uint64_t child_epoch) noexcept {
-    child_stopped_ = true;
-    finish_child(child_epoch);
-  }
-
-  /**
-   * Completes one factory-child round.
-   *
-   * The winner's acq_rel CAS publishes the stored result to the loser's
-   * acquire. A loser never drives the loop while a driver is active: it only
-   * stages child_done.
-   */
-  void finish_child(std::uint64_t child_epoch) noexcept {
-    std::uint64_t expected = child_epoch;
-    if (epoch_.compare_exchange_strong(expected, child_epoch + 1,
-                                       std::memory_order_acq_rel,
-                                       std::memory_order_acquire)) {
-      // The child won: the driver's failed (or yet to run) CAS observes the
-      // stored completion.
-      return;
-    }
-    kick(driver_action::child_done);
   }
 
   handshake_type type_;
   factory_type factory_;
-
-  // Last callback-driven pause code handed to the factory (written before the
-  // flush, read by the child construction only while the driver is active).
   std::error_code last_pause_ = bnio::ssl::base::empty_error_code;
-
-  // Published before the epoch CAS (release) and read by the loser of the
-  // race only (acquire).
-  std::error_code child_error_ = bnio::ssl::base::empty_error_code;
-  bool child_stopped_ = false;
-
-  std::atomic<std::uint64_t> epoch_{0};
-  std::atomic<bool> driver_active_{false};
-  std::atomic<driver_action> pending_{driver_action::none};
+  std::atomic<driver_action> driver_{driver_action::idle};
 
   // Declared last: it owns the factory child operation, which refers back to
   // this operation state.
