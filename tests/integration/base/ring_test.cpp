@@ -1,7 +1,8 @@
+#include <bnio/base/linux/ring.h>
+
 #include <bnio/base/linux/completion_queue_entry.h>
 #include <bnio/base/linux/liburing.h>
 #include <bnio/base/linux/params.h>
-#include <bnio/base/linux/ring.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 #include <gtest/gtest.h>
 
@@ -29,6 +30,19 @@ TEST(RingTest, move_closed_ring) {
   third = std::move(second);
   EXPECT_FALSE(second.is_open());
   EXPECT_FALSE(third.is_open());
+}
+
+TEST(RingTest, enable_disabled_ring_without_single_issuer) {
+  bnio::base::ring ring;
+  EXPECT_EQ(ring.enable(), -EINVAL);
+  constexpr auto disabled = bnio::base::detail::io_uring_setup_r_disabled;
+  if (!disabled) GTEST_SKIP() << "missing R_DISABLED in liburing headers";
+  const int result = ring.queue_init(8, disabled);
+  if (result == -EINVAL || is_unsupported_ring_error(result)) {
+    GTEST_SKIP() << "disabled rings are unavailable";
+  }
+  ASSERT_EQ(result, 0);
+  EXPECT_EQ(ring.enable(), 0);
 }
 
 TEST(RingTest, nop_round_trip) {
