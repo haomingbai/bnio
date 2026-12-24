@@ -24,17 +24,25 @@ struct teardown_trigger_receiver {
   bool* delivered = nullptr;
   std::error_code* error = nullptr;
 
+  bool shared_stop = false;
+
   void set_value(std::error_code ec, int /*result*/,
                  unsigned /*flags*/) noexcept {
     *delivered = true;
     if (error != nullptr) {
       *error = ec;
     }
-    context->queue_exit();
+    if (shared_stop) {
+      context->get_global_state()->life_state.store(
+          static_cast<int>(bnio::async_io::stop_transition::stopping),
+          std::memory_order_release);
+    } else {
+      context->queue_exit();
+    }
   }
 
   void set_stopped() noexcept {
-    *delivered = true;
+    ADD_FAILURE() << "trigger read unexpectedly stopped";
     context->queue_exit();
   }
 };
@@ -46,9 +54,8 @@ enum class delivery_kind {
   stopped,
 };
 
-// Observes the cancellation of the still-inflight read.  The receiver runs
-// synchronously from queue_exit(), so is_open() reports whether the ring had
-// already been closed at delivery time.
+// Observe the ring from inside the cancellation callback, before run()
+// returns and the owner destroys the context.
 struct abort_observer_receiver {
   io_uring_context* context = nullptr;
   bool* delivered = nullptr;
@@ -106,7 +113,7 @@ struct teardown_owner {
 // Before the fix the inflight read was aborted (and its receiver executed)
 // while the ring was still open, so the kernel could still access the buffer
 // the receiver was about to release.
-TEST(IoUringTeardownOrderTest, queue_exit_closes_ring_before_cancel_delivery) {
+void check_ring_closed_before_cancel(bool shared_stop) {
   auto owner = std::make_unique<teardown_owner>();
   owner->global_tasks = std::make_unique<io_uring_task_queue_state>();
   owner->context = std::make_unique<io_uring_context>();
@@ -122,6 +129,7 @@ TEST(IoUringTeardownOrderTest, queue_exit_closes_ring_before_cancel_delivery) {
 
   teardown_trigger_receiver trigger_recv;
   trigger_recv.context = owner->context.get();
+  trigger_recv.shared_stop = shared_stop;
   trigger_recv.delivered = &owner->trigger_delivered;
   trigger_recv.error = &owner->trigger_error;
   owner->trigger_op =
@@ -157,8 +165,8 @@ TEST(IoUringTeardownOrderTest, queue_exit_closes_ring_before_cancel_delivery) {
     state->run_finished.store(true, std::memory_order_release);
   });
 
-  // Bounded wait: the trigger read is immediately ready and queue_exit()
-  // marks the context finished, so a healthy run returns in milliseconds.
+  // The trigger read is immediately ready, so a healthy run returns
+  // in milliseconds for both ways of forcing teardown.
   // On timeout the owner is intentionally leaked: the parked run thread may
   // still reference it, and process exit reaps both.
   constexpr auto kRunBound = std::chrono::seconds(5);
@@ -194,13 +202,21 @@ TEST(IoUringTeardownOrderTest, queue_exit_closes_ring_before_cancel_delivery) {
   // The ordering under test: the ring must already be closed when the
   // cancellation reaches the receiver.
   EXPECT_FALSE(owner->pending_ring_open_at_delivery)
-      << "queue_exit() delivered operation_canceled while the ring was still "
+      << "delivered operation_canceled while the ring was still "
          "open; the kernel could still write through the receiver's buffer";
 
   (void)::close(owner->trigger_pipe[0]);
   (void)::close(owner->trigger_pipe[1]);
   (void)::close(owner->pending_pipe[0]);
   (void)::close(owner->pending_pipe[1]);
+}
+
+TEST(IoUringTeardownOrderTest, queue_exit_closes_ring_before_cancel_delivery) {
+  check_ring_closed_before_cancel(false);
+}
+
+TEST(IoUringTeardownOrderTest, shared_stop_closes_ring_before_cancel_delivery) {
+  check_ring_closed_before_cancel(true);
 }
 
 }  // namespace
