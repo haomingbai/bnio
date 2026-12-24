@@ -242,6 +242,28 @@ TEST(IoContextEagerOptionalTest, stopped_context_cannot_transfer_ready_bytes) {
   }
 }
 
+TEST(IoContextEagerOptionalTest,
+     phase_one_keeps_delivery_queued_without_probing) {
+  bnio::io_context context;
+  auto sockets = make_socketpair();
+  bnio::local::stream_socket left(sockets[0]), right(sockets[1]);
+  ASSERT_EQ(::send(sockets[1], "a", 1, 0), 1);
+  byte_receiver receiver;
+  std::array<char, 1> bytes{'b'};
+  context.request_stop();
+  auto op = bexec::connect(context.get_dispatch_scheduler().async_read_some(
+                               left.view(), bnio::buffer(bytes)),
+                           receiver);
+  bexec::start(op);
+  EXPECT_EQ(receiver.state->signal, signal_kind::none);
+  EXPECT_EQ(bytes[0], 'b');
+  context.stop();
+  EXPECT_EQ(receiver.state->signal, signal_kind::error);
+  EXPECT_EQ(receiver.state->error, std::errc::operation_canceled);
+  EXPECT_EQ(::recv(sockets[0], bytes.data(), bytes.size(), MSG_DONTWAIT), 1);
+  EXPECT_EQ(bytes[0], 'a');
+}
+
 template <bool Eager>
 void recv_ready_success() {
   bnio::io_context context(eager_options<Eager>());

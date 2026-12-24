@@ -40,6 +40,32 @@ struct scheduled_result {
   }
 };
 
+TEST(IoContextSchedulerTest,
+     native_poll_and_schedule_compose_in_an_empty_environment) {
+  struct result {
+    unsigned& calls;
+    void set_value(std::error_code poll, unsigned mask,
+                   std::error_code schedule) noexcept {
+      EXPECT_EQ(poll, std::errc::operation_canceled);
+      EXPECT_EQ(mask, 0u);
+      EXPECT_EQ(schedule, std::errc::operation_canceled);
+      ++calls;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  bnio::io_context ctx;
+  auto scheduler = ctx.get_post_scheduler();
+  ctx.stop();
+  unsigned calls = 0;
+  auto op = bexec::connect(
+      bexec::when_all(
+          scheduler.async_poll(bnio::async_io::descriptor_view{}, POLLIN),
+          scheduler.schedule()),
+      result{calls});
+  bexec::start(op);
+  EXPECT_EQ(calls, 1u);
+}
+
 TEST(IoContextSchedulerTest, deferred_scope_join_observes_scheduler_shutdown) {
   struct result : scheduled_result {
     void set_value() noexcept { ADD_FAILURE() << "shutdown was ignored"; }
