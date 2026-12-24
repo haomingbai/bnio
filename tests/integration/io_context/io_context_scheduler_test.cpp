@@ -209,6 +209,45 @@ TEST(IoContextSchedulerTest, failed_accept_never_adopts_the_error_payload) {
   }
 }
 
+TEST(IoContextSchedulerTest,
+     socket_connect_preserves_borrowed_child_and_destination) {
+  using immediate = decltype(bexec::just(std::error_code{}, std::size_t{}));
+  struct counted_sender : immediate {
+    unsigned& copies;
+    explicit counted_sender(unsigned& count)
+        : immediate(std::make_error_code(std::errc::operation_canceled),
+                    std::size_t{}),
+          copies(count) {}
+    counted_sender(const counted_sender& other)
+        : immediate(other), copies(other.copies) {
+      ++copies;
+    }
+  };
+  struct scheduler {
+    const counted_sender& child;
+    const counted_sender& async_send_to(bnio::async_io::datagram_socket_view,
+                                        bnio::const_buffer,
+                                        const bnio::ip::endpoint& destination,
+                                        int flags) noexcept {
+      EXPECT_EQ(destination.port(), 8123);
+      EXPECT_EQ(flags, 42);
+      return child;
+    }
+  };
+  unsigned copies = 0;
+  counted_sender child(copies);
+  bnio::udp::socket socket;
+  auto endpoint = bnio::ip::endpoint::loopback_v4(8123);
+  std::array<char, 1> bytes{};
+  auto sender = socket.async_send_to(scheduler{child}, bytes, endpoint, 42);
+  endpoint.reset();
+  unsigned calls = 0;
+  auto op = bexec::connect(std::move(sender), cancelled_socket_result{calls});
+  bexec::start(op);
+  EXPECT_EQ(calls, 1u);
+  EXPECT_EQ(copies, 0u);
+}
+
 TEST(IoContextSchedulerTest, external_socket_factory_can_throw_during_connect) {
   struct throwing_scheduler {
     unsigned& calls;
