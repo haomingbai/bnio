@@ -40,6 +40,32 @@ TEST(KqueueOperationTraitsTest, only_a_running_unbounded_wait_retries_eintr) {
   EXPECT_FALSE(retry_interrupted_wait(&remaining, true));
 }
 
+TEST(KqueueOperationTraitsTest, last_awake_worker_hands_off_timer_checks) {
+  using namespace bnio::async_io::bsd_native;
+  kqueue_task_queue_state tasks;
+  kqueue_local_task_queue_state peer;
+  ASSERT_EQ(tasks.wake_channel_.open(), 0);
+  ASSERT_EQ(peer.wake_channel_.open(), 0);
+  kqueue_link_local_state(tasks.workers, &peer);
+  pollfd wake{peer.wake_channel_.read_fd(), POLLIN, 0};
+  tasks.timeout_heap = &tasks;
+
+  // Leaving the group while another worker sleeps is independent of
+  // group shutdown. Only the last awake worker owes a directed wake.
+  for (unsigned others : {1u, 0u}) {
+    tasks.awake_workers = others;
+    kqueue_context worker;
+    worker.set_global_state(&tasks);
+    ASSERT_EQ(worker.queue_init(), 0);
+    ASSERT_EQ(worker.stop(), 0);
+    worker.run();
+    EXPECT_EQ(worker.enter_run_error(), 0);
+    EXPECT_EQ(tasks.awake_workers.load(), others);
+    EXPECT_EQ(::poll(&wake, 1, 0), others == 0 ? 1 : 0);
+  }
+  kqueue_unlink_local_state(tasks.workers, &peer);
+}
+
 TEST(KqueueOperationTraitsTest, early_standalone_stop_leaves_a_readable_pipe) {
   kqueue_context worker;
   ASSERT_EQ(worker.queue_init(), 0);
