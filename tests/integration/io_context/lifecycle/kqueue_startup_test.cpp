@@ -57,6 +57,8 @@ struct startup_failure {
   std::uintptr_t ident = 0;
 };
 
+thread_local bnio::io_context* fail_wait = nullptr;
+thread_local int wait_calls = 0;
 thread_local startup_failure* fault = nullptr;
 
 }  // namespace
@@ -77,6 +79,12 @@ extern "C" int __real_kevent(int, const struct kevent*, int, struct kevent*,
 extern "C" int __wrap_kevent(int fd, const struct kevent* changes, int count,
                              struct kevent* events, int capacity,
                              const timespec* timeout) {
+  if (fail_wait && !count && !timeout) {
+    // Give an implementation that retries a fatal wait one way out.
+    if (++wait_calls > 1) fail_wait->request_stop();
+    errno = EIO;
+    return -1;
+  }
   if (fault && fault->registration && count == 1 &&
       changes->filter == fault->filter && (changes->flags & EV_ADD) &&
       --fault->registration == 0) {
@@ -89,6 +97,18 @@ extern "C" int __wrap_kevent(int fd, const struct kevent* changes, int count,
 }
 
 namespace {
+
+TEST(KqueueStartupTest, fatal_wait_error_reaches_run_without_stopping_group) {
+  bnio::io_context ctx;
+  fail_wait = &ctx;
+  wait_calls = 0;
+  const auto result = ctx.run();
+  fail_wait = nullptr;
+  EXPECT_EQ(result, std::errc::io_error);
+  EXPECT_EQ(wait_calls, 1);
+  EXPECT_FALSE(ctx.is_stopped());
+  ctx.stop();
+}
 
 void check_private_open(bool stop_during_open) {
   bnio::io_context ctx;

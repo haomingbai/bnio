@@ -14,6 +14,8 @@ using bnio::async_io::linux_native::io_uring_io_operation_base;
 // data SQE, leaving the worker's startup polls alone.
 struct submit_script {
   bool active = false;
+  int bypass = 0;
+  bool sqpoll_zero = false;
   int calls = 0;
   bool short_first = false;
   int failure = -EIO;
@@ -26,7 +28,16 @@ submit_script script;
 extern "C" int __real_io_uring_submit(io_uring*);
 extern "C" int __wrap_io_uring_submit(io_uring* ring) {
   if (!script.active) return __real_io_uring_submit(ring);
+  if (script.bypass > 0) {
+    --script.bypass;
+    return __real_io_uring_submit(ring);
+  }
   ++script.calls;
+  if (script.sqpoll_zero) {
+    EXPECT_NE(ring->flags & IORING_SETUP_SQPOLL, 0u);
+    const int result = __real_io_uring_submit(ring);
+    return result < 0 ? result : 0;
+  }
   if (script.short_first && script.calls == 1) {
     // Publish just the first request. The rest still belong to this same SQ.
     auto& sq = ring->sq;
@@ -127,6 +138,33 @@ class IoUringSubmitTest : public testing::Test {
   io_uring_task_queue_state tasks;
   io_uring_context worker;
 };
+
+TEST_F(IoUringSubmitTest, failed_wake_rearm_never_prepares_a_second_poll) {
+  if (!queue_init_shared_or_skip(worker, tasks)) GTEST_SKIP();
+  ASSERT_EQ(tasks.wake_channel_.wake(), 0);
+  script.active = true;
+  script.bypass = 2;  // Both startup polls must succeed.
+  script.failures = 2;
+  worker.run();
+  EXPECT_EQ(worker.enter_run_error(), 0);
+  EXPECT_EQ(script.calls, 1);
+  EXPECT_FALSE(tasks.closing_requested());
+}
+
+TEST_F(IoUringSubmitTest, sqpoll_zero_after_publication_is_not_a_failed_poll) {
+  io_uring_context_options options;
+  options.enable_sqpoll = true;
+  if (!queue_init_shared_or_skip(worker, tasks, options)) GTEST_SKIP();
+  script.active = script.sqpoll_zero = true;
+  ops[0].worker = &worker;
+  ops[0].pending = &pending;
+  pending = 1;
+  tasks.push_io(ops[0]);
+  worker.run();
+  EXPECT_EQ(worker.enter_run_error(), 0);
+  ops[0].expect_delivery(0);
+  EXPECT_EQ(ops[0].prepared, 1);
+}
 
 TEST_F(IoUringSubmitTest, fatal_error_covers_prepared_and_sq_full_remainder) {
   if (!run(3, 2)) GTEST_SKIP() << "io_uring unavailable";
