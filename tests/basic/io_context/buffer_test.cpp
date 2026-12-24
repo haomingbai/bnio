@@ -5,7 +5,9 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -310,6 +312,22 @@ TEST(BufferTest, dynamic_byte_vector_buffer_multiple_prepare_without_commit) {
   EXPECT_EQ(dyn_buf.size(), 12);
   EXPECT_EQ(vec.size(), 12);
   EXPECT_EQ(vec[8], std::byte{99});
+}
+
+TEST(BufferTest, oversized_prepare_preserves_the_previous_region) {
+  auto check = [](auto storage) {
+    auto buffer = bnio::dynamic_buffer(storage);
+    (void)buffer.prepare(3);
+    const auto original = storage;
+    ASSERT_THROW((void)buffer.prepare(std::numeric_limits<std::size_t>::max()),
+                 std::length_error);
+    EXPECT_EQ(storage, original);
+    buffer.commit(1);
+    EXPECT_EQ(storage.size(), 2u);
+    EXPECT_EQ(storage.front(), original.front());
+  };
+  check(std::string("x"));
+  check(std::vector<std::byte>{std::byte{1}});
 }
 
 TEST(BufferTest, dynamic_byte_vector_buffer_max_size) {
