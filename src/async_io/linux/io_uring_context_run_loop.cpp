@@ -139,7 +139,8 @@ int io_uring_context::stop() noexcept {
     return 0;
   }
 
-  return signal_eventfd();
+  // Before binding there can be no waiter. A later run observes finishing.
+  return global_state_ ? signal_eventfd() : 0;
 }
 
 bool io_uring_context::is_in_context() const noexcept {

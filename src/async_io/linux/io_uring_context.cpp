@@ -124,8 +124,11 @@ void io_uring_context::queue_exit() noexcept {
 
   // Only an unclean teardown (never run, fatal error, forced close) still owes
   // terminal calls; a finished context must not touch sibling workers' queues.
-  const bool unclean = run_state_.state.load(std::memory_order_acquire) !=
-                       context_state::finished;
+  // A ring can be opened before binding a group. No work may be
+  // published until binding, so there is nothing to fetch in that case.
+  const bool unclean = global_state_ != nullptr &&
+                       run_state_.state.load(std::memory_order_acquire) !=
+                           context_state::finished;
 
   if (unclean) {
     // Mark finishing (not finished) so the delivery observes a coherent
@@ -146,8 +149,8 @@ void io_uring_context::queue_exit() noexcept {
 
   if (unclean) {
     abort_and_deliver_completions();
-    run_state_.state.store(context_state::finished, std::memory_order_release);
   }
+  run_state_.state.store(context_state::finished, std::memory_order_release);
 
   poll_state_.eventfd_poll_pending = false;
   poll_state_.local_eventfd_poll_pending = false;
