@@ -25,10 +25,12 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
+#include <array>
 #include <atomic>
 #include <bexec/just.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/sender.hpp>
+#include <bexec/when_all.hpp>
 #include <cstddef>
 #include <cstdlib>
 #include <new>
@@ -332,6 +334,50 @@ TEST(SslHandshakeRetryNoHeapTest, allocation_probe_counts_allocations) {
   const std::size_t measured = probe.end();
   EXPECT_EQ(measured, 1u) << "the allocation probe failed to observe a single "
                              "allocation; the no-heap assertion would be void";
+}
+
+TEST(SslHandshakeRetryNoHeapTest, socket_and_tls_group_uses_inline_storage) {
+  bnio::io_context context;
+  auto scheduler = context.get_post_scheduler();
+  context.stop();
+  bnio::ssl::context ssl_context(bnio::ssl::context_method::tls_client);
+  ASSERT_TRUE(ssl_context.valid());
+  stream_type source{bnio::tcp_socket{}, ssl_context};
+  stream_type owner{std::move(source)};
+  ASSERT_TRUE(owner.valid());
+  (void)bnio::ssl::make_no_ssl_error();
+  bnio::tcp_socket socket;
+  bnio::tcp_acceptor listener;
+  std::array<char, 8> input{};
+  const std::array<char, 8> output{};
+  struct receiver {
+    unsigned& deliveries;
+    void set_value(std::error_code read, std::size_t bytes_read,
+                   std::error_code write, std::size_t bytes_written,
+                   std::error_code accept, bnio::tcp_socket peer,
+                   std::error_code handshake) noexcept {
+      if (read == std::errc::operation_canceled && bytes_read == 0 &&
+          write == bnio::ssl::make_no_ssl_error() && bytes_written == 0 &&
+          accept == std::errc::operation_canceled && !peer.is_open() &&
+          handshake == bnio::ssl::make_no_ssl_error())
+        ++deliveries;
+    }
+    void set_stopped() noexcept {}
+  };
+  unsigned deliveries = 0;
+  allocation_probe probe;
+  probe.begin();
+  {
+    auto group = bexec::when_all(
+        socket.async_read(scheduler, input),
+        source.async_write(scheduler, output), listener.async_accept(scheduler),
+        source.async_handshake(scheduler, bnio::ssl::handshake_type::client));
+    auto operation = bexec::connect(std::move(group), receiver{deliveries});
+    bexec::start(operation);
+  }
+  const auto allocations = probe.end();
+  EXPECT_EQ(deliveries, 1u);
+  EXPECT_EQ(allocations, 0u);
 }
 
 TEST(SslHandshakeRetryNoHeapTest,
