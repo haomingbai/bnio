@@ -532,11 +532,12 @@ need to unbind workers.
 `queue_exit()` no longer discards pending work on either platform. It marks
 the context finishing and delivers a terminal completion for every operation
 that was published. On Linux, explicit teardown, shared shutdown and fatal exits
-use the same `finish()` path. It marks the worker finishing, collects ready
-completions and closes the ring if any requests remain in flight. Only then
-can an outstanding request receive a synthetic cancellation. A completion
-already collected keeps its real result. A request that never obtained an
-SQE has no kernel lifetime to retire.
+use the same `finish()` path. The worker marks itself finishing and collects
+ready completions. For outstanding requests it attempts kernel cancellation,
+collects the corresponding CQEs and closes the ring before delivering
+cancellation callbacks. An operation that finished concurrently keeps its
+actual result. An operation that never obtained an SQE needs no kernel
+cancellation. A request that is already running may delay shutdown.
 
 On BSD,
 `kqueue_context::queue_exit()` (`src/async_io/bsd/kqueue_context.cpp`) keeps
@@ -553,9 +554,11 @@ deliver) instead of exiting the loop directly.
 Both `queue_exit()` implementations complete a pending Phase 2 first, so an
 unclean teardown aborts timer waits before its delivery pass. A graceful native
 `io_uring_context::stop()` waits for submitted requests to finish.
-A shared stop can force the close described above. Closing the ring prevents
-future submission and CQE dispatch from that worker. It is not a general
-kernel completion fence for arbitrary raw SQEs. Follow the
+A shared stop can force the close described above. A fatal submit error
+precludes further SQ submissions, including cancel SQEs. If cancellation
+or CQE collection fails, the worker closes the ring and supplies a terminal
+result for each unresolved request. A fallback result cannot certify that
+the kernel has released every reference. Follow the
 [buffer lifetime rules](../usage/index.md#buffers-and-dynamic-buffers)
 and use natural completion for work that requires a confirmed kernel result.
 
@@ -706,8 +709,8 @@ succeed after the worker observed stop. Skipping registration also
 prevents an error on a closing queue from replacing cancellation.
 
 **Follow-up I/O during teardown.** On an unclean `queue_exit()`, Linux
-collects available completions and closes the ring before cancelling the
-remaining requests. Kqueue aborts its registrations while the queue is
+collects available completions, attempts cancellation and closes the ring
+before delivering the remaining callbacks. Kqueue aborts its registrations while the queue is
 still open. On both backends a receiver can publish follow-up I/O. The
 worker cancels that queued work and delivers the completions until a
 full pass finds no more work. The `finish_no_new_io_after_stop` regression

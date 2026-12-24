@@ -289,11 +289,24 @@ drains its queues run for real, so on kqueue too the drained operations
 are routed through the stop channel instead of being registered. See
 [`lifecycle.md`](../lifecycle.md) for the full teardown rules.
 
-On forced exit, including an unclean `queue_exit()`, the worker collects
-posted completions and closes the ring before delivering cancellations
-for remaining inflight requests. Each aborted operation's `execute()` delivers
-`set_stopped()` for a cancelled token or `set_value(operation_canceled, ...)`
-otherwise. Explicit teardown leaves the shared state bound.
+On forced exit, including an unclean `queue_exit()`, `retire_ring()`
+first collects ready CQEs. For pending work it uses synchronous cancel
+registration when available. Registration leaves the submission queue
+untouched, so even a failed submit cannot replay user requests. After a
+fatal loop error the worker makes no further SQ submissions.
+
+With SQPOLL the worker normally queues cancellations behind the original
+requests. On a working ring this path also handles older kernels and
+requests that remain after synchronous cancellation. One cancellation
+at a time uses a null tag. The worker waits for both the acknowledgement
+and the original request's CQE. Other completions retain their results.
+
+The worker closes the ring before delivering these cancellations. If
+the ring cannot complete cancellation, it applies the fallback rules
+above to unresolved requests. Each aborted operation's `execute()`
+delivers `set_stopped()` for a cancelled token or
+`set_value(operation_canceled, ...)` otherwise. Explicit teardown leaves
+the shared state bound.
 
 ### `io_uring_context_options`
 

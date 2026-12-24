@@ -647,12 +647,17 @@ CQE after `close()`; the receiver may run after the descriptor is gone, and the
 result is whatever the kernel reports. Keep the operation state and every
 buffer it references alive until that completion runs.
 
-If the context is stopped while the operation is still in flight, the
-cancellation path takes over. The cancellation callback can run before
-native queue teardown finishes. Keep the buffer through `join()` or until
-the owning worker and all callbacks that use it have finished. A concurrent
-drainer may still own callbacks after the workers exit. Neither `stop()`
-nor `request_stop()` waits for all of this work.
+On a forced io_uring shutdown the worker tries to cancel pending requests
+and collect their completions before closing the ring. It delivers those
+cancellations after close. Keep the buffer alive through `join()` and
+the last callback that uses it. A concurrent drainer may still own
+callbacks after the workers exit. Neither `stop()` nor `request_stop()`
+waits for all of this work.
+
+If the ring fails or cancellation is unavailable, a synthetic result
+does not confirm that the kernel released the buffer. For operations
+requiring that guarantee, arrange for normal completion before stopping
+the context.
 
 On kqueue, closing a descriptor removes the kevents registered for it. An
 operation that was waiting on that descriptor may therefore never complete on
