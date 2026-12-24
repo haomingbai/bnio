@@ -56,6 +56,15 @@ When `bnio` is included with `add_subdirectory()` or `FetchContent`, tests,
 examples, and installation rules default to off so they do not modify the
 parent project's build.
 
+### Checking allocations with ThreadSanitizer
+
+`BNIO_ENABLE_TSAN=ON` keeps the allocation probe enabled. With Clang on
+Linux, the probe supplies its own global `new` and `delete` replacements,
+so only its test executable omits the duplicate C++ interceptor archive.
+The core ThreadSanitizer runtime remains linked. Run
+`ctest --test-dir build -R SslHandshakeRetryNoHeapTest` to check the
+positive control, grouped socket and TLS operations, and handshake retries.
+
 ### GoogleTest dependency
 
 GoogleTest is resolved only after `BNIO_BUILD_TESTS` enables the `tests/`
