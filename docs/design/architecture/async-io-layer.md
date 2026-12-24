@@ -156,7 +156,7 @@ prepare in the run-loop-owned retry slot (`pending_io_retry_`), kept outside
 every queue. The next run-loop pass retries that list in the original order
 before popping any queue — no reversal, no re-push. On stop,
 `drain_queued_io()` drains the retry slot together with the two I/O queues.
-`arm_wake_poll()` follows the same rule: a full SQ makes it return `-EAGAIN`
+`arm_wake_polls()` follows the same rule: a full SQ makes it return `-EAGAIN`
 immediately, and the run loop re-enters the ready-tasks phase, which re-arms
 the poll on a later pass.
 
@@ -198,8 +198,9 @@ Wake channels come from two places: a per-worker channel opened by
 `queue_init()` (`local_state()->wake_channel_`) for directed wakeups, and the
 shared channel owned by the task queue state
 (`io_uring_task_queue_state::wake_channel_`). `wake_all_sleeping()` writes once.
-While the context is active, a shared wake CQE drains that counter and
-re-arms the poll. Once `stopping` is published the counter stays readable
+While the context is active, a shared wake CQE drains that counter.
+The worker re-arms the poll before blocking. Once `stopping` is published
+the counter stays readable
 for workers whose SQPOLL thread installs the poll late. The
 [stop broadcast protocol](worker-scheduling.md#51-stop-broadcast-wake_all_sleeping)
 orders the last drain with the terminal publication. Native cross-thread
@@ -273,19 +274,15 @@ right value for the abort channel generally: all three sites —
 `native_io_operation` on both platforms and the kqueue `io_request` — deliver
 it.
 
-Transient `-EAGAIN` from a wake-poll re-arm is not fatal. It means the SQ is
-under pressure (typically SQPOLL, where only the kernel poll thread frees SQ
-slots) and the poll is not armed: the run loop returns to the ready-tasks
-phase instead of blocking, and a later pass re-arms once the kernel consumes
-the queued SQEs. The collect path applies the same policy: a re-arm failure
-while collecting an eventfd CQE is ignored and re-handled by the single
-policy point in `wait_for_io_work()`, so transient pressure never
-half-closes the context.
+An SQ with no free slot delays the next wait until the kernel consumes
+entries. A failed submit after the worker has prepared a wake poll follows
+the [wake-poll retry rules](worker-scheduling.md#91-wake-poll-re-arm-policy-and-the-no-unbounded-block-invariant).
+The worker never prepares a second copy of an unresolved poll.
 
 A teardown guard at the top of `consume_io_tasks()` protects the
 cancellation contract once the context is stopping or closing: I/O
 operations consumed from the SQ-full retry slot or either I/O queue are
-then routed straight through `drain_io_list_complete_stopped()` instead of
+then cancelled through `drain_queued_io()` instead of
 being prepared and submitted — with the ring going away, a submit failure
 such as `EBADFD` would surface as a generic error where the contract
 requires the stop channel, and the guard also implements the
@@ -418,6 +415,7 @@ public:
 
     void run() noexcept;
     [[nodiscard]] int enter_run_error() const noexcept;
+    [[nodiscard]] int run_error() const noexcept;
     int stop() noexcept;
     [[nodiscard]] bool is_in_context() const noexcept;
 };
@@ -430,7 +428,10 @@ also open its wake channel before `run()` and observe the
 [shared state lifetime](../lifecycle.md#native-shared-state-lifetime).
 On entry the worker checks every required registration.
 A failed registration triggers a drain before `run()` returns. Read
-`enter_run_error()` afterwards to obtain the negative errno.
+`enter_run_error()` afterwards to obtain the negative errno. Both native
+backends also provide `run_error()`, which includes fatal errors during
+the loop. A failed `kevent()` wait other than `EINTR` ends the worker
+through the finish drain. An empty event batch is still a normal return.
 
 A standalone context has no shared state at `run()` entry. It makes one
 extra registration for `(wakeup_ident, EVFILT_USER)` with `EV_CLEAR`

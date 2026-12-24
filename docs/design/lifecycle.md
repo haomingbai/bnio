@@ -736,6 +736,20 @@ An unsuccessful BSD shared pipe open persists for the lifetime of the
 context. Replacing that pipe in `run()` would race the lock-free stop
 writer. Stop and join the affected context before replacing it.
 
+### Runtime worker failures
+
+Once startup succeeds, a fatal native wait, wake re-arm or SQ submission
+failure also ends the affected worker through its completion drain.
+`io_context::run()` reports the generic-category error. This leaves the
+group available to sibling workers and subsequent calls to `run()`.
+Per-operation errors still travel through the operation's receiver.
+Native callers can distinguish startup errors with `enter_run_error()`
+and inspect either kind with `run_error()` after the loop returns.
+
+The last awake worker on either backend hands off a possible earlier
+deadline to a sleeper before leaving an active timer service. See
+[timer wakeups](architecture/worker-scheduling.md#52-timer-wakeups-wake_one_if_all_workers_sleeping).
+
 ### Native context single-owner guarantee
 
 `io_uring_context` and `kqueue_context` are **single-owner, non-reentrant**

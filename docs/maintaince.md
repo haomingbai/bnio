@@ -39,8 +39,9 @@
   an unbounded `io_uring_enter` without a submitted eventfd poll or inflight
   operations that will wake it during graceful stop. Under SQPOLL, keep the
   final shared wake readable until destruction because registration can lag
-  submission. Wake-poll re-arms classify `-EAGAIN` as
-  transient (retry, never block) and any other failure as fatal (finish drain).
+  submission. A full SQ delays re-arming until the next pass. After a
+  wake poll has been prepared, retry only the original SQ and route a
+  persistent submit failure through the finish drain.
 - Base-layer zero-logic transparency audits continue to pass: `bnio::base`
   remains a pure liburing/kqueue wrapper with no scheduling or error policy —
   the run-loop guarantees above are implemented entirely in the async_io layer.

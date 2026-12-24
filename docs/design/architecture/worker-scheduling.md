@@ -352,7 +352,7 @@ state check **and the read**. This gives two possible orders.
 Checking before taking the lock would leave a gap between the check and
 the read. While holding it the reader only inspects `life_state`. Calling
 `should_finish()` here could drive Phase 2 and try to take the same lock
-again. At `none` and `aborting`, re-arming happens after unlocking.
+again. The worker checks for a missing poll before the next wait.
 Directed wake handling and `request_stop()` take no additional locks.
 
 ### 5.2 Timer wakeups: `wake_one_if_all_workers_sleeping()`
@@ -364,8 +364,9 @@ worker when **every** worker is already blocked (their armed timeouts would
 fire too late). An awake worker is responsible for checking the heap before
 it sleeps.
 
-A Linux worker counts as awake while setting up its wake polls. If that
-setup fails or a later ring error ends the loop, the worker may leave
+A Linux worker counts as awake while setting up its wake polls. A kqueue
+worker starts counting after successful registration. If Linux setup fails
+or either backend encounters a fatal loop error, the worker may leave
 without arming the new deadline. After its final drain,
 `leave_awake_worker()` decrements the count. On the transition to zero
 with an active timer service, it wakes one sleeper under `submit_lock`.
@@ -505,31 +506,21 @@ and the rules for delivering queued and inflight work.
 
 ### 9.1 Wake-poll re-arm policy and the no-unbounded-block invariant
 
-`arm_wake_poll(fd, user_data, pending_flag)` returns 1 for a submitted or
-already pending poll, 0 when native stop prevents submission, and a negative
-errno on failure. A pending poll may still be in the submission queue.
-`enter_run()` submits both polls. CQE collection normally re-arms each poll
-after draining its channel, except for the terminal shared wake described
-in §5.1. The worker checks both submissions again before blocking.
+`arm_wake_polls()` installs both wake sources at startup and checks them
+again immediately before a blocking wait. Startup failures return to the
+caller after the finish drain. A wake CQE clears the pending flag and
+drains its channel subject to §5.1. The awake worker checks its queues
+directly. Further writes stay readable for the next poll.
 
-There is no inline retry anywhere: `arm_wake_poll()` returns as soon as
-submission fails. Every failure in the wait path is classified at the single
-policy point in `wait_for_io_work()` (a re-arm failure while collecting an
-eventfd CQE is deliberately not terminal there — it is re-handled by that same
-point, so transient pressure never half-closes the context):
+Before waiting, a full SQ sends the worker back to the ready phase. No
+poll has been prepared yet. Once prepared, a poll follows the same
+bounded submission rules as data SQEs. A stalled or fatal submit ends
+the worker through the finish drain. A nonnegative SQPOLL return covers
+publication even if the kernel has already consumed the entry and the
+count is zero.
 
-- `-EAGAIN` is transient SQ pressure (typically SQPOLL, where only the kernel
-  poll thread frees SQ slots): the poll is not armed, so the worker never
-  blocks — it returns to the ready-tasks phase and a later pass re-arms
-  successfully.
-- Any other negative return is a fatal re-arm failure (e.g. a closed wake
-  channel) and routes through the finish drain, which aborts and delivers
-  every operation before the loop exits.
-- A `0` (poll skipped because the context is stopping) permits blocking only
-  under graceful-stop semantics — inflight kernel operations whose CQEs will
-  wake the worker, or a bounded timeout. `should_finish()` is re-evaluated
-  after the re-arms so a completion racing the stop transition can never leave
-  the worker parked without a wake source.
+When native stop prevents arming a poll, the worker rechecks
+`should_finish()`. Graceful stop can still wait on inflight completions.
 
 On Linux, an unbounded `io_uring_enter` wait needs a submitted wake poll
 whose notification remains observable or an inflight operation that can
