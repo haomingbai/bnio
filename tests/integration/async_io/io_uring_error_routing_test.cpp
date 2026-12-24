@@ -139,7 +139,7 @@ TEST(IoUringErrorRoutingTest,
      global_wake_channel_close_in_context_strands_inflight_io) {
   io_uring_task_queue_state global_tasks;
   // Operation storage is declared before the context so the operations
-  // outlive ~io_uring_context(): its queue_exit()->abort_inflight_io()
+  // outlive ~io_uring_context(): its queue_exit() drain
   // must never touch freed operations.
   std::unique_ptr<io_uring_poll_sender_operation<terminal_poll_receiver>>
       poll_op;
@@ -402,7 +402,7 @@ TEST(IoUringErrorRoutingTest, run_reports_native_enter_failure) {
   // fd, so after closing the probe every descriptor below it is in use.
   const int probe = ::dup(0);
   ASSERT_GE(probe, 0);
-  const int descriptor_ceiling = probe;
+  const auto descriptor_ceiling = static_cast<rlim_t>(probe);
   ASSERT_EQ(::close(probe), 0);
 
   rlimit saved{};

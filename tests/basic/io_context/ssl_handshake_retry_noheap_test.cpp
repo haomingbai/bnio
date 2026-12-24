@@ -326,8 +326,9 @@ namespace {
 TEST(SslHandshakeRetryNoHeapTest, allocation_probe_counts_allocations) {
   allocation_probe probe;
   probe.begin();
-  auto* pointer = new int(7);
-  delete pointer;
+  // A new-expression may elide a replaceable allocation even when our
+  // replacement increments a counter. Exercise the function directly.
+  ::operator delete(::operator new(sizeof(int)));
   const std::size_t measured = probe.end();
   EXPECT_EQ(measured, 1u) << "the allocation probe failed to observe a single "
                              "allocation; the no-heap assertion would be void";
