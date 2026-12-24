@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <openssl/err.h>
 
+#include <latch>
 #include <thread>
 
 #include "../../support/io_context/ssl_test_support.h"
@@ -68,11 +69,11 @@ TEST(SslErrorQueueHygieneTest,
 // produced two different error codes depending on thread-local history.
 TEST(SslErrorQueueHygieneTest,
      same_ssl_failure_reports_same_ec_on_fresh_threads) {
-  auto run_failure = [](bool seed, std::error_code* out) {
+  std::latch started(2);
+  auto run_failure = [&](bool seed, std::error_code* out) {
     bnio::io_context context;
-    if (!context.is_open()) {
-      return;
-    }
+    started.arrive_and_wait();
+    ASSERT_TRUE(context.is_open());
     auto scheduler = context.get_post_scheduler();
 
     bnio::ssl::context ssl_context(bnio::ssl::context_method::tls_client);
@@ -86,6 +87,8 @@ TEST(SslErrorQueueHygieneTest,
       ERR_clear_error();
     }
 
+    const auto original = ERR_peek_error();
+    ASSERT_EQ(original != 0, seed);
     auto state = std::make_shared<handshake_state>();
     auto sender =
         source.async_handshake(scheduler, bnio::ssl::handshake_type::client);
@@ -93,6 +96,10 @@ TEST(SslErrorQueueHygieneTest,
         bexec::connect(std::move(sender), handshake_receiver{state, &context});
     bexec::start(operation);
     context.run();
+    EXPECT_EQ(state->errors, 1u);
+    EXPECT_EQ(state->values + state->stopped, 0u);
+    EXPECT_EQ(ERR_peek_error(), original);
+    ERR_clear_error();
     *out = state->error;
   };
 
