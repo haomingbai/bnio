@@ -631,10 +631,10 @@ the underlying bytes:
   storage and must keep it valid and unmoved until the completion runs.
 - `bnio::dynamic_string_buffer` and `bnio::dynamic_byte_vector_buffer<A>`
   (created with `bnio::dynamic_buffer(storage)`) reference the caller's
-  `std::string` or `std::vector<std::byte>`; the adapter does not own that
-  storage either. A read operation calls `prepare()` on the adapter and
-  `commit(n)` after a successful step, so the underlying container grows in
-  place and must not be destroyed or replaced while the operation is pending.
+  `std::string` or `std::vector<std::byte>`. Constructing a socket or TLS
+  read sender prepares a 4096-byte region in that container. This sender
+  owns the reservation and is move-only. Keep the container alive and
+  unchanged until the completion or destruction of unstarted work.
   The built-in adapters pass the requested increment to the underlying
   container. A `prepare(n)` beyond its maximum size throws
   `std::length_error` and preserves the previous prepared region.
@@ -642,8 +642,13 @@ the underlying bytes:
 
 `async_read` / `async_write` are read-all / write-all; use
 `async_read_some` / `async_write_some` for a single bounded native attempt.
-The dynamic-buffer `commit()` only runs for an operation that can consume a
-buffer (reads and receive-from); write paths take an immutable view.
+Before delivering a read or receive result, the holder commits the
+reported byte count up to the prepared capacity. An error with partial
+progress keeps those bytes. A stopped completion, an error with zero
+progress, or discarding unstarted work releases the whole reservation.
+Writes borrow an immutable view and never commit. Custom adapters must
+keep their prepared view valid across moves and support nonthrowing
+`commit(n)` for every valid count including zero.
 
 ### Closing sockets, descriptors, and in-flight operations
 

@@ -148,7 +148,7 @@ High-level async runtime, stream owners, and buffer types.
   `async_io/bsd/kqueue_operations/`.
 - `detail/posix/io_context/scheduler_operations.h` — scheduler-level I/O senders.
 - `ssl/detail/common.h` — shared SSL operation helpers.
-- `ssl/detail/buffers.h` — borrow-level buffer adapters for SSL operations.
+- `detail/stop_requested.h` — shared query for receiver cancellation.
 - `ssl/detail/state_machine.h` — shared SSL operation state machine base.
 - `ssl/detail/handshake_concepts.h` — handshake resume-factory concepts.
 - `ssl/detail/handshake_pause_table.h` — mapping from OpenSSL pause returns
@@ -174,8 +174,7 @@ High-level async runtime, stream owners, and buffer types.
   - `basic.h` — `mutable_buffer` and `const_buffer`.
   - `dynamic_string.h` — `dynamic_string_buffer`.
   - `dynamic_byte_vector.h` — `dynamic_byte_vector_buffer`.
-  - `holders.h` — internal operation-lifetime buffer holders (non-owning with
-    respect to caller storage).
+  - `holders.h` — socket and TLS buffer views and dynamic read reservations.
 - `tcp/` — TCP stream owners and layers:
   - `socket.h` — `tcp::socket` class (`tcp_socket` compatibility alias).
   - `acceptor.h` — `tcp::acceptor` class (`tcp_acceptor` compatibility alias).
