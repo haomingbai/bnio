@@ -11,6 +11,12 @@ bnio_add_integration_async_io_test(dns_resolve dns_resolve_test.cpp)
 bnio_add_integration_async_io_test(io_batch_stop io_batch_stop_test.cpp
                                    PROPERTIES TIMEOUT 10)
 if(BNIO_PLATFORM_LINUX)
+  if(NOT BUILD_SHARED_LIBS)
+    bnio_add_integration_async_io_test(io_uring_submit io_uring_submit_test.cpp
+                                       PROPERTIES TIMEOUT 5)
+    target_link_options(bnio_integration_async_io_io_uring_submit_test PRIVATE
+                        "LINKER:--wrap=io_uring_submit")
+  endif()
   bnio_add_integration_async_io_test(io_uring_cqe_dispatch
                                      io_uring_cqe_dispatch_test.cpp
                                      PROPERTIES TIMEOUT 10)
