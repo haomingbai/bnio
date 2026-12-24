@@ -24,6 +24,7 @@
 #include <bexec/sender.hpp>
 #include <cstddef>
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -52,6 +53,7 @@ struct fake_read_sender {
   const char* data = nullptr;
   std::size_t size = 0;
   std::size_t reported_extra = 0;
+  bool throw_on_connect = false;
 
   template <class Receiver>
   struct operation {
@@ -73,6 +75,7 @@ struct fake_read_sender {
 
   template <class Receiver>
   operation<Receiver> connect(Receiver receiver) && {
+    if (throw_on_connect) throw std::runtime_error("read connect");
     return operation<Receiver>{std::move(receiver), buffer, data, size,
                                reported_extra};
   }
@@ -134,6 +137,8 @@ struct sync_transport {
   std::size_t read_calls = 0;
   std::size_t write_calls = 0;
   BIO* fill_read_bio = nullptr;
+  bool throw_on_read_connect = false;
+  bool throw_on_write_factory = false;
 
   sync_transport& lowest_layer() noexcept { return *this; }
   const sync_transport& lowest_layer() const noexcept { return *this; }
@@ -142,11 +147,12 @@ struct sync_transport {
   auto async_read_some(Scheduler&, bnio::mutable_buffer buffer) {
     ++read_calls;
     return fake_read_sender{buffer, inbound.data(), inbound.size(),
-                            read_reported_extra};
+                            read_reported_extra, throw_on_read_connect};
   }
 
   template <class Scheduler>
   auto async_write_some(Scheduler&, bnio::const_buffer buffer, int) {
+    if (throw_on_write_factory) throw std::runtime_error("write factory");
     if (fill_read_bio != nullptr) {
       fill_read_bio_once();
     }
@@ -196,6 +202,79 @@ void run_client_handshake(stream_type& stream, observation& observed) {
       stream.async_handshake(inline_scheduler{}, handshake_type::client);
   auto operation = bexec::connect(std::move(sender), sync_receiver{&observed});
   bexec::start(operation);
+}
+
+TEST(SslHandshakeRetryTransportTest,
+     throwing_transport_connect_finishes_handshake_once) {
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  stream_type stream{sync_transport{}, ssl};
+  ASSERT_TRUE(stream.valid());
+  stream.next_layer().throw_on_read_connect = true;
+  observation observed;
+  run_client_handshake(stream, observed);
+  EXPECT_EQ(stream.next_layer().read_calls, 1u);
+  EXPECT_EQ(observed.errors, 1u);
+  EXPECT_EQ(observed.error, std::errc::protocol_error);
+}
+
+TEST(SslHandshakeRetryTransportTest,
+     throwing_transport_factory_releases_plaintext_window) {
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  stream_type stream{sync_transport{}, ssl};
+  ASSERT_TRUE(stream.valid());
+  SSL_set_connect_state(stream.native_handle().native_handle());
+  stream.next_layer().throw_on_write_factory = true;
+  struct result {
+    unsigned& calls;
+    std::string& input;
+    void set_value(std::error_code ec, std::size_t size) noexcept {
+      EXPECT_EQ(ec, std::errc::protocol_error);
+      EXPECT_EQ(size, 0u);
+      EXPECT_EQ(input, "prefix");
+      ++calls;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  std::string input{"prefix"};
+  unsigned calls = 0;
+  auto sender =
+      stream.async_read(inline_scheduler{}, bnio::dynamic_buffer(input));
+  auto op = bexec::connect(std::move(sender), result{calls, input});
+  bexec::start(op);
+  EXPECT_EQ(calls, 1u);
+}
+
+TEST(SslHandshakeRetryTransportTest,
+     throwing_terminal_schedule_preserves_the_staged_status) {
+  struct scheduler {
+    auto schedule() const -> decltype(bexec::just(std::error_code{})) {
+      throw std::runtime_error("post");
+    }
+  };
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  stream_type source{sync_transport{}, ssl};
+  stream_type owner{std::move(source)};
+  ASSERT_TRUE(owner.valid());
+  observation observed;
+  auto op = bexec::connect(source.async_shutdown(scheduler{}),
+                           sync_receiver{&observed});
+  bexec::start(op);
+  EXPECT_EQ(observed.errors, 1u);
+  EXPECT_EQ(observed.error, bnio::ssl::make_no_ssl_error());
+}
+
+TEST(SslHandshakeRetryTransportTest,
+     excess_transport_write_does_not_consume_the_bio) {
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  stream_type stream{sync_transport{}, ssl};
+  ASSERT_TRUE(stream.valid());
+  stream.next_layer().write_reported_extra = 1;
+  observation observed;
+  run_client_handshake(stream, observed);
+  EXPECT_EQ(observed.error, bnio::ssl::make_no_ssl_error());
+  EXPECT_GT(stream.next_layer().captured.size(), 0u);
+  EXPECT_EQ(BIO_ctrl_pending(stream.native_write_bio()),
+            stream.next_layer().captured.size());
 }
 
 TEST(SslHandshakeRetryTransportTest,
@@ -352,6 +431,9 @@ TEST(SslHandshakeRetryTransportTest,
   EXPECT_EQ(observed.stopped, 0u);
   EXPECT_EQ(observed.error, bnio::ssl::make_no_ssl_error());
   EXPECT_EQ(stream.next_layer().read_calls, 1u);
+  EXPECT_EQ(
+      BIO_ctrl_pending(SSL_get_rbio(stream.native_handle().native_handle())),
+      0u);
 }
 
 }  // namespace
