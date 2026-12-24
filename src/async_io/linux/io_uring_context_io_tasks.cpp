@@ -48,7 +48,7 @@ bool io_uring_context::consume_io_tasks() noexcept {
     return drain_queued_io();
   }
 
-  io_uring_io_operation_base* prepared = nullptr;
+  unsigned prepared = 0;
   io_uring_io_operation_base* remaining = nullptr;
   bool found_work = false;
 
@@ -73,18 +73,19 @@ bool io_uring_context::consume_io_tasks() noexcept {
     return false;
   }
 
-  // Even when stop interrupted collection, submit and track the SQEs we
-  // already prepared. The next pass owns the untouched queues.
-  const int submit_result = submit_and_track_prepared(prepared);
-  if (submit_result < 0) {
-    fail_io_list(prepared, submit_result);
-    if (!is_transient_submit_error(submit_result)) {
-      // Fatal: retrying would busy-spin; fail the remainder likewise.
-      fail_io_list(remaining, submit_result);
+  // Even when stop interrupted collection, resolve all SQEs we prepared.
+  if (prepared != 0) {
+    const int error = submit_prepared(prepared);
+    if (error < 0) {
+      // liburing may already have published the tail. A later submit on this
+      // ring could otherwise replay a request after its terminal delivery.
+      run_state_.state.store(context_state::finishing,
+                             std::memory_order_release);
+      retire_ring(prepared, error);
+      // An unprepared request never participated in a transient failure.
+      complete_io_list(remaining, is_transient_submit_error(error) ? 0 : error);
       return true;
     }
-    // Transient: the remainder never reached an SQE, so it keeps its
-    // retry-slot turn.
   }
   // SQ-full remainder (nullptr when fully consumed): retried first on
   // the next run-loop pass.
@@ -93,8 +94,7 @@ bool io_uring_context::consume_io_tasks() noexcept {
 }
 
 io_uring_io_operation_base* io_uring_context::prepare_io_batch(
-    io_uring_io_operation_base* operations,
-    io_uring_io_operation_base*& prepared) noexcept {
+    io_uring_io_operation_base* operations, unsigned& prepared) noexcept {
   // Prepare into SQEs; on EAGAIN return the rest so the caller submits what
   // is prepared and stashes the remainder. Other prepare errors fail inline.
   while (operations != nullptr) {
@@ -112,50 +112,37 @@ io_uring_io_operation_base* io_uring_context::prepare_io_batch(
       operation->complete_submit_error(prepare_result);
       local_state_.push_cpu(*operation);
     } else {
-      operation->next = prepared;
-      prepared = operation;
+      // Newest first: a short submit accepts the oldest SQEs, leaving
+      // exactly the unconfirmed suffix at the head of this list.
+      add_inflight(*operation);
+      ++prepared;
     }
   }
   return nullptr;
 }
 
-void io_uring_context::track_prepared_batch(
-    io_uring_io_operation_base*& prepared) noexcept {
-  // Register before the next pointers are cleared: an operation holding a
-  // prepared SQE must always be reachable by abort_inflight_io().
-  auto* current = prepared;
-  while (current != nullptr) {
-    auto* next_op = static_cast<io_uring_io_operation_base*>(current->next);
-    add_inflight(*current);
-    current = next_op;
-  }
-  while (prepared != nullptr) {
-    io_uring_io_operation_base* operation = prepared;
-    prepared = static_cast<io_uring_io_operation_base*>(operation->next);
-    operation->next = nullptr;
-  }
-}
-
-int io_uring_context::submit_and_track_prepared(
-    io_uring_io_operation_base* prepared) noexcept {
-  if (prepared == nullptr) {
-    return 0;
-  }
-  // Track before the submit call; a failed submit untracks via fail_io_list().
-  track_prepared_batch(prepared);
-  return submit_ring();
-}
-
-void io_uring_context::fail_io_list(io_uring_io_operation_base* head,
-                                    int result) noexcept {
-  while (head != nullptr) {
-    io_uring_io_operation_base* operation = head;
-    head = static_cast<io_uring_io_operation_base*>(operation->next);
-    operation->next = nullptr;
-    // Undo track_prepared_batch(); a no-op for never-registered operations.
-    remove_inflight(*operation);
-    operation->complete_submit_error(result);
-    local_state_.push_cpu(*operation);
+int io_uring_context::submit_prepared(unsigned& pending) noexcept {
+  bool retried = false;
+  for (;;) {
+    const int result = ring_.submit();
+    if (result >= 0) {
+      const auto accepted = static_cast<unsigned>(result);
+      // SQPOLL consumes asynchronously. Its return count is only a hint.
+      if (accepted >= pending || options_.enable_sqpoll ||
+          (options_.setup_flags & IORING_SETUP_SQPOLL) != 0) {
+        return 0;
+      }
+      if (accepted != 0) {
+        pending -= accepted;
+        retried = false;
+        continue;
+      }
+    }
+    // Retry the existing SQ once per stall. Preparing the operations
+    // again would duplicate SQEs, and waiting could strand the suffix.
+    const int error = result == 0 ? -EAGAIN : result;
+    if (retried || !is_transient_submit_error(error)) return error;
+    retried = true;
   }
 }
 
@@ -234,43 +221,34 @@ void io_uring_context::remove_inflight(
   operation.io_prev = nullptr;
 }
 
-void io_uring_context::abort_inflight_io() noexcept {
-  while (inflight_io_head_ != nullptr) {
-    io_uring_io_operation_base* op = inflight_io_head_;
-    inflight_io_head_ = op->io_next;
-    if (inflight_io_head_ != nullptr) {
-      inflight_io_head_->io_prev = nullptr;
-    }
-    op->io_next = nullptr;
-    op->io_prev = nullptr;
-
-    op->result = -ECANCELED;
-    op->complete_submit_stopped();
-    local_state_.push_cpu(*op);
+void io_uring_context::complete_unfinished_io(io_uring_io_operation_base& op,
+                                              int error) noexcept {
+  if (error) {
+    op.complete_submit_error(error);
+  } else {
+    op.result = -ECANCELED;
+    op.complete_submit_stopped();
   }
-
-  (void)drain_queued_io();
+  local_state_.push_cpu(op);
 }
 
 bool io_uring_context::drain_queued_io() noexcept {
   auto* retry = std::exchange(pending_io_retry_, nullptr);
-  drain_io_list_complete_stopped(retry);
+  complete_io_list(retry);
   auto* local = local_state_.pop_io_all();
-  drain_io_list_complete_stopped(local);
+  complete_io_list(local);
   auto* shared = global_state_->pop_io_all();
-  drain_io_list_complete_stopped(shared);
+  complete_io_list(shared);
   return retry || local || shared;
 }
 
-void io_uring_context::drain_io_list_complete_stopped(
-    io_uring_io_operation_base* head) noexcept {
+void io_uring_context::complete_io_list(io_uring_io_operation_base* head,
+                                        int error) noexcept {
   while (head != nullptr) {
     io_uring_io_operation_base* next =
         static_cast<io_uring_io_operation_base*>(head->next);
     head->next = nullptr;
-    head->result = -ECANCELED;
-    head->complete_submit_stopped();
-    local_state_.push_cpu(*head);
+    complete_unfinished_io(*head, error);
     head = next;
   }
 }

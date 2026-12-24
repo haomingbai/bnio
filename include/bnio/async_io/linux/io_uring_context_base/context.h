@@ -223,29 +223,14 @@ class BNIO_EXPORT io_uring_context {
   /** Cancels queued I/O from all three sources, including the retry slot. */
   [[nodiscard]] bool drain_queued_io() noexcept;
 
-  /** Prepares a list of operations into SQEs, appending successes to
-   *  @p prepared (LIFO) and failing non-EAGAIN prepare errors inline.
-   *
-   *  @return nullptr when fully consumed, else the remainder headed by the
-   *          operation that hit a full SQ (-EAGAIN). */
+  /** Tracks each prepared operation inflight and increments @p prepared.
+   *  Returns the first operation that did not fit the SQ, or nullptr. */
   [[nodiscard]] io_uring_io_operation_base* prepare_io_batch(
-      io_uring_io_operation_base* operations,
-      io_uring_io_operation_base*& prepared) noexcept;
+      io_uring_io_operation_base* operations, unsigned& prepared) noexcept;
 
-  /** Registers every prepared operation in the inflight list and clears its
-   *  next pointer. Must cover every operation holding a prepared SQE,
-   *  including -EAGAIN re-submissions. */
-  void track_prepared_batch(io_uring_io_operation_base*& prepared) noexcept;
-
-  /** Submits the prepared SQEs, which must already be registered inflight: a
-   *  submit failure then fails them through fail_io_list(). Returns 0 without
-   *  a syscall when @p prepared is null. */
-  [[nodiscard]] int submit_and_track_prepared(
-      io_uring_io_operation_base* prepared) noexcept;
-
-  /** Unregisters a list from the inflight list, fails each operation with
-   *  @p result, and pushes it to the local CPU queue. */
-  void fail_io_list(io_uring_io_operation_base* head, int result) noexcept;
+  /** Resolves short submits without re-preparing. On failure @p pending
+   *  counts entries without a confirmed submit. */
+  [[nodiscard]] int submit_prepared(unsigned& pending) noexcept;
 
   /** Adds an I/O operation to the inflight doubly-linked list. */
   void add_inflight(io_uring_io_operation_base& operation) noexcept;
@@ -253,13 +238,17 @@ class BNIO_EXPORT io_uring_context {
   /** Removes an I/O operation from the inflight doubly-linked list. */
   void remove_inflight(io_uring_io_operation_base& operation) noexcept;
 
-  /** Aborts all inflight I/O operations during shutdown. */
-  void abort_inflight_io() noexcept;
+  /** Collects ready CQEs, closes the ring and stages fallback completions
+   *  for any remaining inflight operations. */
+  void retire_ring(unsigned unconfirmed = 0, int error = 0) noexcept;
 
-  /** Completes a linked list of unregistered I/O operations as stopped and
-   *  pushes them to the local CPU queue. */
-  void drain_io_list_complete_stopped(
-      io_uring_io_operation_base* head) noexcept;
+  /** Stages a submission error, or cancellation when @p error is zero. */
+  void complete_unfinished_io(io_uring_io_operation_base& op,
+                              int error) noexcept;
+
+  /** Stages a list of queued operations for completion. */
+  void complete_io_list(io_uring_io_operation_base* head,
+                        int error = 0) noexcept;
 
   /** Moves due passive-timer completions into the local CPU queue. */
   [[nodiscard]] bool consume_timeout_operations() noexcept;
@@ -344,11 +333,6 @@ class BNIO_EXPORT io_uring_context {
    *  Tolerates a broken ring or wake channel: every operation still reaches a
    *  terminal receiver call. */
   void finish() noexcept;
-
-  /** Aborts remaining inflight and queued I/O and delivers every completion,
-   *  looping until no work remains. Shared by finish() and queue_exit();
-   *  receivers run synchronously on the calling thread. */
-  void abort_and_deliver_completions() noexcept;
 
   /** Waits for at least one CQE event on the native ring descriptor. */
   [[nodiscard]] int wait_for_cqe_event(
@@ -438,7 +422,7 @@ class BNIO_EXPORT io_uring_context {
 
   /** Unsubmitted remainder of the current I/O batch, set when the SQ fills.
    *  Owned by the run-loop thread and retried before any queue is popped;
-   *  abort_inflight_io() drains it like the I/O queues. */
+   *  drain_queued_io() drains it like the I/O queues. */
   io_uring_io_operation_base* pending_io_retry_ = nullptr;
 
   /** Run-loop scheduling budget. */

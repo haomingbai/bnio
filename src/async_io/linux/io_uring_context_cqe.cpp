@@ -6,6 +6,7 @@
 #include <bnio/base/linux/completion_queue_entry.h>
 
 #include <cerrno>
+#include <limits>
 
 #include "io_uring_context_internal.h"
 
@@ -88,6 +89,31 @@ struct io_uring_context::cqe_collector {
     }
   }
 };
+
+void io_uring_context::retire_ring(unsigned unconfirmed, int error) noexcept {
+  // A ready CQE wins over any fallback. Record the fallback before collecting
+  // because collecting unlinks an arbitrary subset of the inflight list.
+  if (error) {
+    for (auto* op = inflight_io_head_; op; op = op->io_next) {
+      op->result = unconfirmed ? error : 0;
+      if (unconfirmed) --unconfirmed;
+    }
+  }
+
+  // Keep completions here until the ring is closed. Finishing prevents
+  // the collector from submitting more wake polls.
+  operation_queue ready;
+  cqe_collector collector{*this, ready};
+  ring_.consume_ready_cqes(std::numeric_limits<unsigned>::max(), collector);
+  ring_.queue_exit();
+  local_state_.push_cpu(ready.pop_all());
+
+  while (inflight_io_head_) {
+    auto* op = inflight_io_head_;
+    remove_inflight(*op);
+    complete_unfinished_io(*op, error ? op->result : 0);
+  }
+}
 
 unsigned io_uring_context::collect_cqe_tasks(
     operation_queue& cqe_tasks) noexcept {

@@ -406,23 +406,6 @@ void io_uring_context::drain_local_tasks(bool include_cqe) noexcept {
   }
 }
 
-void io_uring_context::abort_and_deliver_completions() noexcept {
-  // Only a forced close reaches here with inflight I/O (stop() waits for the
-  // list to empty); also drains shared I/O left by a run()-less teardown.
-  abort_inflight_io();
-
-  // Execute abort completions, plus timer abort ops that arrived after the
-  // caller's first drain.
-  drain_local_tasks(/*include_cqe=*/false);
-
-  // set_stopped() receivers may publish new I/O on this thread, landing in
-  // the local queue; repeat until no further I/O appears.
-  while (consume_io_tasks()) {
-    abort_inflight_io();
-    drain_local_tasks(/*include_cqe=*/false);
-  }
-}
-
 void io_uring_context::finish() noexcept {
   // Reentrant submissions during any drain must not prepare new SQEs.
   run_state_.state.store(context_state::finishing, std::memory_order_release);
@@ -436,8 +419,13 @@ void io_uring_context::finish() noexcept {
 
   // Only a forced exit can still have inflight requests. Retire their
   // ring before a cancellation receiver can release operation storage.
-  if (inflight_io_head_ != nullptr) ring_.queue_exit();
-  abort_and_deliver_completions();
+  if (inflight_io_head_ != nullptr) retire_ring();
+
+  // Cancellation receivers can publish more I/O on this worker.
+  (void)drain_queued_io();
+  do {
+    drain_local_tasks(/*include_cqe=*/false);
+  } while (consume_io_tasks());
 
   run_state_.state.store(context_state::finished, std::memory_order_release);
 }
