@@ -509,6 +509,12 @@ context has been destroyed. The destructor calls `queue_exit()` and
 checks the group for a pending stop, even after `run()` or an earlier
 `queue_exit()` returned. Closing the native queue preserves the binding.
 
+Linux permits opening a ring before binding a worker group. During this
+interval, `queue_exit()` and destruction release the ring without draining
+queues. An early `stop()` marks it finishing without sending a wake. Bind
+the group before publishing work or entering `run()`, even after an early
+stop.
+
 To release the state while a native object still exists, wait until
 `run()` and other calls on that object have returned. With the state
 still alive, call `queue_exit()` and then `set_global_state(nullptr)`.
