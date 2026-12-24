@@ -9,15 +9,19 @@
 
 #include <bnio/buffer.h>
 #include <bnio/detail/stop_requested.h>
+#include <bnio/ssl/base/errors.h>
 // Keep this header self-contained: clang-format sorting once processed it
 // before the ssl umbrella header and exposed the missing include below.
 #include <bnio/ssl/tcp/stream_class.h>
 #include <openssl/ssl.h>
 #include <sys/socket.h>
 
+#include <bexec/operation_state.hpp>
 #include <cstddef>
 #include <limits>
 #include <system_error>
+#include <type_traits>
+#include <utility>
 
 namespace bnio::ssl {
 
@@ -64,18 +68,46 @@ enum class resume_action {
   return static_cast<int>(size > max_int ? max_int : size);
 }
 
+// Only preparation can throw. Once start publishes the child the receiver
+// can destroy all of the storage, including on the calling thread.
+template <class Storage, class Connect>
+[[nodiscard]] bool try_start_child(Storage& storage,
+                                   Connect&& connect) noexcept {
+  using child_type = std::invoke_result_t<Connect>;
+  try {
+    bexec::start(storage.template emplace_from<child_type>(
+        std::forward<Connect>(connect)));
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+// BIO_nread0 and BIO_nwrite0 returned a positive int for the offered window.
+// Check the count before narrowing or changing the BIO's cursor.
+template <auto Advance>
+[[nodiscard]] std::error_code advance_bio(BIO* bio, std::size_t available,
+                                          std::size_t transferred) noexcept {
+  if (transferred > available) return base::make_no_ssl_error();
+  const int n = static_cast<int>(transferred);
+  char* data = nullptr;
+  base::clear_errors();
+  return Advance(bio, &data, n) == n ? base::empty_error_code
+                                     : base::last_error();
+}
+
 template <class Scheduler, class NextLayer>
-auto make_transport_read_sender(Scheduler& scheduler,
-                                tcp::stream<NextLayer>& stream, void* data,
-                                std::size_t size) {
+decltype(auto) make_transport_read_sender(Scheduler& scheduler,
+                                          tcp::stream<NextLayer>& stream,
+                                          void* data, std::size_t size) {
   auto buffer = bnio::buffer(data, size);
   return stream.lowest_layer().async_read_some(scheduler, buffer);
 }
 
 template <class Scheduler, class NextLayer>
-auto make_transport_write_sender(Scheduler& scheduler,
-                                 tcp::stream<NextLayer>& stream,
-                                 const void* data, std::size_t size) {
+decltype(auto) make_transport_write_sender(Scheduler& scheduler,
+                                           tcp::stream<NextLayer>& stream,
+                                           const void* data, std::size_t size) {
   auto buffer = bnio::buffer(data, size);
   return stream.lowest_layer().async_write_some(scheduler, buffer,
                                                 MSG_NOSIGNAL);

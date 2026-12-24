@@ -45,12 +45,11 @@ struct io_state {
       Application == application_io::read ? resume_action::application_read
                                           : resume_action::application_write;
 
-  io_state(
-      scheduler_type&& scheduler, tcp::stream<NextLayer>& stream,
-      Holder&& buffer) noexcept(std::
-                                    is_nothrow_move_constructible_v<
-                                        scheduler_type> &&
-                                std::is_nothrow_move_constructible_v<Holder>)
+  static constexpr bool nothrow_move =
+      std::is_nothrow_move_constructible_v<scheduler_type> &&
+      std::is_nothrow_move_constructible_v<Holder>;
+  io_state(scheduler_type&& scheduler, tcp::stream<NextLayer>& stream,
+           Holder&& buffer) noexcept(nothrow_move)
       : scheduler(std::move(scheduler)),
         stream(&stream),
         buffer(std::move(buffer)) {}

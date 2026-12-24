@@ -247,10 +247,6 @@ class operation_base {
     }
   }
 
-  [[nodiscard]] int bounded_int_size(std::size_t size) const noexcept {
-    return detail::bounded_int_size(size);
-  }
-
   scheduler_type scheduler_;
   tcp::stream<NextLayer>* stream_;
   receiver_type receiver_;
@@ -286,35 +282,37 @@ class operation_base {
     child_ = child_io::read;
     transport_data_ = data;
     transport_size_ = static_cast<std::size_t>(available);
-    auto& child =
-        child_operation_.template emplace_from<read_operation_type>([this] {
+    if (!try_start_child(child_operation_, [this] {
           return bexec::connect(
               make_transport_read_sender(scheduler_, *stream_, transport_data_,
                                          transport_size_),
               child_receiver(*this));
-        });
-    bexec::start(child);
+        })) {
+      post_complete_error(std::make_error_code(std::errc::protocol_error));
+    }
   }
 
   void submit_transport_write() noexcept {
     child_ = child_io::write;
-    auto& child =
-        child_operation_.template emplace_from<write_operation_type>([this] {
+    if (!try_start_child(child_operation_, [this] {
           return bexec::connect(
               make_transport_write_sender(scheduler_, *stream_, transport_data_,
                                           transport_size_),
               child_receiver(*this));
-        });
-    bexec::start(child);
+        })) {
+      post_complete_error(std::make_error_code(std::errc::protocol_error));
+    }
   }
 
   void submit_post() noexcept {
-    auto& child =
-        child_operation_.template emplace_from<post_operation_type>([this] {
+    if (!try_start_child(child_operation_, [this] {
           return bexec::connect(bexec::schedule(scheduler_),
                                 post_receiver(*this));
-        });
-    bexec::start(child);
+        })) {
+      // The result is already staged. A failed post cannot replace it.
+      if (bnio::detail::stop_requested(receiver_)) complete_stopped();
+      deliver_terminal();
+    }
   }
 
   void handle_transport_complete(std::error_code ec,
@@ -347,17 +345,9 @@ class operation_base {
   }
 
   void handle_read_complete(std::size_t result) noexcept {
-    // result > 0: non-positive results were already filtered.
-
-    char* data = nullptr;
-    base::clear_errors();
-    const int committed =
-        BIO_nwrite(read_bio(*stream_), &data, bounded_int_size(result));
-    if (committed != static_cast<int>(result)) {
-      post_complete_error(
-          base::last_error());  // Invariant violation: goes
-                                // through deliver_terminal ->
-                                // deliver_value -> set_value(ec)
+    if (const auto ec = advance_bio<BIO_nwrite>(read_bio(*stream_),
+                                                transport_size_, result)) {
+      post_complete_error(ec);
       return;
     }
 
@@ -365,17 +355,9 @@ class operation_base {
   }
 
   void handle_write_complete(std::size_t result) noexcept {
-    // result > 0: non-positive results were already filtered.
-
-    char* data = nullptr;
-    base::clear_errors();
-    const int consumed =
-        BIO_nread(write_bio(*stream_), &data, bounded_int_size(result));
-    if (consumed != static_cast<int>(result)) {
-      post_complete_error(
-          base::last_error());  // Invariant violation: goes
-                                // through deliver_terminal ->
-                                // deliver_value -> set_value(ec)
+    if (const auto ec = advance_bio<BIO_nread>(write_bio(*stream_),
+                                               transport_size_, result)) {
+      post_complete_error(ec);
       return;
     }
 

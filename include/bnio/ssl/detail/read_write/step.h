@@ -276,27 +276,27 @@ class step_operation {
 
     state_->transport_data = data;
     state_->transport_size = static_cast<std::size_t>(available);
-    auto& child =
-        child_operation_.template emplace_from<read_operation_type>([this] {
+    if (!try_start_child(child_operation_, [this] {
           return bexec::connect(
               make_transport_read_sender(state_->scheduler, *state_->stream,
                                          state_->transport_data,
                                          state_->transport_size),
               child_receiver(*this));
-        });
-    bexec::start(child);
+        })) {
+      complete_error(std::make_error_code(std::errc::protocol_error));
+    }
   }
 
   void submit_transport_write() noexcept {
-    auto& child =
-        child_operation_.template emplace_from<write_operation_type>([this] {
+    if (!try_start_child(child_operation_, [this] {
           return bexec::connect(
               make_transport_write_sender(state_->scheduler, *state_->stream,
                                           state_->transport_data,
                                           state_->transport_size),
               child_receiver(*this));
-        });
-    bexec::start(child);
+        })) {
+      complete_error(std::make_error_code(std::errc::protocol_error));
+    }
   }
 
   void handle_transport_complete(std::error_code ec,
@@ -338,15 +338,9 @@ class step_operation {
   }
 
   void handle_transport_read_complete(std::size_t result) noexcept {
-    // result > 0: non-positive results were already filtered.
-
-    char* data = nullptr;
-    base::clear_errors();
-    const int committed =
-        BIO_nwrite(read_bio(*state_->stream), &data, bounded_int_size(result));
-    if (committed != static_cast<int>(result)) {
-      complete_error(base::last_error());  // Invariant violation: passed
-                                           // through set_value(ec, bytes)
+    if (const auto ec = advance_bio<BIO_nwrite>(
+            read_bio(*state_->stream), state_->transport_size, result)) {
+      complete_error(ec);
       return;
     }
 
@@ -355,15 +349,9 @@ class step_operation {
   }
 
   void handle_transport_write_complete(std::size_t result) noexcept {
-    // result > 0: non-positive results were already filtered.
-
-    char* data = nullptr;
-    base::clear_errors();
-    const int consumed =
-        BIO_nread(write_bio(*state_->stream), &data, bounded_int_size(result));
-    if (consumed != static_cast<int>(result)) {
-      complete_error(base::last_error());  // Invariant violation: passed
-                                           // through set_value(ec, bytes)
+    if (const auto ec = advance_bio<BIO_nread>(
+            write_bio(*state_->stream), state_->transport_size, result)) {
+      complete_error(ec);
       return;
     }
 
