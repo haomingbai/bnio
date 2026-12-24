@@ -27,6 +27,7 @@
 #include <bexec/completion_signatures.hpp>
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
+#include <concepts>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -135,9 +136,11 @@ class BNIO_EXPORT io_context {
     class operation : public detail::native_operation_base {
      public:
       /** Creates an operation bound to the context and receiver. */
-      operation(io_context& context, Receiver receiver) noexcept(
-          std::is_nothrow_move_constructible_v<Receiver>)
-          : context_(&context), receiver_(std::move(receiver)) {}
+      template <class R>
+        requires std::constructible_from<Receiver, R>
+      operation(io_context& context, R&& receiver) noexcept(
+          std::is_nothrow_constructible_v<Receiver, R>)
+          : context_(&context), receiver_(std::forward<R>(receiver)) {}
 
       /** Deleted: operations are queued intrusively. */
       operation(const operation&) = delete;
@@ -395,8 +398,11 @@ class BNIO_EXPORT io_context {
     class operation {
      public:
       /** Creates an operation bound to the context and receiver. */
-      operation(io_context& context, Receiver receiver)
-          : context_(&context), receiver_(std::move(receiver)) {}
+      template <class R>
+        requires std::constructible_from<Receiver, R>
+      operation(io_context& context, R&& receiver) noexcept(
+          std::is_nothrow_constructible_v<Receiver, R>)
+          : context_(&context), receiver_(std::forward<R>(receiver)) {}
 
       operation(const operation&) = delete;
       operation& operator=(const operation&) = delete;
@@ -420,7 +426,8 @@ class BNIO_EXPORT io_context {
 
     /** Connects the join sender to @p receiver. */
     template <class Receiver>
-    [[nodiscard]] auto connect(Receiver receiver) const {
+    [[nodiscard]] auto connect(Receiver receiver) const
+        noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
       return operation<std::remove_cvref_t<Receiver>>(*context_,
                                                       std::move(receiver));
     }

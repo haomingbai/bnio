@@ -5,12 +5,12 @@
 
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/detail/status_value.h>
 #include <bnio/io_context.h>
 #else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_
 
 #include <bnio/async_io/dns/resolve.h>
+#include <bnio/detail/status_value.h>
 
 #include <system_error>
 #include <type_traits>
@@ -21,10 +21,13 @@ namespace bnio::detail {
 template <io_context::schedule_kind Kind, class Receiver>
 class resolve_operation : public native_operation_base {
  public:
-  resolve_operation(io_context& context, async_io::dns_query query,
-                    async_io::dns_result_view result, Receiver receiver)
+  resolve_operation(
+      io_context& context, const async_io::dns_query& query,
+      async_io::dns_result_view result,
+      Receiver&&
+          receiver) noexcept(std::is_nothrow_move_constructible_v<Receiver>)
       : context_(&context),
-        query_(std::move(query)),
+        query_(query),
         result_(result),
         receiver_(std::move(receiver)) {}
 
@@ -78,15 +81,10 @@ class resolve_sender {
       : context_(&context), query_(std::move(query)), result_(result) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) && {
-    return resolve_operation<Kind, std::remove_cvref_t<Receiver> >(
-        *context_, std::move(query_), result_, std::move(receiver));
-  }
-
-  template <class Receiver>
-  auto connect(Receiver receiver) const& {
-    return resolve_operation<Kind, std::remove_cvref_t<Receiver> >(
-        *context_, query_, result_, std::move(receiver));
+  auto connect(Receiver receiver) const
+      noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
+    return resolve_operation<Kind, Receiver>(*context_, query_, result_,
+                                             std::move(receiver));
   }
 
  private:

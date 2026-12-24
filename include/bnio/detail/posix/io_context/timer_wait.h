@@ -5,21 +5,24 @@
 
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_TIMER_WAIT_H_
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/detail/status_value.h>
 #include <bnio/io_context.h>
 #else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_TIMER_WAIT_H_
 
 #include <bnio/detail/error_code.h>
+#include <bnio/detail/status_value.h>
 
 #include <system_error>
+#include <type_traits>
+#include <utility>
 
 namespace bnio::detail {
 
 template <class Receiver>
 class timer_wait_operation : public timer_operation_base {
  public:
-  timer_wait_operation(steady_timer& timer, Receiver receiver)
+  timer_wait_operation(steady_timer& timer, Receiver&& receiver) noexcept(
+      std::is_nothrow_move_constructible_v<Receiver>)
       : timer_(&timer.timer_), receiver_(std::move(receiver)) {}
 
   void start() noexcept {
@@ -72,15 +75,9 @@ class timer_wait_sender {
   explicit timer_wait_sender(steady_timer& timer) noexcept : timer_(&timer) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) && {
-    return timer_wait_operation<std::remove_cvref_t<Receiver> >(
-        *timer_, std::move(receiver));
-  }
-
-  template <class Receiver>
-  auto connect(Receiver receiver) const& {
-    return timer_wait_operation<std::remove_cvref_t<Receiver> >(
-        *timer_, std::move(receiver));
+  auto connect(Receiver receiver) const
+      noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
+    return timer_wait_operation<Receiver>(*timer_, std::move(receiver));
   }
 
  private:
