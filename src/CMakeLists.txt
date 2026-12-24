@@ -10,6 +10,10 @@ target_link_libraries(
 
 if(BNIO_PLATFORM_LINUX)
   add_subdirectory(base/linux)
+  if(LIBURING_VERSION VERSION_LESS "2.4")
+    # Earlier shared libraries declare io_uring_enable_rings without exporting it.
+    target_compile_definitions(bnio PRIVATE BNIO_ENABLE_RINGS_SYSCALL=1)
+  endif()
   if(LIBURING_VERSION VERSION_GREATER_EQUAL "2.3")
     target_compile_definitions(bnio PRIVATE BNIO_HAS_SYNC_CANCEL=1)
   endif()

@@ -3,8 +3,8 @@
  * @brief io_uring_probe wrapper implementation.
  */
 
+#include <bnio/base/linux/liburing.h>
 #include <bnio/base/linux/probe.h>
-#include <liburing.h>
 
 #include <utility>
 

@@ -1,10 +1,8 @@
 #include <bnio/base/linux/completion_queue_entry.h>
+#include <bnio/base/linux/liburing.h>
 #include <gtest/gtest.h>
-#include <liburing.h>
 
 #include <cstdint>
-
-#include "bnio/base/linux/liburing.h"
 
 TEST(CompletionQueueEntryTest, behavior) {
   int marker = 0;

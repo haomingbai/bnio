@@ -4,9 +4,8 @@
  */
 
 #include <bnio/base/linux/completion_queue_entry.h>
-#include <liburing.h>
+#include <bnio/base/linux/liburing.h>
 
-#include "bnio/base/linux/liburing.h"
 namespace bnio::base {
 
 completion_queue_entry::completion_queue_entry() noexcept = default;

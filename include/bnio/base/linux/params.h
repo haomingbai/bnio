@@ -7,8 +7,8 @@
 #ifndef BNIO_BASE_LINUX_PARAMS_H_
 #define BNIO_BASE_LINUX_PARAMS_H_
 
+#include <bnio/base/linux/liburing.h>
 #include <bnio/export.h>
-#include <liburing.h>
 
 #include <cstdint>
 

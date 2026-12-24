@@ -4,7 +4,6 @@
  */
 
 #include <bnio/base/linux/ring.h>
-#include <liburing.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -54,7 +53,13 @@ int ring::enable() noexcept {
   if (!open_) {
     return -EINVAL;
   }
+#if defined(BNIO_ENABLE_RINGS_SYSCALL)
+  const auto result = syscall(SYS_io_uring_register, ring_.ring_fd,
+                              IORING_REGISTER_ENABLE_RINGS, nullptr, 0U);
+  return result < 0 ? -errno : static_cast<int>(result);
+#else
   return io_uring_enable_rings(&ring_);
+#endif
 }
 
 void ring::queue_exit() noexcept {

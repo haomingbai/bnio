@@ -8,9 +8,9 @@
 #define BNIO_BASE_LINUX_RING_H_
 
 #include <bnio/base/linux/completion_queue_entry.h>
+#include <bnio/base/linux/liburing.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 #include <bnio/export.h>
-#include <liburing.h>
 
 struct io_uring_sync_cancel_reg;
 
