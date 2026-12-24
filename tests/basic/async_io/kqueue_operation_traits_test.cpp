@@ -8,6 +8,7 @@
 #include <bexec/sender.hpp>
 #include <cerrno>
 #include <cstdint>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -28,6 +29,22 @@ struct io_queue_test_operation : kqueue_io_operation_base {
   void complete_submit_stopped() noexcept override {}
   void execute() noexcept override {}
 };
+
+TEST(KqueueOperationTraitsTest,
+     invalid_event_count_is_rejected_before_allocation) {
+  kqueue_context worker;
+  kqueue_context_options options;
+  options.event_batch_window =
+      static_cast<unsigned>(std::numeric_limits<int>::max()) + 1u;
+  EXPECT_EQ(worker.queue_init(options), -EINVAL);
+  EXPECT_FALSE(worker.is_open());
+  options.event_batch_window = 0;
+  ASSERT_EQ(worker.queue_init(options), 0);
+  EXPECT_TRUE(worker.is_open());
+  options.event_batch_window = std::numeric_limits<unsigned>::max();
+  EXPECT_EQ(worker.queue_init(options), -EALREADY);
+  EXPECT_TRUE(worker.is_open());
+}
 
 TEST(KqueueOperationTraitsTest, only_a_running_unbounded_wait_retries_eintr) {
   using bnio::async_io::bsd_native::retry_interrupted_wait;
