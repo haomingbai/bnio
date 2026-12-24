@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <bexec/bexec.hpp>
+#include <concepts>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
+#include <variant>
 
 #include "../../support/io_context/io_context_runtime_test_support.h"
 
@@ -43,6 +46,11 @@ TEST(IoContextSchedulerTest, deferred_scope_join_observes_scheduler_shutdown) {
   };
   bnio::io_context caller;
   bexec::simple_counting_scope scope;
+  using errors =
+      bexec::error_types_of_t<decltype(scope.join()),
+                              decltype(std::declval<result>().get_env())>;
+  static_assert(
+      std::same_as<errors, std::variant<std::exception_ptr, std::error_code>>);
   auto active = scope.get_token().try_associate();
   int deliveries = 0;
   std::error_code error;
@@ -55,8 +63,27 @@ TEST(IoContextSchedulerTest, deferred_scope_join_observes_scheduler_shutdown) {
   EXPECT_EQ(error, std::errc::operation_canceled);
 }
 
+TEST(IoContextSchedulerTest, bexec_wait_recovers_a_rejected_scheduling_step) {
+  bnio::io_context target;
+  target.stop();
+  auto work = bexec::starts_on(target.get_post_scheduler(), bexec::just(42)) |
+              bexec::upon_error([](auto error) noexcept {
+                if constexpr (std::same_as<decltype(error), std::error_code>) {
+                  if (error == std::errc::operation_canceled) return 7;
+                }
+                return -1;
+              });
+  auto result = bexec::this_thread::sync_wait(
+      bexec::when_all(std::move(work), bexec::just(3)));
+  ASSERT_TRUE(result);
+  EXPECT_EQ(*result, std::make_tuple(7, 3));
+}
+
 TEST(IoContextSchedulerTest, bexec_on_returns_through_the_callers_queue) {
   bnio::io_context target, caller;
+  if (!context_available(target) || !context_available(caller)) {
+    GTEST_SKIP() << "native I/O context is unavailable";
+  }
   int deliveries = 0;
   std::error_code error;
   auto work = bexec::on(target.get_defer_scheduler(),
