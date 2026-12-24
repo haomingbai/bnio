@@ -35,6 +35,14 @@ endif()
 bnio_add_basic_io_context_test(ssl_handshake_retry_noheap
                                ssl_handshake_retry_noheap_test.cpp
                                PROPERTIES TIMEOUT 20)
+# The allocation probe supplies every global new/delete overload. Clang's
+# static tsan_cxx archive defines the same symbols on Linux. Keep the core
+# TSan runtime and use the probe's replacements in this binary only.
+if(BNIO_ENABLE_TSAN AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+   CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(bnio_basic_io_context_ssl_handshake_retry_noheap_test
+                      PRIVATE -fno-sanitize-link-c++-runtime)
+endif()
 bnio_add_basic_io_context_test(ssl_handshake_retry_transport
                                ssl_handshake_retry_transport_test.cpp
                                PROPERTIES TIMEOUT 20)
