@@ -397,6 +397,15 @@ per-channel details.
 TLS streams encode EOF and close results the same way as plain descriptors
 and TCP sockets:
 
+- When `stream.valid()` is false, a handshake, shutdown or nonempty transfer
+  reports `bnio::ssl::make_no_ssl_error()` without entering OpenSSL. Reads
+  and writes report zero progress. A token already stopped at start still
+  selects `set_stopped()`. Empty buffer transfers still succeed immediately
+  unless stopped.
+- TLS senders from `io_context` support status-only `bexec::when_all`
+  composition with the built-in buffers and a nonthrowing receiver move.
+  Connecting a named handshake sender copies its scheduler and retry factory.
+  Move the sender to transfer a move-only factory.
 - `ssl::tcp::stream::async_read()` and `ssl::tcp::stream::async_read_some()` both mean
   one plaintext `SSL_read` attempt. There is no read-all form for TLS: TLS
   record boundaries do not map to a caller's buffer size, so a call reports
