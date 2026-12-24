@@ -201,6 +201,18 @@ auto dispatch = ctx.get_dispatch_scheduler(); // schedule() may run inline.
 auto defer = ctx.get_defer_scheduler();     // schedule() and I/O always go to the shared queue.
 ```
 
+A direct `bexec::schedule(post)` sends `set_value(std::error_code)`.
+An accepted turn sends a zero code. Context shutdown sends
+`operation_canceled`. An observed receiver stop request sends `set_stopped()`.
+
+When `bexec::starts_on`, `bexec::on` or a deferred counting scope `join()`
+uses the scheduler, a nonzero scheduling status becomes `set_error(ec)`.
+If scheduling the child fails, the child never starts. Failure to schedule
+the return from `on` replaces the saved child result. Handle these errors
+with `upon_error` or catch the error at `this_thread::sync_wait`.
+The [scheduler integration tests](../../tests/integration/io_context/io_context_scheduler_test.cpp)
+cover both directions and a rejected join.
+
 The scheduler is passed to stream factories such as
 `socket.async_read(scheduler, buffer)`.
 
