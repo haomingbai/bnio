@@ -93,6 +93,11 @@
 - Exercise production defaults in behavioral regression tests. Do not clear
   setup flags or weaken concurrency merely to make a test pass; a test that
   intentionally targets a non-default mode must name and assert that mode.
+- Run allocation tests with optimization enabled as well as in debug builds.
+  Calibrate the counter with a direct call to the replaced allocation function.
+  The compiler can elide a matching new-expression and delete-expression
+  even if the replacement updates a counter. Check the calibration before
+  interpreting a zero count.
 - Keep base-layer Linux tests under `tests/basic/base/` and
   `tests/integration/base/`.
 - Keep base-layer BSD tests under `tests/basic/base_bsd/`,
