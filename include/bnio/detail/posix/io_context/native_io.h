@@ -21,6 +21,7 @@
 #error "bnio::detail::native_io requires a POSIX platform."
 #endif
 
+#include <bnio/detail/posix/io_context/native_io_sender.h>
 #include <bnio/detail/posix/io_context/read_all.h>
 #include <bnio/detail/posix/io_context/resolve.h>
 #include <bnio/detail/posix/io_context/timer_wait.h>
@@ -194,7 +195,8 @@ inline auto io_context::async_connect(
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_poll(async_io::descriptor_view descriptor,
                                    unsigned poll_mask) {
-  return detail::make_poll_sender<Kind>(*this, descriptor, poll_mask);
+  return detail::make_io_sender<Kind>(
+      *this, detail::poll_request(descriptor, poll_mask));
 }
 
 template <io_context::schedule_kind Kind>

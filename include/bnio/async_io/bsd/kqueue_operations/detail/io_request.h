@@ -59,18 +59,45 @@ concept has_start_deferred = requires(Request& req) {
   { req.start_deferred() } -> std::convertible_to<int>;
 };
 
-/** Starts a request without the eager probe: deferrable requests return the
- *  would-block sentinel and wait for readiness, everything else runs
- *  perform_io() inline (regular files never become ready on kqueue, and
- *  connect must be issued before EVFILT_WRITE can fire). */
+/** Adapts a request to kevent registration and the post-readiness syscall.
+ *  A poll has no data syscall. Positioned files and connect must still start
+ *  on the submitting thread when the optional eager probe is disabled. */
 template <class Request>
-[[nodiscard]] int start_deferred(Request& request) noexcept {
-  if constexpr (has_start_deferred<Request>) {
-    return request.start_deferred();
-  } else {
-    return request.perform_io();
+class kqueue_request_operation : public kqueue_io_operation_base {
+ public:
+  void prepare(kqueue_helper& helper) noexcept override {
+    request_.prepare(helper);
   }
-}
+
+  [[nodiscard]] bool owns_io_step() const noexcept override {
+    return has_start_io<Request>;
+  }
+
+  [[nodiscard]] int perform_io() noexcept override {
+    if constexpr (has_start_io<Request>) return request_.perform_io();
+    return 0;
+  }
+
+ protected:
+  template <class R>
+  explicit kqueue_request_operation(R&& request) noexcept(
+      std::is_nothrow_constructible_v<Request, R>)
+      : request_(std::forward<R>(request)) {}
+
+  [[nodiscard]] bool try_complete(bool eager) noexcept {
+    if constexpr (has_start_io<Request>) {
+      if constexpr (has_start_deferred<Request>) {
+        result = eager ? request_.start_io() : request_.start_deferred();
+      } else {
+        result = request_.start_io();
+      }
+      return !detail::should_wait(request_, result);
+    }
+    return false;
+  }
+
+  Request request_;
+};
 
 /** Operation for a request whose native call is attempted before readiness.
  *
@@ -79,48 +106,24 @@ template <class Request>
  * `result` surfaces through set_value(ec, ...).
  */
 template <class Request, class Receiver>
-class kqueue_ready_io_operation : public kqueue_io_operation_base {
+class kqueue_ready_io_operation : public kqueue_request_operation<Request> {
+  using base = kqueue_request_operation<Request>;
+
  public:
   /** Creates the operation bound to the context, request, and receiver. */
   kqueue_ready_io_operation(kqueue_context& context, Request request,
                             Receiver receiver)
-      : context_(&context),
-        request_(std::move(request)),
+      : base(std::move(request)),
+        context_(&context),
         receiver_(std::move(receiver)) {}
-
-  /** Disabled: operations are queued intrusively. */
-  kqueue_ready_io_operation(const kqueue_ready_io_operation&) = delete;
-
-  /** Disabled: operations are queued intrusively. */
-  kqueue_ready_io_operation& operator=(const kqueue_ready_io_operation&) =
-      delete;
-
-  /** Disabled: operations are queued intrusively. */
-  kqueue_ready_io_operation(kqueue_ready_io_operation&&) = delete;
-
-  /** Disabled: operations are queued intrusively. */
-  kqueue_ready_io_operation& operator=(kqueue_ready_io_operation&&) = delete;
-
-  /** Delegates native registration preparation to the request. */
-  void prepare(kqueue_helper& helper) noexcept override {
-    request_.prepare(helper);
-  }
 
   /** Records the submission failure errno as the completion result. */
   void complete_submit_error(int result_code) noexcept override {
-    result = result_code;
+    this->result = result_code;
   }
 
   /** Selects the stop channel for an aborting io_context::stop(). */
   void complete_submit_stopped() noexcept override { stopped_ = true; }
-
-  /** Returns true: this operation performs the native I/O itself. */
-  [[nodiscard]] bool owns_io_step() const noexcept override { return true; }
-
-  /** Performs one bounded nonblocking I/O call through the request. */
-  [[nodiscard]] int perform_io() noexcept override {
-    return request_.perform_io();
-  }
 
   /** Starts: checks the stop token, tries an immediate nonblocking I/O step,
    *  and otherwise publishes for passive preparation. */
@@ -131,11 +134,11 @@ class kqueue_ready_io_operation : public kqueue_io_operation_base {
       return;
     }
 
-    if (try_complete_immediate()) {
-      return;
+    if (this->try_complete(true)) {
+      (void)context_->post(*this);
+    } else {
+      context_->publish_io(*this);
     }
-
-    context_->publish_io(*this);
   }
 
   /**
@@ -148,43 +151,22 @@ class kqueue_ready_io_operation : public kqueue_io_operation_base {
       if (detail::stop_requested(receiver_)) {
         bexec::set_stopped(std::move(receiver_));
       } else {
-        request_.set_value(std::move(receiver_),
-                           std::make_error_code(std::errc::operation_canceled),
-                           -1, 0);
+        this->request_.set_value(
+            std::move(receiver_),
+            std::make_error_code(std::errc::operation_canceled), -1, 0);
       }
       return;
     }
     std::error_code ec = bnio::detail::empty_error_code;
-    if (result < 0) {
-      ec = std::error_code(-result, std::generic_category());
+    if (this->result < 0) {
+      ec = std::error_code(-this->result, std::generic_category());
     }
-    request_.set_value(std::move(receiver_), ec, result, flags);
+    this->request_.set_value(std::move(receiver_), ec, this->result,
+                             this->flags);
   }
 
  private:
-  /** Attempts one nonblocking call before readiness registration; returns
-   *  true when start_io() did not return EAGAIN/EWOULDBLOCK and the
-   *  operation was posted inline, false when the caller must register it. */
-  [[nodiscard]] bool try_complete_immediate() noexcept {
-    if constexpr (has_start_io<Request>) {
-      result = request_.start_io();
-      flags = 0;
-      if (detail::should_wait(request_, result)) {
-        return false;
-      }
-      (void)context_->post(*this);
-      return true;
-    } else {
-      return false;
-    }
-  }
-
-  /** Context whose run loop drives this operation. */
   kqueue_context* context_;
-
-  /** Request that prepares the registration, performs the native I/O step,
-   *  and translates the completion into set_value arguments. */
-  Request request_;
 
   /** Receiver completed by this operation. */
   std::remove_cvref_t<Receiver> receiver_;

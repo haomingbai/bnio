@@ -463,10 +463,7 @@ class kqueue_connect_request {
   }
 
   /** Makes the socket nonblocking and starts the connect attempt. */
-  [[nodiscard]] int start_io() noexcept {
-    const int nonblocking = detail::set_descriptor_nonblocking(descriptor_);
-    return nonblocking < 0 ? nonblocking : perform_io();
-  }
+  [[nodiscard]] int start_io() noexcept { return perform_io(); }
 
   /** Starts the nonblocking connect, or reads SO_ERROR once the socket is
    *  writable; returns -EAGAIN while the connection is still in progress. */

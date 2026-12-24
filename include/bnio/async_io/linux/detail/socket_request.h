@@ -1,0 +1,237 @@
+/**
+ * @file socket_request.h
+ * @brief Linux nonblocking socket probes and io_uring submission requests.
+ */
+
+#pragma once
+#ifndef BNIO_ASYNC_IO_LINUX_DETAIL_SOCKET_REQUEST_H_
+#define BNIO_ASYNC_IO_LINUX_DETAIL_SOCKET_REQUEST_H_
+
+#include <bnio/async_io/buffer_view.h>
+#include <bnio/async_io/linux/detail/io_uring_request_operation.h>
+#include <bnio/async_io/linux/io_uring_operations/helpers.h>
+#include <bnio/async_io/linux/socket_address.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
+
+#include <cerrno>
+#include <concepts>
+#include <cstddef>
+#include <system_error>
+#include <utility>
+
+namespace bnio::async_io::linux_native::detail {
+
+inline int immediate_socket_result(ssize_t result) noexcept {
+  if (result >= 0) return static_cast<int>(result);
+  const int error = errno;
+  return error == EINTR ? -EAGAIN : -error;
+}
+
+// Connected datagrams and streams use the same recv/send operations.
+class receive_request : public byte_result {
+ public:
+  receive_request(int descriptor, buffer_view buffer, int flags) noexcept
+      : descriptor_(descriptor), buffer_(buffer), flags_(flags) {}
+
+  void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
+    sqe.prep_recv(descriptor_, buffer_.data, bounded_io_size(buffer_.size),
+                  flags_);
+  }
+
+  [[nodiscard]] int start_io(bool eager) noexcept {
+    if (!eager) return -EAGAIN;
+    return immediate_socket_result(::recv(descriptor_, buffer_.data,
+                                          bounded_io_size(buffer_.size),
+                                          flags_ | MSG_DONTWAIT));
+  }
+
+ private:
+  int descriptor_;
+  buffer_view buffer_;
+  int flags_;
+};
+
+class send_request : public byte_result {
+ public:
+  send_request(int descriptor, const void* data, std::size_t size,
+               int flags) noexcept
+      : descriptor_(descriptor),
+        data_(data),
+        size_(bounded_io_size(size)),
+        flags_(flags) {}
+
+  void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
+    sqe.prep_send(descriptor_, data_, size_, flags_);
+  }
+
+  [[nodiscard]] int start_io(bool eager) noexcept {
+    if (!eager) return -EAGAIN;
+    return immediate_socket_result(
+        ::send(descriptor_, data_, size_, flags_ | MSG_DONTWAIT));
+  }
+
+ private:
+  int descriptor_;
+  const void* data_;
+  unsigned size_;
+  int flags_;
+};
+
+template <class Endpoint>
+class receive_from_request : public byte_result {
+ public:
+  receive_from_request(int descriptor, buffer_view buffer, Endpoint& endpoint,
+                       int flags) noexcept
+      : descriptor_(descriptor),
+        buffer_(buffer),
+        endpoint_(&endpoint),
+        flags_(flags) {}
+
+  void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
+    remote_address_ = {};
+    buffer_entry_ = {buffer_.data, bounded_io_size(buffer_.size)};
+    message_ = {};
+    message_.msg_name = &remote_address_;
+    message_.msg_namelen = sizeof(remote_address_);
+    message_.msg_iov = &buffer_entry_;
+    message_.msg_iovlen = 1;
+    sqe.prep_recvmsg(descriptor_, &message_, static_cast<unsigned>(flags_));
+  }
+
+  [[nodiscard]] int start_io(bool eager) noexcept {
+    if (!eager) return -EAGAIN;
+    message_.msg_namelen = sizeof(remote_address_);
+    return immediate_socket_result(::recvfrom(
+        descriptor_, buffer_.data, bounded_io_size(buffer_.size),
+        flags_ | MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&remote_address_),
+        &message_.msg_namelen));
+  }
+
+  template <class Receiver>
+  void set_value(Receiver&& receiver, std::error_code ec, int result,
+                 unsigned flags) noexcept {
+    if (!ec) {
+      const auto* address = reinterpret_cast<const sockaddr*>(&remote_address_);
+      const auto endpoint = decode(address, message_.msg_namelen);
+      if (!endpoint) {
+        *endpoint_ = Endpoint{};
+        ec = std::make_error_code(std::errc::address_family_not_supported);
+        result = 0;
+      } else {
+        *endpoint_ = *endpoint;
+      }
+    }
+    byte_result::set_value(std::forward<Receiver>(receiver), ec, result, flags);
+  }
+
+ private:
+  static auto decode(const sockaddr* address, socklen_t size) noexcept {
+    if constexpr (std::same_as<Endpoint, ip::endpoint>) {
+      return make_endpoint(address, size);
+    } else {
+      return make_local_endpoint(address, size);
+    }
+  }
+
+  int descriptor_;
+  buffer_view buffer_;
+  Endpoint* endpoint_;
+  sockaddr_storage remote_address_{};
+  iovec buffer_entry_{};
+  msghdr message_{};
+  int flags_;
+};
+
+class send_to_request : public byte_result {
+ public:
+  template <class Endpoint>
+  send_to_request(int descriptor, const void* data, std::size_t size,
+                  const Endpoint& endpoint, int flags) noexcept
+      : descriptor_(descriptor),
+        data_(data),
+        size_(bounded_io_size(size)),
+        flags_(flags),
+        remote_address_(endpoint) {}
+
+  void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
+    buffer_entry_ = {const_cast<void*>(data_), size_};
+    message_ = {};
+    message_.msg_name = remote_address_.data();
+    message_.msg_namelen = remote_address_.size();
+    message_.msg_iov = &buffer_entry_;
+    message_.msg_iovlen = 1;
+    sqe.prep_sendmsg(descriptor_, &message_, static_cast<unsigned>(flags_));
+  }
+
+  [[nodiscard]] int start_io(bool eager) noexcept {
+    if (!eager) return -EAGAIN;
+    return immediate_socket_result(
+        ::sendto(descriptor_, data_, size_, flags_ | MSG_DONTWAIT,
+                 remote_address_.data(), remote_address_.size()));
+  }
+
+ private:
+  int descriptor_;
+  const void* data_;
+  unsigned size_;
+  int flags_;
+  socket_address remote_address_;
+  iovec buffer_entry_{};
+  msghdr message_{};
+};
+
+class accept_request {
+ public:
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(std::error_code, int),
+                                   bexec::set_stopped_t()>;
+
+  accept_request(int descriptor, int flags) noexcept
+      : descriptor_(descriptor), flags_(flags) {}
+
+  void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
+    sqe.prep_accept(descriptor_, nullptr, nullptr, flags_);
+  }
+
+  template <class Receiver>
+  void set_value(Receiver&& receiver, std::error_code ec, int result,
+                 unsigned) noexcept {
+    bexec::set_value(std::forward<Receiver>(receiver), std::move(ec),
+                     std::move(result));
+  }
+
+ private:
+  int descriptor_;
+  int flags_;
+};
+
+class connect_request {
+ public:
+  using completion_signatures =
+      bexec::completion_signatures<bexec::set_value_t(std::error_code),
+                                   bexec::set_stopped_t()>;
+
+  connect_request(int descriptor, const ip::endpoint& endpoint) noexcept
+      : descriptor_(descriptor), address_(endpoint) {}
+
+  connect_request(int descriptor, const local::endpoint& endpoint) noexcept
+      : descriptor_(descriptor), address_(endpoint) {}
+
+  void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
+    sqe.prep_connect(descriptor_, address_.data(), address_.size());
+  }
+
+  template <class Receiver>
+  void set_value(Receiver&& receiver, std::error_code ec, int,
+                 unsigned) noexcept {
+    bexec::set_value(std::forward<Receiver>(receiver), std::move(ec));
+  }
+
+ private:
+  int descriptor_;
+  socket_address address_;
+};
+
+}  // namespace bnio::async_io::linux_native::detail
+#endif  // BNIO_ASYNC_IO_LINUX_DETAIL_SOCKET_REQUEST_H_

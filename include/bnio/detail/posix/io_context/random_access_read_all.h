@@ -43,7 +43,7 @@ class random_access_read_all_state {
         *context,
         make_random_access_read_request(file, current_buffer(),
                                         offset + transferred),
-        adaptive_eager_control<random_access_read_all_state<Kind> >{this});
+        transferred == 0);
   }
 
   void advance(std::size_t bytes) noexcept {
@@ -59,8 +59,6 @@ class random_access_read_all_state {
   std::uint64_t offset;
   std::size_t transferred = 0;
   bool done = false;
-  // Cleared after a short transfer, so the next step skips the eager probe.
-  bool eager = true;
 };
 
 }  // namespace bnio::detail

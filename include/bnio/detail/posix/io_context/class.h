@@ -84,10 +84,6 @@ template <schedule_kind Kind>
 class random_access_write_all_state;
 template <schedule_kind Kind>
 class socket_write_all_state;
-template <schedule_kind Kind, class Request, class Control, class Receiver>
-class native_io_operation;
-template <schedule_kind Kind, class Receiver>
-class native_poll_operation;
 template <schedule_kind Kind, class Receiver>
 class resolve_operation;
 template <schedule_kind Kind>
@@ -138,7 +134,8 @@ class BNIO_EXPORT io_context {
     class operation : public detail::native_operation_base {
      public:
       /** Creates an operation bound to the context and receiver. */
-      operation(io_context& context, Receiver receiver)
+      operation(io_context& context, Receiver receiver) noexcept(
+          std::is_nothrow_move_constructible_v<Receiver>)
           : context_(&context), receiver_(std::move(receiver)) {}
 
       /** Deleted: operations are queued intrusively. */
@@ -194,7 +191,8 @@ class BNIO_EXPORT io_context {
 
     template <class Receiver>
     /** Connects the schedule sender to @p receiver. */
-    [[nodiscard]] auto connect(Receiver receiver) const {
+    [[nodiscard]] auto connect(Receiver receiver) const
+        noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
       return operation<std::remove_cvref_t<Receiver>>(*context_,
                                                       std::move(receiver));
     }
@@ -558,10 +556,6 @@ class BNIO_EXPORT io_context {
   friend class detail::socket_write_all_state;
   template <class Receiver>
   friend class detail::timer_wait_operation;
-  template <schedule_kind Kind, class Request, class Control, class Receiver>
-  friend class detail::native_io_operation;
-  template <schedule_kind Kind, class Receiver>
-  friend class detail::native_poll_operation;
   template <schedule_kind Kind, class Receiver>
   friend class detail::resolve_operation;
   // The schedule policy composes the private publish primitives on behalf

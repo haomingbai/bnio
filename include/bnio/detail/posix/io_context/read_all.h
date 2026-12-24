@@ -44,7 +44,7 @@ class socket_read_all_state {
   [[nodiscard]] auto make_sender() noexcept {
     return make_io_sender<Kind>(
         *context, make_stream_read_request(socket, current_buffer(), flags),
-        adaptive_eager_control<socket_read_all_state<Kind> >{this});
+        transferred == 0);
   }
 
   void advance(std::size_t bytes) noexcept {
@@ -60,8 +60,6 @@ class socket_read_all_state {
   int flags;
   std::size_t transferred = 0;
   bool done = false;
-  // Cleared after a short transfer, so the next step skips the eager probe.
-  bool eager = true;
 };
 
 // Local (AF_UNIX) twin of socket_read_all_state: identical wire-up, but
@@ -91,7 +89,7 @@ class local_socket_read_all_state {
     return make_io_sender<Kind>(
         *context,
         make_local_stream_read_request(socket, current_buffer(), flags),
-        adaptive_eager_control<local_socket_read_all_state<Kind> >{this});
+        transferred == 0);
   }
 
   void advance(std::size_t bytes) noexcept {
@@ -107,8 +105,6 @@ class local_socket_read_all_state {
   int flags;
   std::size_t transferred = 0;
   bool done = false;
-  // Cleared after a short transfer, so the next step skips the eager probe.
-  bool eager = true;
 };
 
 }  // namespace bnio::detail

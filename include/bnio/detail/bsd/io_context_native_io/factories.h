@@ -12,8 +12,8 @@
 #else
 #define BNIO_DETAIL_BSD_IO_CONTEXT_NATIVE_IO_FACTORIES_H_
 
+#include <bnio/async_io/bsd/kqueue_operations/socket.h>
 #include <bnio/async_io/random_access_file.h>
-#include <bnio/detail/bsd/io_context_native_io/common.h>
 #include <bnio/detail/bsd/io_context_native_io/file_factories.h>
 
 namespace bnio::detail {
@@ -127,14 +127,6 @@ namespace bnio::detail {
     async_io::local::stream_socket_view socket,
     const async_io::local::endpoint& endpoint) {
   return async_io::bsd_native::kqueue_connect_request(socket, endpoint);
-}
-
-/** Creates the descriptor-poll sender for the context. */
-template <io_context::schedule_kind Kind = io_context::schedule_kind::post>
-[[nodiscard]] inline auto make_poll_sender(io_context& context,
-                                           async_io::descriptor_view descriptor,
-                                           unsigned poll_mask) {
-  return native_poll_sender<Kind>(context, descriptor, poll_mask);
 }
 
 }  // namespace bnio::detail

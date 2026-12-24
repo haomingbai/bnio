@@ -18,21 +18,6 @@
 
 namespace bnio::detail {
 
-// Decides whether each read-all/write-all step probes for immediate
-// completion; the step handler sets eager to (bytes == expected), so a short
-// transfer disables the next probe.
-template <class State>
-class adaptive_eager_control {
- public:
-  explicit adaptive_eager_control(State* state) noexcept : state_(state) {}
-  [[nodiscard]] bool operator()() const noexcept {
-    return state_->context->enable_immediate_io() && state_->eager;
-  }
-
- private:
-  State* state_;
-};
-
 template <io_context::schedule_kind Kind>
 class socket_write_all_state {
  public:
@@ -57,7 +42,7 @@ class socket_write_all_state {
   [[nodiscard]] auto make_sender() noexcept {
     return make_io_sender<Kind>(
         *context, make_stream_write_request(socket, current_buffer(), flags),
-        adaptive_eager_control<socket_write_all_state<Kind> >{this});
+        transferred == 0);
   }
 
   void advance(std::size_t bytes) noexcept {
@@ -73,9 +58,6 @@ class socket_write_all_state {
   int flags;
   std::size_t transferred = 0;
   bool done = false;
-  // Set to (bytes == expected) by the step handler; a short transfer
-  // disables the next probe.
-  bool eager = true;
 };
 
 // Local (AF_UNIX) twin of socket_write_all_state: the step operation goes
@@ -105,7 +87,7 @@ class local_socket_write_all_state {
     return make_io_sender<Kind>(
         *context,
         make_local_stream_write_request(socket, current_buffer(), flags),
-        adaptive_eager_control<local_socket_write_all_state<Kind> >{this});
+        transferred == 0);
   }
 
   void advance(std::size_t bytes) noexcept {
@@ -121,9 +103,6 @@ class local_socket_write_all_state {
   int flags;
   std::size_t transferred = 0;
   bool done = false;
-  // Set to (bytes == expected) by the step handler; a short transfer
-  // disables the next probe.
-  bool eager = true;
 };
 
 }  // namespace bnio::detail
@@ -187,12 +166,11 @@ class write_all_step_factory {
   explicit write_all_step_factory(State* state) noexcept : state_(state) {}
 
   [[nodiscard]] auto operator()() const noexcept {
-    const std::size_t expected = state_->remaining();
+    // Each step requests the whole remainder. Only a positive short
+    // transfer can reach another step, which skips the optional probe.
     return bexec::let_value(
         state_->make_sender(),
-        [state = state_, expected](std::error_code ec,
-                                   std::size_t bytes) noexcept {
-          state->eager = (bytes == expected);
+        [state = state_](std::error_code ec, std::size_t bytes) noexcept {
           return write_all_step_complete(state, ec, bytes);
         });
   }

@@ -39,7 +39,7 @@ class stream_file_read_all_state {
   [[nodiscard]] auto make_sender() noexcept {
     return make_io_sender<Kind>(
         *context, make_stream_file_read_request(descriptor, current_buffer()),
-        adaptive_eager_control<stream_file_read_all_state<Kind> >{this});
+        transferred == 0);
   }
 
   void advance(std::size_t bytes) noexcept {
@@ -54,8 +54,6 @@ class stream_file_read_all_state {
   mutable_buffer buffer;
   std::size_t transferred = 0;
   bool done = false;
-  // Cleared after a short transfer, so the next step skips the eager probe.
-  bool eager = true;
 };
 
 }  // namespace bnio::detail

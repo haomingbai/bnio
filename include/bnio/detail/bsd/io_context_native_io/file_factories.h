@@ -12,8 +12,8 @@
 #else
 #define BNIO_DETAIL_BSD_IO_CONTEXT_NATIVE_IO_FILE_FACTORIES_H_
 
+#include <bnio/async_io/bsd/kqueue_operations/file.h>
 #include <bnio/async_io/random_access_file.h>
-#include <bnio/detail/bsd/io_context_native_io/common.h>
 
 namespace bnio::detail {
 
