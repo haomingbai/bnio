@@ -135,6 +135,11 @@ Rules that follow from the table:
   delivery to Phase 2 and the drainers. After a signal, use `join()` from
   ordinary code to wait for worker cleanup and accepted callbacks. Finish
   external calls and retire signal handlers before destroying the context.
+- The relative `steady_timer` constructor and `expires_after()` truncate
+  fractional clock ticks toward zero. Deadlines outside the clock range
+  saturate at `time_point::min()` (expired) or `time_point::max()` (no finite
+  timeout). A floating-point NaN acts like a zero delay. A timer with no
+  finite timeout can still be cancelled or rescheduled.
 - An unregistered timer (`context == nullptr`, observable via
   `steady_timer::has_context()`) is legal to keep using: `cancel()` and
   `expires_after()` return `0` (no pending waits to cancel; `expires_at()`

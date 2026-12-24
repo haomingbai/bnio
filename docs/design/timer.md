@@ -175,6 +175,11 @@ both the mutex and the gate before running receivers or waiting in the kernel.
 A worker that loses the final gate uses a 1 ms native timeout and retries.
 A successful empty snapshot allows an unbounded wait. A finite deadline
 bounds the native wait and ready operations go to the local CPU queue.
+Both workers [compare the deadline before subtracting](../../src/async_io/wait_deadline.h).
+A past deadline, including `time_point::min()`, produces a zero timeout.
+The `time_point::max()` sentinel leaves the native wait unbounded. If the
+native seconds field is too small, the worker waits for a bounded interval
+and checks the heap again.
 
 On BSD, `kevent()` takes a relative timeout. After `EINTR` the worker
 leaves a finite wait and checks the heap again before sleeping. It computes
@@ -188,7 +193,7 @@ only links the operation; it does not need a wakeup. Removing an earliest
 timer does not require a wakeup: the old passive timeout may fire once and the
 next loop check will select the new deadline.
 
-If the last awake Linux worker exits on a native error, a timer publisher
+If the last awake worker exits on a native error, a timer publisher
 may already have relied on it to update the deadline. The exiting worker
 [wakes one sleeper](architecture/worker-scheduling.md#52-timer-wakeups-wake_one_if_all_workers_sleeping)
 to check the heap again. If no worker remains, the application must run
