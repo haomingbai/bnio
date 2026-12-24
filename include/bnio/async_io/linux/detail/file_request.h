@@ -22,11 +22,13 @@
 
 namespace bnio::async_io::linux_native::detail {
 
+/** Identifies unsupported NOWAIT probes that should fall back to the ring. */
 [[nodiscard]] inline bool should_defer_nowait_error(int error) noexcept {
   return error == ENOSYS || error == EOPNOTSUPP || error == EINVAL ||
          error == ESPIPE;
 }
 
+/** Returns RWF_NOWAIT, including for older libc headers. */
 [[nodiscard]] constexpr int nowait_flag() noexcept {
 #ifdef RWF_NOWAIT
   return RWF_NOWAIT;
@@ -35,19 +37,21 @@ namespace bnio::async_io::linux_native::detail {
 #endif
 }
 
-// Only a stream may use the all-ones offset. Validate an explicit
-// position even when the caller skips the optional NOWAIT probe.
+/** Common stream and positioned file validation and NOWAIT probe. */
 class file_request : public byte_result {
  protected:
+  /** Selects the kernel file position for a stream. */
   explicit file_request(descriptor_view fd) noexcept
       : descriptor_(fd.native_handle()),
         offset_(static_cast<std::uint64_t>(-1)) {}
 
+  /** Checks an explicit offset before it can be used as a stream sentinel. */
   file_request(random_access_file file, std::uint64_t offset) noexcept
       : descriptor_(file.native_handle()),
         valid_(valid_random_access_offset(offset)),
         offset_(offset) {}
 
+  /** Validates the request even when skipping the optional syscall. */
   int start(bool eager, iovec view, bool write) noexcept {
     if (!valid_) return -EOVERFLOW;
 #if defined(SYS_preadv2) && defined(SYS_pwritev2)
@@ -71,24 +75,32 @@ class file_request : public byte_result {
 #endif
   }
 
+  /** Borrowed descriptor. */
   int descriptor_;
+  /** True for streams and representable explicit offsets. */
   bool valid_ = true;
+  /** Explicit offset or the current-position sentinel for streams. */
   std::uint64_t offset_;
 };
 
+/** One Linux file read. */
 class read_request : public file_request {
  public:
+  /** Reads at the current file position. */
   read_request(descriptor_view fd, buffer_view buffer) noexcept
       : file_request(fd), buffer_(buffer) {}
+  /** Reads at the supplied absolute offset. */
   read_request(random_access_file file, buffer_view buffer,
                std::uint64_t offset) noexcept
       : file_request(file, offset), buffer_(buffer) {}
 
+  /** Prepares the SQE for the validated offset. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     sqe.prep_read(descriptor_, buffer_.data, bounded_io_size(buffer_.size),
                   offset_);
   }
 
+  /** Attempts a NOWAIT read when enabled. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     return start(eager, {buffer_.data, bounded_io_size(buffer_.size)}, false);
   }
@@ -97,18 +109,23 @@ class read_request : public file_request {
   buffer_view buffer_;
 };
 
+/** One Linux file write. */
 class write_request : public file_request {
  public:
+  /** Writes at the current file position. */
   write_request(descriptor_view fd, const void* data, std::size_t size) noexcept
       : file_request(fd), data_(data), size_(bounded_io_size(size)) {}
+  /** Writes at the supplied absolute offset. */
   write_request(random_access_file file, const void* data, std::size_t size,
                 std::uint64_t offset) noexcept
       : file_request(file, offset), data_(data), size_(bounded_io_size(size)) {}
 
+  /** Prepares the SQE for the validated offset. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     sqe.prep_write(descriptor_, data_, size_, offset_);
   }
 
+  /** Attempts a NOWAIT write when enabled. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     return start(eager, {const_cast<void*>(data_), size_}, true);
   }

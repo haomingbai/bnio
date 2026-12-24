@@ -28,11 +28,12 @@ bnio/bnio.h  (umbrella)
 │       ├── detail/posix/io_context/write_all.h
 │       │   └── detail/posix/io_context/{stream_file_write_all,
 │       │                                random_access_write_all}.h
-│       ├── detail/linux/io_context_native_io/{common, factories,
-│       │                     file_factories, file, stream_file,
-│       │                     random_access_file, poll, socket}.h
-│       └── detail/bsd/io_context_native_io/{common, factories,
-│                                            file_factories}.h
+│       ├── detail/posix/io_context/{native_io_sender, schedule_policy}.h
+│       ├── detail/linux/io_context_native_io/{factories, file_factories}.h
+│       │   └── async_io/linux/detail/{io_uring_request_operation,
+│       │                              socket_request, file_request}.h
+│       └── detail/bsd/io_context_native_io/{factories, file_factories}.h
+│           └── async_io/bsd/kqueue_operations/detail/io_request.h
 ├── bnio/async_io/linux/io_uring_context.h
 │   ├── async_io/linux/io_uring_context_base.h
 │   │   ├── async_io/linux/io_uring_context_base/context.h

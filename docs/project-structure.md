@@ -140,10 +140,12 @@ High-level async runtime, stream owners, and buffer types.
   and `random_access_write_all.h`.
 - `detail/posix/io_context/stream_file_io.h` and `random_access_file_io.h` —
   context/scheduler file I/O forwarding definitions, split by access kind.
-- `detail/{linux,bsd}/io_context_native_io/` — backend-specific request
-  adapters and factories (plus Linux SQE models); they remain explicit because
-  readiness/retry and SQE/CQE lifecycles cannot be represented by an alias
-  alone.
+- `detail/posix/io_context/native_io_sender.h` — shared stop checks, queue
+  selection and completion for socket, file and poll requests.
+- `detail/{linux,bsd}/io_context_native_io/` — adapters from high-level
+  arguments to Layer 2 requests. Linux probes and SQE preparation live in
+  `async_io/linux/detail/`. BSD readiness and retry live in
+  `async_io/bsd/kqueue_operations/`.
 - `detail/posix/io_context/scheduler_operations.h` — scheduler-level I/O senders.
 - `ssl/detail/common.h` — shared SSL operation helpers.
 - `ssl/detail/buffers.h` — borrow-level buffer adapters for SSL operations.

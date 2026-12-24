@@ -590,7 +590,7 @@ TEST(IoContextDeferSchedulerTest, defer_accept_echo_smoke) {
 
 // Regression guard for the defer I/O policy: with the eager runtime switch
 // ON, a defer-kind read still attempts the eager immediate probe — the
-// schedule policy keeps k_immediate enabled for every current kind. The
+// context option applies to every scheduler kind. The
 // observation point is the socket receive queue right after start(),
 // before run(): the probe consumes the pending bytes synchronously on the
 // starting thread and publishes the completion through the shared CPU
@@ -643,7 +643,7 @@ TEST(IoContextDeferSchedulerTest,
 // Write-side twin of the read guard: with the eager runtime switch ON, a
 // defer-kind write pushes the payload into the peer's receive queue during
 // start() — the eager probe runs on the starting thread for every kind
-// that keeps k_immediate enabled.
+// when the context enables it.
 TEST(IoContextDeferSchedulerTest,
      defer_io_write_completes_eagerly_with_eager_on) {
   bnio::io_context_options options;

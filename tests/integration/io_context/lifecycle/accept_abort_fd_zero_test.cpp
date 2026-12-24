@@ -1,34 +1,6 @@
-// Reproduction for the accept-abort descriptor-ownership defect.
-//
-// EXPECTED TO FAIL until the accept path is fixed. These tests assert the
-// contract a caller is entitled to rely on; today bnio violates it. They are
-// written red-on-purpose so the fix has an unambiguous target.
-//
-// ---------------------------------------------------------------------------
-// The defect
-// ---------------------------------------------------------------------------
-// tcp_acceptor::async_accept completes with
-// (std::error_code, tcp_socket). The raw accept result travels through the
-// native layer as an `int` descriptor and the tcp layer unconditionally wraps
-// it into an owning tcp::socket (include/bnio/tcp/async_operations.h:27).
-//
-// When io_context::stop() aborts an in-flight accept, the native layer
-// delivers a *hard-coded* descriptor value of 0 together with
-// operation_canceled:
-//   include/bnio/detail/bsd/io_context_native_io/common.h:139-141      (BSD)
-//   include/bnio/detail/linux/io_context_native_io/common.h:210-212    (Linux)
-//
-// The tcp layer cannot tell that 0 apart from a real descriptor, so it builds
-// tcp::socket(0):
-//   * the constructor sets O_NONBLOCK on the process's stdin
-//     (include/bnio/tcp/socket.h:47-54),
-//   * the destructor closes it (src/posix/tcp.cpp:86 -> close_fd(), which
-//     only guards `fd < 0`, src/posix/tcp.cpp:39-47).
-//
-// The read/write models avoid the analogous problem by clamping with
-// std::max(0, result) — harmless there, because a negative result only means
-// "no bytes transferred". A descriptor value has no such clamp: 0 is a
-// *valid* descriptor, so the same idiom would be useless here.
+// An accept cancelled by the shared native_io_operation must deliver an
+// invalid descriptor. Passing 0 would give the TCP socket ownership of
+// stdin and close it on destruction. A successful accept can return 0.
 //
 // ---------------------------------------------------------------------------
 // Test hygiene

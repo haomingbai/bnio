@@ -20,11 +20,13 @@
 
 namespace bnio::async_io::linux_native::detail {
 
-// Socket and file requests both translate a signed native byte count.
+/** Translates a signed native result to a byte count for sockets and files. */
 struct byte_result {
+  /** Reports status with a count or a stopped completion. */
   using completion_signatures = bexec::completion_signatures<
       bexec::set_value_t(std::error_code, std::size_t), bexec::set_stopped_t()>;
 
+  /** Maps a negative result to zero bytes. */
   template <class Receiver>
   static void set_value(Receiver&& receiver, std::error_code ec, int result,
                         unsigned) noexcept {
@@ -33,6 +35,7 @@ struct byte_result {
   }
 };
 
+/** Adapts one optionally eager request to the io_uring worker interface. */
 template <class Request>
 class io_uring_request_operation : public io_uring_io_operation_base {
  public:
@@ -43,11 +46,13 @@ class io_uring_request_operation : public io_uring_io_operation_base {
   [[nodiscard]] bool rearm_on_eagain() const noexcept override { return true; }
 
  protected:
+  /** Constructs the request in the operation. */
   template <class R>
   explicit io_uring_request_operation(R&& request) noexcept(
       std::is_nothrow_constructible_v<Request, R>)
       : request_(std::forward<R>(request)) {}
 
+  /** Returns true when the initial step produced a terminal result. */
   [[nodiscard]] bool try_complete(bool eager) noexcept {
     if constexpr (requires { request_.start_io(eager); }) {
       result = request_.start_io(eager);
@@ -56,6 +61,7 @@ class io_uring_request_operation : public io_uring_io_operation_base {
     return false;
   }
 
+  /** Owns all request data referenced by the SQE except borrowed buffers. */
   Request request_;
 };
 

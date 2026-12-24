@@ -167,8 +167,8 @@ TEST(LocalIoContextTest, defer_kind_local_write_keeps_eager_probe) {
   bexec::start(operation);
 
   // The eager probe pushed the bytes into the peer's receive queue during
-  // start(), on the starting thread, for every kind that keeps k_immediate
-  // enabled — the local family included.
+  // start(), on the starting thread, for every scheduler kind,
+  // including operations on local sockets.
   std::array<char, 32> peek{};
   EXPECT_EQ(::recv(receiver_socket.native_handle(), peek.data(), peek.size(),
                    MSG_PEEK | MSG_DONTWAIT),

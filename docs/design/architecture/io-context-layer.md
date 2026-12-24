@@ -29,8 +29,8 @@ The aggregate `detail/posix/io_context/native_io.h` is included after the comple
 splitting a class definition across files. It owns the shared forwarding,
 timer-wait, and write-all templates, then selects only the backend request
 factories under `detail/{linux,bsd}/io_context_native_io/`. Those factories
-intentionally retain the distinct readiness versus completion semantics of the
-two native backends.
+adapt views and buffers to the selected Layer 2 backend. Both backends use
+the same `native_io_sender` and `native_io_operation`, including poll.
 
 ### Passive I/O Publication
 
@@ -72,9 +72,9 @@ this context, so accept re-arms and similar work rotate across all workers
 instead of staying pinned to the publishing worker's connection affinity. A
 Phase-2 `life_state` (`aborting` or `stopping`) returns `false` and the caller
 completes the operation inline; a Phase-1 `request_stop()` alone still
-accepts. Eager immediate completion is
-unchanged: a deferred operation still probes with a direct syscall at
-`start()`, and its completion is published through `publish_cpu_deferred()`.
+accepts. Defer affects queue selection only. When an eager probe is
+enabled, `start()` first checks for stop and then probes the descriptor.
+An immediate result goes through `publish_cpu_deferred()`.
 
 Workers give CPU work priority by default. A positive
 `cpu_batch_interval` adds [periodic checks](worker-scheduling.md#optional-checks-during-cpu-work)
@@ -199,11 +199,9 @@ calling `start()` begins the asynchronous I/O. The submission policy travels as
 a compile-time template parameter, `io_context::schedule_kind` (`dispatch`,
 `post`, or `defer`; the enumerator set lives in `bnio::detail` and the class
 re-exposes the alias): the `io_context::async_*` member templates default to
-`post` and forward the kind to `basic_scheduler<Kind>::async_*`, which
-instantiates the detail native senders (`native_io_sender<Kind>`,
-`native_poll_operation<Kind, ...>`, `resolve_sender<Kind>`) and the composed
-read/write-all states per kind; the `post` and `dispatch` instantiation paths
-are unchanged.
+`post`. The `basic_scheduler<Kind>::async_*` overloads forward that kind to
+the context, which builds `native_io_sender<Kind, Request>`,
+`resolve_sender<Kind>` or the corresponding composed transfer.
 
 #### Stream Level
 
@@ -341,18 +339,10 @@ operation; the abort machinery itself is untouched.
 
 #### Eager Immediate-Completion Toggle
 
-The eager switch is a runtime `io_context_options` field:
-`enable_immediate_io` (default `true`, immutable after construction; readable
-through `io_context::enable_immediate_io()`). Eager (default) issues one
-non-blocking syscall at `start()` and completes immediately unless it would
-block; non-eager skips the probe: BSD calls `perform_io()` and parks on a
-kqueue filter on EAGAIN, Linux submits the SQE directly. Results are identical
-in both modes — regular files never wait on kqueue readiness (EVFILT_READ on a
-regular file never fires), and non-eager connect still issues `::connect()`,
-ruling out false success. Linux accept/connect had no immediate attempt, so the
-modes are equivalent there. The switch is stored once at construction and read
-per operation; the scheduler/context factories no longer take a template
-parameter, and the read/write-all state honors it via the same runtime flag.
+The immutable `io_context_options::enable_immediate_io` option defaults to
+`true`. It controls optional probes. File offset validation and mandatory
+initial calls such as BSD connect still run when the option is off.
+[Read and write operations](io-context-read-all-eager.md) describes each path.
 
 ### Internal Header Layout
 
@@ -368,7 +358,8 @@ implementation:
 | `detail/posix/io_context/{timer_types,steady_timer}.h` | Timer slots, queues, state, and public `steady_timer`. |
 | `detail/posix/io_context/native_io.h` | Shared scheduler/context forwarding functions; selects backend request factories. |
 | `detail/posix/io_context/{timer_wait,write_all}.h` | Shared timer wait and composed full-write sender templates. |
-| `detail/{linux,bsd}/io_context_native_io/` | Backend-specific request adapters, factories, and (on Linux) SQE models. |
+| `detail/posix/io_context/native_io_sender.h` | Shared admission, queue routing and terminal delivery. |
+| `detail/{linux,bsd}/io_context_native_io/` | High-level adapters to native request objects. |
 | `src/posix/io_context{,_queue,_timer,_timer_state}.cpp` | Shared lifecycle, queue, timer, and timer-state implementations. |
 
 The request adapters are deliberately not macro-normalized: kqueue owns a

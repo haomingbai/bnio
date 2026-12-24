@@ -354,8 +354,8 @@ detail::native_operation_base                (intrusive node: next, result, flag
     = async_io::linux_native::io_uring_operation_base   (Linux)
     = async_io::bsd_native::kqueue_operation_base       (BSD)
     ├── detail::native_io_operation_base        (io_context::operation_base)
-    │     ├── detail::native_io_operation<Kind, Request, Control, Receiver>
-    │     └── detail::native_poll_operation<Kind, Receiver>  (kqueue)
+    │     └── detail::native_request_operation<Request>  (platform alias)
+    │           └── detail::native_io_operation<Kind, Request, Receiver>
     ├── detail::timer_operation_base
     ├── detail::resolve_operation<Kind, Receiver>
     └── io_context::schedule_sender<Kind>::operation<Receiver>
@@ -647,9 +647,11 @@ such as zero bytes transferred. The same arbitration applies to a token
 already cancelled at startup, a rejected publication and a queued request
 aborted during shutdown.
 
-The [Linux](../../include/bnio/detail/linux/io_context_native_io/common.h)
-and [BSD](../../include/bnio/detail/bsd/io_context_native_io/common.h)
-operations deliver real results and native errors, including kernel
+The [shared operation](../../include/bnio/detail/posix/io_context/native_io_sender.h)
+checks both the token and the context before any native probe. Phase 1 can
+still queue cancellation for later delivery. Phase 2 rejects new work and
+the caller completes it inline. A stop racing a probe cannot undo the
+syscall. Both backends deliver real results and native errors, including kernel
 `ECANCELED`, without another token check. The high-level `schedule()`
 operation checks the token first, then `context_->is_stopped()`, and
 delivers success if neither requested cancellation.

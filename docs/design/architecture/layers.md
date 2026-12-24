@@ -18,7 +18,7 @@ graph TB
         C2_datagram["datagram_socket_view<br/>(non-owning)"]
         C2_local["local::stream_socket_view / datagram_socket_view<br/>(non-owning AF_UNIX)"]
         C2_ip["address / endpoint<br/>(value types)"]
-        C2_native["linux_native::io_uring_*<br/>(platform operations)"]
+        C2_native["linux_native::io_uring_*<br/>bsd_native::kqueue_*"]
     end
 
     subgraph L1["Layer 1 — bnio::base"]
@@ -41,6 +41,12 @@ graph TB
     C3_local -.->|"view()"| C2_local
     C3_buf -.->|"view()"| C2_buf
 ```
+
+Layer 1 exposes the native calls and their results. Layer 2 owns the
+platform rules for initiation, readiness, retries and submission. Layer 3
+converts high-level buffers and views at the factory boundary, then shares
+stop checks, queue selection, result delivery and multi-step transfers.
+For a concrete path see [read and write operations](io-context-read-all-eager.md).
 
 ## The Ownership Dimension
 

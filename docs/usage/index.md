@@ -156,12 +156,12 @@ Rules that follow from the table:
 - Already-completed results are delivered unchanged: work whose result exists
   before a stop is not fabricated as cancelled.
 - Queued I/O that has not reached the kernel is aborted by a stop and completes
-  with `set_value(operation_canceled, ...)`. Operations that can complete
-  eagerly (the probe inside `start()` finds the fd ready) are **best-effort**:
-  the probe is a plain syscall outside the submission path, so a stop neither
-  reverts it nor affects descriptor lifetime — its real result is delivered as
-  it is. Checking stop state and keeping the operation's objects alive remain
-  the receiver's responsibility. For TLS streams this covers
+  with `set_value(operation_canceled, ...)`. Each native I/O step checks the
+  receiver's stop token and the context before touching the descriptor.
+  After `request_stop()`, a new step can queue its cancellation without
+  reading or writing any bytes. A stop racing an eager syscall cannot undo
+  its effects. Keep the descriptor and buffers alive through completion.
+  For TLS streams this covers
   staged completions too: a handshake or read/write result the SSL state
   machine has already produced (a TLS failure, an orderly close, transferred
   bytes) is delivered unchanged even when the context stopped before the
@@ -445,7 +445,8 @@ constructed from an fd or a `descriptor_view`) the same four operations are
 **positioned**: each takes a mandatory trailing `offset` argument and leaves
 the kernel file position untouched; read-all/write-all on this view advance
 through `offset + transferred` per step, and an offset beyond the `int64_t`
-range fails with `EOVERFLOW`. Use streaming for sequential files, pipes, and
+range fails with `EOVERFLOW` even when `enable_immediate_io` is false.
+An explicit `UINT64_MAX` never selects streaming. Use streaming for sequential files, pipes, and
 ttys; use positioned I/O when the caller computes every offset (parallel range
 I/O, headers, database pages). Keep at most one streaming operation in flight
 per descriptor — concurrent streaming operations race on the shared kernel

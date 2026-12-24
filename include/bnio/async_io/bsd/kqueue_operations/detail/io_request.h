@@ -79,11 +79,13 @@ class kqueue_request_operation : public kqueue_io_operation_base {
   }
 
  protected:
+  /** Constructs the request in the operation. */
   template <class R>
   explicit kqueue_request_operation(R&& request) noexcept(
       std::is_nothrow_constructible_v<Request, R>)
       : request_(std::forward<R>(request)) {}
 
+  /** Runs mandatory setup even when optional probing is disabled. */
   [[nodiscard]] bool try_complete(bool eager) noexcept {
     if constexpr (has_start_io<Request>) {
       if constexpr (has_start_deferred<Request>) {
@@ -96,6 +98,7 @@ class kqueue_request_operation : public kqueue_io_operation_base {
     return false;
   }
 
+  /** Retains the native request across readiness notifications. */
   Request request_;
 };
 

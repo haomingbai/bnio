@@ -22,23 +22,28 @@
 
 namespace bnio::async_io::linux_native::detail {
 
+/** Normalizes a socket probe result. Interrupted calls fall back to the ring.
+ */
 inline int immediate_socket_result(ssize_t result) noexcept {
   if (result >= 0) return static_cast<int>(result);
   const int error = errno;
   return error == EINTR ? -EAGAIN : -error;
 }
 
-// Connected datagrams and streams use the same recv/send operations.
+/** One receive on a connected datagram or stream socket. */
 class receive_request : public byte_result {
  public:
+  /** Borrows the descriptor and writable buffer. */
   receive_request(int descriptor, buffer_view buffer, int flags) noexcept
       : descriptor_(descriptor), buffer_(buffer), flags_(flags) {}
 
+  /** Prepares a recv SQE with the caller’s flags. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     sqe.prep_recv(descriptor_, buffer_.data, bounded_io_size(buffer_.size),
                   flags_);
   }
 
+  /** Tries recv with MSG_DONTWAIT when eager. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!eager) return -EAGAIN;
     return immediate_socket_result(::recv(descriptor_, buffer_.data,
@@ -52,8 +57,10 @@ class receive_request : public byte_result {
   int flags_;
 };
 
+/** One send on a connected datagram or stream socket. */
 class send_request : public byte_result {
  public:
+  /** Borrows the descriptor and payload, bounding the SQE length. */
   send_request(int descriptor, const void* data, std::size_t size,
                int flags) noexcept
       : descriptor_(descriptor),
@@ -61,10 +68,12 @@ class send_request : public byte_result {
         size_(bounded_io_size(size)),
         flags_(flags) {}
 
+  /** Prepares a send SQE with the caller’s flags. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     sqe.prep_send(descriptor_, data_, size_, flags_);
   }
 
+  /** Tries send with MSG_DONTWAIT when eager. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!eager) return -EAGAIN;
     return immediate_socket_result(
@@ -78,9 +87,11 @@ class send_request : public byte_result {
   int flags_;
 };
 
+/** Datagram receive with operation-owned address and message storage. */
 template <class Endpoint>
 class receive_from_request : public byte_result {
  public:
+  /** Borrows a buffer and destination for the decoded peer address. */
   receive_from_request(int descriptor, buffer_view buffer, Endpoint& endpoint,
                        int flags) noexcept
       : descriptor_(descriptor),
@@ -88,6 +99,7 @@ class receive_from_request : public byte_result {
         endpoint_(&endpoint),
         flags_(flags) {}
 
+  /** Binds the recvmsg vectors after the request reaches its final address. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     remote_address_ = {};
     buffer_entry_ = {buffer_.data, bounded_io_size(buffer_.size)};
@@ -99,6 +111,7 @@ class receive_from_request : public byte_result {
     sqe.prep_recvmsg(descriptor_, &message_, static_cast<unsigned>(flags_));
   }
 
+  /** Tries recvfrom when eager and saves the returned address length. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!eager) return -EAGAIN;
     message_.msg_namelen = sizeof(remote_address_);
@@ -108,6 +121,7 @@ class receive_from_request : public byte_result {
         &message_.msg_namelen));
   }
 
+  /** Decodes the peer only on success and reports a zero count on failure. */
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned flags) noexcept {
@@ -143,8 +157,10 @@ class receive_from_request : public byte_result {
   int flags_;
 };
 
+/** Datagram send with an owned copy of the native destination. */
 class send_to_request : public byte_result {
  public:
+  /** Copies the endpoint and borrows the payload. */
   template <class Endpoint>
   send_to_request(int descriptor, const void* data, std::size_t size,
                   const Endpoint& endpoint, int flags) noexcept
@@ -154,6 +170,7 @@ class send_to_request : public byte_result {
         flags_(flags),
         remote_address_(endpoint) {}
 
+  /** Binds the sendmsg vectors after the request reaches its final address. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     buffer_entry_ = {const_cast<void*>(data_), size_};
     message_ = {};
@@ -164,6 +181,7 @@ class send_to_request : public byte_result {
     sqe.prep_sendmsg(descriptor_, &message_, static_cast<unsigned>(flags_));
   }
 
+  /** Tries sendto with MSG_DONTWAIT when eager. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!eager) return -EAGAIN;
     return immediate_socket_result(
@@ -181,19 +199,24 @@ class send_to_request : public byte_result {
   msghdr message_{};
 };
 
+/** Submission-only accept on a listening descriptor. */
 class accept_request {
  public:
+  /** Reports the accepted descriptor or a stopped completion. */
   using completion_signatures =
       bexec::completion_signatures<bexec::set_value_t(std::error_code, int),
                                    bexec::set_stopped_t()>;
 
+  /** Stores the listener and native accept flags. */
   accept_request(int descriptor, int flags) noexcept
       : descriptor_(descriptor), flags_(flags) {}
 
+  /** Prepares accept without requesting a peer address. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     sqe.prep_accept(descriptor_, nullptr, nullptr, flags_);
   }
 
+  /** Forwards the signed descriptor, preserving negative failure values. */
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned) noexcept {
@@ -206,22 +229,28 @@ class accept_request {
   int flags_;
 };
 
+/** Submission-only connect with an owned destination address. */
 class connect_request {
  public:
+  /** Reports connection status or a stopped completion. */
   using completion_signatures =
       bexec::completion_signatures<bexec::set_value_t(std::error_code),
                                    bexec::set_stopped_t()>;
 
+  /** Encodes an IP destination. */
   connect_request(int descriptor, const ip::endpoint& endpoint) noexcept
       : descriptor_(descriptor), address_(endpoint) {}
 
+  /** Encodes a local socket destination. */
   connect_request(int descriptor, const local::endpoint& endpoint) noexcept
       : descriptor_(descriptor), address_(endpoint) {}
 
+  /** Prepares connect against the stored address. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     sqe.prep_connect(descriptor_, address_.data(), address_.size());
   }
 
+  /** Delivers the connection status. */
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int,
                  unsigned) noexcept {

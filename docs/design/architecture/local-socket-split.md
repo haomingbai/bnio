@@ -87,7 +87,7 @@ it into models without ever recovering what family the descriptor belongs to:
 
 - Linux: `make_stream_write_request` → `socket_write_model`
   (`include/bnio/detail/linux/io_context_native_io/factories.h:24-27`,
-  `include/bnio/detail/linux/io_context_native_io/socket.h:55-90`)
+  `include/bnio/async_io/linux/detail/socket_request.h`)
 - BSD: `make_stream_write_request` → `kqueue_send_request`
   (`include/bnio/detail/bsd/io_context_native_io/factories.h:30-34`)
 
@@ -378,11 +378,11 @@ All new `io_context` overloads are member templates over
 `io_context::schedule_kind`, exactly like the existing ones
 (`include/bnio/detail/posix/io_context/native_io.h:36-121`). Concretely:
 
-- **Eager (`try_immediate`) path**: local stream read/write models keep the
+- **Eager path**: local stream read/write models keep the
   immediate probe — nonblocking `recv`/`send` with `MSG_DONTWAIT` behaves on
-  AF_UNIX exactly as on TCP. `has_immediate_io`
-  (`include/bnio/detail/linux/io_context_native_io/common.h:45-48`) applies
-  unchanged. Accept/connect stay submission-only, matching TCP.
+  AF_UNIX exactly as on TCP. The Linux request adapter
+  (`include/bnio/async_io/linux/detail/io_uring_request_operation.h`)
+  invokes `start_io` for requests that offer a probe. Accept/connect stay submission-only, matching TCP.
 - **defer kind**: publication is already type-blind (it operates on
   operation bases, not views), so `schedule_kind::defer` needs no local
   special-casing.
@@ -400,8 +400,8 @@ The split point is the `detail` factory functions
 them, overload resolution on distinct view types carries the family; below
 them, models need only a descriptor.
 
-On Linux, the socket models currently store a view
-(`include/bnio/detail/linux/io_context_native_io/socket.h:50,87,124,163,...`)
+Before the split, Linux socket models stored a view
+(`include/bnio/async_io/linux/detail/socket_request.h`)
 solely to extract `native_handle()`. Changing those members to a plain
 `int descriptor` lets one model body serve both families, with factories
 overloading on view type:
@@ -429,7 +429,7 @@ SEND_ZC probe result can only be consulted from the TCP-stream factory.**
 
 ### 4.2 Linux / BSD symmetry
 
-- **Linux models** (`detail/linux/io_context_native_io/socket.h`): read,
+- **Linux models** (`async_io/linux/detail/socket_request.h`): read,
   write, datagram send/receive/send-to/receive-from models become
   descriptor-typed (§4.1). `accept_model` and `connect_model` gain local
   variants that take `const local::endpoint&` and build `sockaddr_un`.
@@ -536,7 +536,7 @@ proposal; they are listed to show the split is what unblocks them.
   `make_local_endpoint` returns `nullopt`, and receive-from-style
   completions report `std::errc::address_family_not_supported` with the
   endpoint reset — byte-for-byte the behavior of the IP decoders today
-  (`include/bnio/detail/linux/io_context_native_io/socket.h:207-225`).
+  (`include/bnio/async_io/linux/detail/socket_request.h`).
 - **Oversized paths** report `std::errc::invalid_argument` from the
   `sockaddr_un` conversion, before any syscall.
 - **Type mismatch** (an AF_UNIX fd assigned into a `tcp::socket`, or vice
