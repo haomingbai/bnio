@@ -28,9 +28,7 @@ class shutdown_operation
       operation_base<shutdown_operation<Scheduler, NextLayer, Receiver>,
                      Scheduler, NextLayer, Receiver>;
 
-  shutdown_operation(Scheduler scheduler, tcp::stream<NextLayer>& stream,
-                     Receiver receiver)
-      : base(std::move(scheduler), stream, std::move(receiver)) {}
+  using base::base;
 
   void on_start() noexcept { run_shutdown(); }
 

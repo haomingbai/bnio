@@ -35,7 +35,8 @@ class step_sender {
   explicit step_sender(State* state) noexcept : state_(state) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) const noexcept {
+  auto connect(Receiver receiver) const
+      noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
     return step_operation<State, std::remove_cvref_t<Receiver>>(
         state_, std::move(receiver));
   }
@@ -114,7 +115,8 @@ class step_operation {
   using child_operations_type = bexec::detail::manual_variant<
       bexec::type_list<read_operation_type, write_operation_type>>;
 
-  step_operation(State* state, Receiver receiver)
+  step_operation(State* state, Receiver&& receiver) noexcept(
+      std::is_nothrow_move_constructible_v<Receiver>)
       : state_(state), receiver_(std::move(receiver)) {}
 
   void start() noexcept {

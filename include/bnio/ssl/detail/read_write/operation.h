@@ -65,8 +65,15 @@ class io_operation {
   using repeat_operation_type = decltype(bexec::connect(
       std::declval<repeat_sender_type>(), std::declval<repeat_receiver>()));
 
-  io_operation(std::remove_cvref_t<Scheduler> scheduler,
-               tcp::stream<NextLayer>& stream, Holder buffer, Receiver receiver)
+  static constexpr bool nothrow_connect =
+      std::is_nothrow_constructible_v<state_type, Scheduler&&,
+                                      tcp::stream<NextLayer>&, Holder&&> &&
+      std::is_nothrow_move_constructible_v<Receiver> &&
+      noexcept(bexec::connect(std::declval<repeat_sender_type>(),
+                              std::declval<repeat_receiver>()));
+
+  io_operation(Scheduler&& scheduler, tcp::stream<NextLayer>& stream,
+               Holder&& buffer, Receiver&& receiver) noexcept(nothrow_connect)
       : state_(std::move(scheduler), stream, std::move(buffer)),
         receiver_(std::move(receiver)),
         repeat_operation_(bexec::connect(
@@ -84,19 +91,19 @@ class io_operation {
       complete_stopped();
       return;
     }
-    if (empty_buffer()) {
+    if (state_.buffer.size() == 0) {
       complete_value(base::empty_error_code, 0);
       return;
     }
 
+    if (!state_.stream->valid()) {
+      complete_value(base::make_no_ssl_error(), 0);
+      return;
+    }
     bexec::start(repeat_operation_);
   }
 
  private:
-  [[nodiscard]] bool empty_buffer() const noexcept {
-    return state_.buffer.size() == 0;
-  }
-
   void complete_value(std::error_code ec, std::size_t bytes) noexcept {
     if constexpr (Application == application_io::read) {
       state_.buffer.commit(bytes);
@@ -115,19 +122,6 @@ class io_operation {
   receiver_type receiver_;
   repeat_operation_type repeat_operation_;
 };
-
-template <class Scheduler, class NextLayer, class Holder, class Receiver>
-using read_operation = io_operation<Scheduler, NextLayer, Holder, Receiver,
-                                    application_io::read, false>;
-
-template <class Scheduler, class NextLayer, class Holder, class Receiver>
-using write_operation = io_operation<Scheduler, NextLayer, Holder, Receiver,
-                                     application_io::write, true>;
-
-template <class Scheduler, class NextLayer, class Holder, class Receiver>
-using write_some_operation =
-    io_operation<Scheduler, NextLayer, Holder, Receiver, application_io::write,
-                 false>;
 
 }  // namespace detail
 /** @endcond */

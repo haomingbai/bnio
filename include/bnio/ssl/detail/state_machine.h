@@ -49,8 +49,11 @@ class operation_base {
   using scheduler_type = std::remove_cvref_t<Scheduler>;
   using receiver_type = std::remove_cvref_t<Receiver>;
 
+  static constexpr bool nothrow_move =
+      std::is_nothrow_move_constructible_v<Scheduler> &&
+      std::is_nothrow_move_constructible_v<Receiver>;
   operation_base(Scheduler scheduler, tcp::stream<NextLayer>& stream,
-                 Receiver receiver)
+                 Receiver&& receiver) noexcept(nothrow_move)
       : scheduler_(std::move(scheduler)),
         stream_(&stream),
         receiver_(std::move(receiver)) {}
@@ -68,6 +71,10 @@ class operation_base {
       return;
     }
 
+    if (!stream_->valid()) {
+      post_complete_error(base::make_no_ssl_error());
+      return;
+    }
     static_cast<Derived*>(this)->on_start();
   }
 

@@ -14,6 +14,7 @@
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/just.hpp>
+#include <concepts>
 #include <cstddef>
 #include <system_error>
 #include <type_traits>
@@ -46,60 +47,36 @@ template <class Scheduler, class NextLayer>
 using handshake_sender =
     handshake_retry_sender<Scheduler, NextLayer, handshake_default_factory>;
 
-/** Sender for one plaintext SSL read operation. */
-template <class Scheduler, class NextLayer, class Holder>
-class read_sender {
- public:
+/** Plaintext reads and writes share their connection and storage. */
+template <class Scheduler, class NextLayer, class Holder,
+          application_io Application, bool CompleteBuffer>
+struct io_sender {
   using completion_signatures = bexec::completion_signatures<
       bexec::set_value_t(std::error_code, std::size_t), bexec::set_stopped_t()>;
 
-  read_sender(Scheduler scheduler, tcp::stream<NextLayer>& stream,
-              Holder buffer)
-      : scheduler_(std::move(scheduler)),
-        stream_(&stream),
-        buffer_(std::move(buffer)) {}
+  Scheduler scheduler;
+  tcp::stream<NextLayer>* stream;
+  Holder buffer;
 
   template <class Receiver>
-  auto connect(Receiver receiver) && {
-    return read_operation<Scheduler, NextLayer, Holder,
-                          std::remove_cvref_t<Receiver>>(
-        std::move(scheduler_), *stream_, std::move(buffer_),
-        std::move(receiver));
-  }
-
- private:
-  Scheduler scheduler_;
-  tcp::stream<NextLayer>* stream_;
-  Holder buffer_;
-};
-
-/** Sender for one plaintext SSL write operation. */
-template <class Scheduler, class NextLayer, class Holder, bool CompleteBuffer>
-class write_sender {
- public:
-  using completion_signatures = bexec::completion_signatures<
-      bexec::set_value_t(std::error_code, std::size_t), bexec::set_stopped_t()>;
-
-  write_sender(Scheduler scheduler, tcp::stream<NextLayer>& stream,
-               Holder buffer)
-      : scheduler_(std::move(scheduler)),
-        stream_(&stream),
-        buffer_(std::move(buffer)) {}
+  using operation = io_operation<Scheduler, NextLayer, Holder, Receiver,
+                                 Application, CompleteBuffer>;
 
   template <class Receiver>
-  auto connect(Receiver receiver) && {
-    return io_operation<Scheduler, NextLayer, Holder,
-                        std::remove_cvref_t<Receiver>, application_io::write,
-                        CompleteBuffer>(std::move(scheduler_), *stream_,
-                                        std::move(buffer_),
-                                        std::move(receiver));
+  auto connect(Receiver receiver) && noexcept(noexcept(operation<Receiver>(
+      std::move(scheduler), *stream, std::move(buffer), std::move(receiver)))) {
+    return operation<Receiver>(std::move(scheduler), *stream, std::move(buffer),
+                               std::move(receiver));
   }
-
- private:
-  Scheduler scheduler_;
-  tcp::stream<NextLayer>* stream_;
-  Holder buffer_;
 };
+
+template <application_io Application, bool CompleteBuffer, class Scheduler,
+          class NextLayer, class Holder>
+auto make_io_sender(Scheduler&& scheduler, tcp::stream<NextLayer>& stream,
+                    Holder holder) {
+  return io_sender<Scheduler, NextLayer, Holder, Application, CompleteBuffer>{
+      std::move(scheduler), &stream, std::move(holder)};
+}
 
 /** Sender for the SSL shutdown operation. */
 template <class Scheduler, class NextLayer>
@@ -113,9 +90,19 @@ class shutdown_sender {
       : scheduler_(std::move(scheduler)), stream_(&stream) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) const {
-    return shutdown_operation<Scheduler, NextLayer,
-                              std::remove_cvref_t<Receiver>>(
+  auto connect(Receiver receiver) && noexcept(
+      noexcept(shutdown_operation<Scheduler, NextLayer, Receiver>(
+          std::move(scheduler_), *stream_, std::move(receiver)))) {
+    return shutdown_operation<Scheduler, NextLayer, Receiver>(
+        std::move(scheduler_), *stream_, std::move(receiver));
+  }
+
+  template <class Receiver>
+    requires std::copy_constructible<Scheduler>
+  auto connect(Receiver receiver) const& noexcept(
+      noexcept(shutdown_operation<Scheduler, NextLayer, Receiver>(
+          scheduler_, *stream_, std::move(receiver)))) {
+    return shutdown_operation<Scheduler, NextLayer, Receiver>(
         scheduler_, *stream_, std::move(receiver));
   }
 

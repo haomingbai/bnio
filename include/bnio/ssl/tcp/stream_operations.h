@@ -41,47 +41,33 @@ auto stream<NextLayer>::async_handshake(Scheduler scheduler,
 template <class NextLayer>
 template <class Scheduler, class Buffer>
 auto stream<NextLayer>::async_read(Scheduler scheduler, Buffer&& buffer, int) {
-  auto holder =
-      bnio::detail::make_mutable_buffer_holder(std::forward<Buffer>(buffer));
-  using scheduler_type = std::remove_cvref_t<Scheduler>;
-  using holder_type = decltype(holder);
-  return detail::read_sender<scheduler_type, NextLayer, holder_type>(
-      std::move(scheduler), *this, std::move(holder));
+  return detail::make_io_sender<detail::application_io::read, false>(
+      std::move(scheduler), *this,
+      bnio::detail::make_mutable_buffer_holder(std::forward<Buffer>(buffer)));
 }
 
 template <class NextLayer>
 template <class Scheduler, class Buffer>
 auto stream<NextLayer>::async_read_some(Scheduler scheduler, Buffer&& buffer,
-                                        int) {
-  auto holder =
-      bnio::detail::make_mutable_buffer_holder(std::forward<Buffer>(buffer));
-  using scheduler_type = std::remove_cvref_t<Scheduler>;
-  using holder_type = decltype(holder);
-  return detail::read_sender<scheduler_type, NextLayer, holder_type>(
-      std::move(scheduler), *this, std::move(holder));
+                                        int flags) {
+  return async_read(std::move(scheduler), std::forward<Buffer>(buffer), flags);
 }
 
 template <class NextLayer>
 template <class Scheduler, class Buffer>
 auto stream<NextLayer>::async_write(Scheduler scheduler, Buffer&& buffer, int) {
-  auto holder =
-      bnio::detail::make_const_buffer_holder(std::forward<Buffer>(buffer));
-  using scheduler_type = std::remove_cvref_t<Scheduler>;
-  using holder_type = decltype(holder);
-  return detail::write_sender<scheduler_type, NextLayer, holder_type, true>(
-      std::move(scheduler), *this, std::move(holder));
+  return detail::make_io_sender<detail::application_io::write, true>(
+      std::move(scheduler), *this,
+      bnio::detail::make_const_buffer_holder(std::forward<Buffer>(buffer)));
 }
 
 template <class NextLayer>
 template <class Scheduler, class Buffer>
 auto stream<NextLayer>::async_write_some(Scheduler scheduler, Buffer&& buffer,
                                          int) {
-  auto holder =
-      bnio::detail::make_const_buffer_holder(std::forward<Buffer>(buffer));
-  using scheduler_type = std::remove_cvref_t<Scheduler>;
-  using holder_type = decltype(holder);
-  return detail::write_sender<scheduler_type, NextLayer, holder_type, false>(
-      std::move(scheduler), *this, std::move(holder));
+  return detail::make_io_sender<detail::application_io::write, false>(
+      std::move(scheduler), *this,
+      bnio::detail::make_const_buffer_holder(std::forward<Buffer>(buffer)));
 }
 
 template <class NextLayer>

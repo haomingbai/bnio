@@ -98,9 +98,12 @@ class handshake_retry_operation
       noexcept(bexec::connect(std::declval<retry_sender_type>(),
                               std::declval<retry_receiver>()));
 
+  static constexpr bool nothrow_connect =
+      base::nothrow_move && std::is_nothrow_move_constructible_v<Factory>;
+
   handshake_retry_operation(Scheduler scheduler, tcp::stream<NextLayer>& stream,
                             handshake_type type, Factory factory,
-                            Receiver receiver)
+                            Receiver&& receiver) noexcept(nothrow_connect)
       : base(std::move(scheduler), stream, std::move(receiver)),
         type_(type),
         factory_(std::move(factory)) {}
@@ -111,19 +114,8 @@ class handshake_retry_operation
   handshake_retry_operation(handshake_retry_operation&&) = delete;
   handshake_retry_operation& operator=(handshake_retry_operation&&) = delete;
 
-  /**
-   * Runs the first SSL attempt, or reports the invalid-stream error.
-   *
-   * The factory is never invoked when the stream has no SSL object.
-   */
+  /** Runs the first SSL attempt after the shared stream check. */
   void on_start() noexcept {
-    if (!this->stream_->valid()) {
-      // No OpenSSL call happens here, so there is no OpenSSL error to read:
-      // report the dedicated no-OpenSSL-error value.
-      this->post_complete_error(bnio::ssl::base::make_no_ssl_error());
-      return;
-    }
-
     if (type_ == handshake_type::client) {
       SSL_set_connect_state(native_ssl(*this->stream_));
     } else {
@@ -521,20 +513,24 @@ class handshake_retry_sender {
         factory_(std::move(factory)) {}
 
   template <class Receiver>
-  auto connect(Receiver receiver) && {
-    return handshake_retry_operation<
-        Scheduler, NextLayer, std::remove_cvref_t<Receiver>, factory_type>(
-        std::move(scheduler_), *stream_, type_, std::move(factory_),
-        std::move(receiver));
+  using operation =
+      handshake_retry_operation<Scheduler, NextLayer, Receiver, factory_type>;
+
+  template <class Receiver>
+  auto connect(Receiver receiver) && noexcept(
+      noexcept(operation<Receiver>(std::move(scheduler_), *stream_, type_,
+                                   std::move(factory_), std::move(receiver)))) {
+    return operation<Receiver>(std::move(scheduler_), *stream_, type_,
+                               std::move(factory_), std::move(receiver));
   }
 
   template <class Receiver>
     requires(std::copy_constructible<Scheduler> &&
              std::copy_constructible<factory_type>)
-  auto connect(Receiver receiver) const& {
-    return handshake_retry_operation<
-        Scheduler, NextLayer, std::remove_cvref_t<Receiver>, factory_type>(
-        scheduler_, *stream_, type_, factory_, std::move(receiver));
+  auto connect(Receiver receiver) const& noexcept(noexcept(operation<Receiver>(
+      scheduler_, *stream_, type_, factory_, std::move(receiver)))) {
+    return operation<Receiver>(scheduler_, *stream_, type_, factory_,
+                               std::move(receiver));
   }
 
  private:

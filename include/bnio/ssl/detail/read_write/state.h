@@ -31,10 +31,6 @@ enum class io_phase {
   done,
 };
 
-template <class Scheduler, class NextLayer, class Holder, class Receiver,
-          application_io Application, bool CompleteBuffer>
-class io_operation;
-
 template <class State, class Receiver>
 class step_operation;
 
@@ -49,8 +45,12 @@ struct io_state {
       Application == application_io::read ? resume_action::application_read
                                           : resume_action::application_write;
 
-  io_state(scheduler_type scheduler, tcp::stream<NextLayer>& stream,
-           Holder buffer)
+  io_state(
+      scheduler_type&& scheduler, tcp::stream<NextLayer>& stream,
+      Holder&& buffer) noexcept(std::
+                                    is_nothrow_move_constructible_v<
+                                        scheduler_type> &&
+                                std::is_nothrow_move_constructible_v<Holder>)
       : scheduler(std::move(scheduler)),
         stream(&stream),
         buffer(std::move(buffer)) {}
