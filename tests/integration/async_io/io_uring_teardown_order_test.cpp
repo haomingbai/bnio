@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -19,12 +20,13 @@ using namespace bnio_async_io_io_uring_test;
 
 // One-shot receiver for the trigger read: the pipe it reads is already
 // readable, so it completes normally and forces teardown from inside the
-// run loop while the second read is still inflight in the kernel.
+// run loop while the other reads are still inflight in the kernel.
 struct teardown_trigger_receiver {
   io_uring_context* context = nullptr;
   bool* delivered = nullptr;
   std::error_code* error = nullptr;
 
+  bexec::inplace_stop_source* source = nullptr;
   bool shared_stop = false;
 
   void set_value(std::error_code ec, int /*result*/,
@@ -33,6 +35,7 @@ struct teardown_trigger_receiver {
     if (error != nullptr) {
       *error = ec;
     }
+    (void)source->request_stop();
     if (shared_stop) {
       context->get_global_state()->life_state.store(
           static_cast<int>(bnio::async_io::stop_transition::stopping),
@@ -55,24 +58,30 @@ enum class delivery_kind {
   stopped,
 };
 
-// Observe the ring from inside the cancellation callback, before run()
-// returns and the owner destroys the context.
+struct pending_read {
+  std::array<char, 16> buffer{};
+  int pipe[2] = {-1, -1};
+  int deliveries = 0;
+  delivery_kind kind = delivery_kind::none;
+  std::error_code error;
+  bool with_token = false;
+};
+
+// Inspect each pipe before run() returns and the owner destroys the context.
 struct abort_observer_receiver {
-  io_uring_context* context = nullptr;
-  bool* delivered = nullptr;
-  bool* ring_open_at_delivery = nullptr;
-  int* read_end = nullptr;
-  int write_end = -1;
-  delivery_kind* kind = nullptr;
-  std::error_code* error = nullptr;
+  io_uring_context* context;
+  pending_read* read;
+  stop_env env;
+
+  [[nodiscard]] stop_env get_env() const noexcept { return env; }
 
   void observe() noexcept {
-    *delivered = true;
-    *ring_open_at_delivery = context->is_open();
+    ASSERT_EQ(++read->deliveries, 1);
+    EXPECT_FALSE(context->is_open());
     // Drop the last application reference as a cancellation handler may.
     // An inflight kernel read would still keep the pipe reader alive.
-    ASSERT_EQ(::close(std::exchange(*read_end, -1)), 0);
-    pollfd writer{write_end, 0, 0};
+    ASSERT_EQ(::close(std::exchange(read->pipe[0], -1)), 0);
+    pollfd writer{read->pipe[1], 0, 0};
     ASSERT_EQ(::poll(&writer, 1, 0), 1);
     EXPECT_NE(writer.revents & POLLERR, 0);
   }
@@ -81,16 +90,16 @@ struct abort_observer_receiver {
                  unsigned /*flags*/) noexcept {
     observe();
     if (ec) {
-      *kind = delivery_kind::error;
-      *error = ec;
+      read->kind = delivery_kind::error;
+      read->error = ec;
     } else {
-      *kind = delivery_kind::value;
+      read->kind = delivery_kind::value;
     }
   }
 
   void set_stopped() noexcept {
     observe();
-    *kind = delivery_kind::stopped;
+    read->kind = delivery_kind::stopped;
   }
 };
 
@@ -103,18 +112,16 @@ struct teardown_owner {
   std::unique_ptr<io_uring_context> context;
   std::unique_ptr<io_uring_read_operation<teardown_trigger_receiver>>
       trigger_op;
-  std::unique_ptr<io_uring_read_operation<abort_observer_receiver>> pending_op;
+  bexec::inplace_stop_source source;
+  static constexpr unsigned pending_count = 6;
+  std::array<pending_read, pending_count> reads;
+  std::array<std::optional<io_uring_read_operation<abort_observer_receiver>>,
+             pending_count>
+      pending;
   std::array<char, 16> trigger_buffer{};
-  std::array<char, 16> pending_buffer{};
   int trigger_pipe[2] = {-1, -1};
-  int pending_pipe[2] = {-1, -1};
-
   bool trigger_delivered = false;
   std::error_code trigger_error;
-  bool pending_delivered = false;
-  bool pending_ring_open_at_delivery = false;
-  delivery_kind pending_kind = delivery_kind::none;
-  std::error_code pending_error;
 
   std::atomic<bool> run_finished{false};
   std::thread runner;
@@ -137,7 +144,6 @@ void check_ring_closed_before_cancel(bool shared_stop, bool sqpoll = false) {
   }
 
   ASSERT_EQ(::pipe2(owner->trigger_pipe, O_CLOEXEC), 0);
-  ASSERT_EQ(::pipe2(owner->pending_pipe, O_CLOEXEC), 0);
   constexpr char byte = 'x';
   ASSERT_EQ(::write(owner->trigger_pipe[1], &byte, sizeof(byte)),
             static_cast<ssize_t>(sizeof(byte)));
@@ -145,6 +151,7 @@ void check_ring_closed_before_cancel(bool shared_stop, bool sqpoll = false) {
   teardown_trigger_receiver trigger_recv;
   trigger_recv.context = owner->context.get();
   trigger_recv.shared_stop = shared_stop;
+  trigger_recv.source = &owner->source;
   trigger_recv.delivered = &owner->trigger_delivered;
   trigger_recv.error = &owner->trigger_error;
   owner->trigger_op =
@@ -154,25 +161,21 @@ void check_ring_closed_before_cancel(bool shared_stop, bool sqpoll = false) {
                       owner->trigger_buffer.size()),
           std::move(trigger_recv));
 
-  abort_observer_receiver pending_recv;
-  pending_recv.context = owner->context.get();
-  pending_recv.read_end = &owner->pending_pipe[0];
-  pending_recv.write_end = owner->pending_pipe[1];
-  pending_recv.delivered = &owner->pending_delivered;
-  pending_recv.ring_open_at_delivery = &owner->pending_ring_open_at_delivery;
-  pending_recv.kind = &owner->pending_kind;
-  pending_recv.error = &owner->pending_error;
-  owner->pending_op =
-      std::make_unique<io_uring_read_operation<abort_observer_receiver>>(
-          *owner->context, descriptor_view(owner->pending_pipe[0]),
-          buffer_view(owner->pending_buffer.data(),
-                      owner->pending_buffer.size()),
-          std::move(pending_recv));
-
-  // Both reads reach the same consume_io_tasks() batch, so the pending read
-  // is kernel-inflight before the trigger read's completion runs.
+  // Submit a single batch. Request the token only after the trigger read
+  // completes so both forms of cancellation apply to kernel-owned requests.
+  for (unsigned i = 0; i < owner->pending_count; ++i) {
+    auto& read = owner->reads[i];
+    ASSERT_EQ(::pipe2(read.pipe, O_CLOEXEC), 0);
+    read.with_token = (i % 2) != 0;
+    stop_env env{};
+    if (read.with_token) env.token = owner->source.get_token();
+    owner->pending[i].emplace(
+        *owner->context, descriptor_view(read.pipe[0]),
+        buffer_view(read.buffer.data(), read.buffer.size()),
+        abort_observer_receiver{owner->context.get(), &read, env});
+  }
   owner->trigger_op->start();
-  owner->pending_op->start();
+  for (auto& op : owner->pending) op->start();
 
   // Capture the pointee, not the owning unique_ptr: the timeout path below
   // leaks the pointee while this thread may still be running.
@@ -211,21 +214,20 @@ void check_ring_closed_before_cancel(bool shared_stop, bool sqpoll = false) {
   EXPECT_FALSE(owner->trigger_error)
       << "the trigger read unexpectedly failed: " << owner->trigger_error;
 
-  ASSERT_TRUE(owner->pending_delivered)
-      << "the inflight read was never aborted and delivered";
-  EXPECT_EQ(owner->pending_kind, delivery_kind::error);
-  EXPECT_EQ(owner->pending_error,
-            std::make_error_code(std::errc::operation_canceled));
-  // The ordering under test: the ring must already be closed when the
-  // cancellation reaches the receiver.
-  EXPECT_FALSE(owner->pending_ring_open_at_delivery)
-      << "delivered operation_canceled while the ring was still "
-         "open; the kernel could still write through the receiver's buffer";
-
+  for (const auto& read : owner->reads) {
+    EXPECT_EQ(read.deliveries, 1);
+    if (read.with_token) {
+      EXPECT_EQ(read.kind, delivery_kind::stopped);
+    } else {
+      EXPECT_EQ(read.kind, delivery_kind::error);
+      EXPECT_EQ(read.error,
+                std::make_error_code(std::errc::operation_canceled));
+    }
+    if (read.pipe[0] >= 0) (void)::close(read.pipe[0]);
+    (void)::close(read.pipe[1]);
+  }
   (void)::close(owner->trigger_pipe[0]);
   (void)::close(owner->trigger_pipe[1]);
-  if (owner->pending_pipe[0] >= 0) (void)::close(owner->pending_pipe[0]);
-  (void)::close(owner->pending_pipe[1]);
 }
 
 TEST(IoUringTeardownOrderTest, queue_exit_closes_ring_before_cancel_delivery) {
