@@ -70,14 +70,8 @@ class io_uring_random_access_read_operation
    * Starts the read operation, rejecting out-of-range offsets inline.
    */
   void start() noexcept {
-    if (!detail::valid_random_access_offset(offset_)) {
-      this->result = -EOVERFLOW;
-      this->flags = 0;
-      this->complete_with_ec(-EOVERFLOW);
-      (void)this->context_->post(*this);
-      return;
-    }
-    this->start_io(*this);
+    this->start_io(detail::valid_random_access_offset(offset_) ? 0
+                                                               : -EOVERFLOW);
   }
 
  private:
@@ -124,14 +118,8 @@ class io_uring_random_access_write_operation
    * Starts the write operation, rejecting out-of-range offsets inline.
    */
   void start() noexcept {
-    if (!detail::valid_random_access_offset(offset_)) {
-      this->result = -EOVERFLOW;
-      this->flags = 0;
-      this->complete_with_ec(-EOVERFLOW);
-      (void)this->context_->post(*this);
-      return;
-    }
-    this->start_io(*this);
+    this->start_io(detail::valid_random_access_offset(offset_) ? 0
+                                                               : -EOVERFLOW);
   }
 
  private:
@@ -179,14 +167,8 @@ class io_uring_random_access_readv_operation
    * Starts the readv operation, rejecting out-of-range offsets inline.
    */
   void start() noexcept {
-    if (!detail::valid_random_access_offset(offset_)) {
-      this->result = -EOVERFLOW;
-      this->flags = 0;
-      this->complete_with_ec(-EOVERFLOW);
-      (void)this->context_->post(*this);
-      return;
-    }
-    this->start_io(*this);
+    this->start_io(detail::valid_random_access_offset(offset_) ? 0
+                                                               : -EOVERFLOW);
   }
 
  private:
@@ -234,14 +216,8 @@ class io_uring_random_access_writev_operation
    * Starts the writev operation, rejecting out-of-range offsets inline.
    */
   void start() noexcept {
-    if (!detail::valid_random_access_offset(offset_)) {
-      this->result = -EOVERFLOW;
-      this->flags = 0;
-      this->complete_with_ec(-EOVERFLOW);
-      (void)this->context_->post(*this);
-      return;
-    }
-    this->start_io(*this);
+    this->start_io(detail::valid_random_access_offset(offset_) ? 0
+                                                               : -EOVERFLOW);
   }
 
  private:

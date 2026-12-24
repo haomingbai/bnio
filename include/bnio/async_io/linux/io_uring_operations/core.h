@@ -108,11 +108,6 @@ class io_uring_nop_operation
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
     sqe.prep_nop();
   }
-
-  /**
-   * Starts the no-op operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 };
 
 /**
@@ -159,11 +154,6 @@ class io_uring_timeout_operation
     sqe.prep_timeout(&timeout_, count_, timeout_flags_);
   }
 
-  /**
-   * Starts the timeout operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   __kernel_timespec timeout_;
   unsigned count_;
@@ -192,11 +182,6 @@ class io_uring_raw_operation
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
     prepare_(sqe);
   }
-
-  /**
-   * Starts the raw operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   std::remove_cvref_t<Prepare> prepare_;

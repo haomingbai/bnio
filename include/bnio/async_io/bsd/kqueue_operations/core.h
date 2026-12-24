@@ -68,9 +68,6 @@ class kqueue_nop_operation
 
   /** Prepares a nop registration that only wakes the run loop. */
   void prepare(kqueue_helper& helper) noexcept override { helper.prep_nop(); }
-
-  /** Starts the nop. */
-  void start() noexcept { this->start_io(*this); }
 };
 
 /** Operation whose caller supplies the kqueue helper preparation function. */
@@ -87,9 +84,6 @@ class kqueue_raw_operation
 
   /** Applies the preparation callable to @p helper. */
   void prepare(kqueue_helper& helper) noexcept override { prepare_(helper); }
-
-  /** Starts the operation. */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   std::remove_cvref_t<Prepare> prepare_;

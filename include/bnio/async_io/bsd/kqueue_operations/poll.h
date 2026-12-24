@@ -9,11 +9,8 @@
 
 #include <bnio/async_io/bsd/detail/kqueue_receiver_operation.h>
 #include <bnio/async_io/descriptor_view.h>
-#include <bnio/detail/error_code.h>
-#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <system_error>
 #include <type_traits>
@@ -44,8 +41,10 @@ class kqueue_poll_operation
     : public detail::kqueue_receiver_operation<Receiver> {
  public:
   /** Binds the context, descriptor, mask, and receiver. */
-  kqueue_poll_operation(kqueue_context& context, descriptor_view descriptor,
-                        unsigned poll_mask, Receiver receiver)
+  kqueue_poll_operation(
+      kqueue_context& context, descriptor_view descriptor, unsigned poll_mask,
+      Receiver
+          receiver) noexcept(std::is_nothrow_move_constructible_v<Receiver>)
       : detail::kqueue_receiver_operation<Receiver>(context,
                                                     std::move(receiver)),
         request_(descriptor, poll_mask) {}
@@ -55,114 +54,22 @@ class kqueue_poll_operation
     request_.prepare(helper);
   }
 
-  /** Starts the poll. */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   kqueue_poll_request request_;
 };
 
 /** Operation state used by the typed kqueue poll sender. */
 template <class Receiver>
-class kqueue_poll_sender_operation : public kqueue_io_operation_base {
+class kqueue_poll_sender_operation
+    : public kqueue_poll_operation<async_io::detail::poll_receiver<Receiver>> {
  public:
-  /** Binds the context, descriptor, mask, and receiver. */
-  kqueue_poll_sender_operation(kqueue_context& context,
-                               descriptor_view descriptor, unsigned poll_mask,
-                               Receiver receiver)
-      : context_(&context),
-        request_(descriptor, poll_mask),
-        receiver_(std::move(receiver)) {}
-
-  kqueue_poll_sender_operation(const kqueue_poll_sender_operation&) = delete;
-  kqueue_poll_sender_operation& operator=(const kqueue_poll_sender_operation&) =
-      delete;
-  kqueue_poll_sender_operation(kqueue_poll_sender_operation&&) = delete;
-  kqueue_poll_sender_operation& operator=(kqueue_poll_sender_operation&&) =
-      delete;
-
-  void prepare(kqueue_helper& helper) noexcept override {
-    request_.prepare(helper);
-  }
-
-  void complete_submit_error(int result_code) noexcept override {
-    completion_ = completion_kind::value_with_ec;
-    error_ = std::error_code(-result_code, std::generic_category());
-  }
-
-  void complete_submit_stopped() noexcept override {
-    completion_ = completion_kind::stopped;
-  }
-
-  /**
-   * Starts the poll, or posts immediately when the stop token is already
-   * canceled. execute() re-checks the token: canceled yields set_stopped,
-   * otherwise set_value(operation_canceled, 0).
-   */
-  void start() noexcept {
-    if (stop_requested()) {
-      completion_ = completion_kind::stopped;
-      (void)context_->post(*this);
-      return;
-    }
-
-    completion_ = completion_kind::value;
-    context_->publish_io(*this);
-  }
-
-  /**
-   * Delivers the completion. The ready mask is meaningful only on success
-   * and is 0 otherwise; a negative native result surfaces as `ec` and is
-   * never cast to unsigned.
-   */
-  void execute() noexcept override {
-    switch (completion_) {
-      case completion_kind::value:
-        if (result < 0) {
-          bexec::set_value(std::move(receiver_),
-                           std::error_code(-result, std::generic_category()),
-                           0U);
-        } else {
-          bnio::detail::set_status_value(std::move(receiver_),
-                                         bnio::detail::empty_error_code,
-                                         static_cast<unsigned>(result));
-        }
-        break;
-      case completion_kind::value_with_ec:
-        bnio::detail::set_status_value(std::move(receiver_), error_, 0U);
-        break;
-      case completion_kind::stopped:
-        // A canceled token wins; an abort without one reports
-        // operation_canceled via set_value.
-        if (stop_requested()) {
-          bexec::set_stopped(std::move(receiver_));
-        } else {
-          bexec::set_value(std::move(receiver_),
-                           std::make_error_code(std::errc::operation_canceled),
-                           0U);
-        }
-        break;
-    }
-  }
-
- private:
-  enum class completion_kind {
-    value,
-    value_with_ec,
-    stopped,
-  };
-
-  [[nodiscard]] bool stop_requested() const noexcept {
-    auto environment = bexec::get_env(receiver_);
-    auto token = bexec::query(environment, bexec::get_stop_token);
-    return token.stop_requested();
-  }
-
-  kqueue_context* context_;
-  kqueue_poll_request request_;
-  std::remove_cvref_t<Receiver> receiver_;
-  completion_kind completion_ = completion_kind::value;
-  std::error_code error_ = bnio::detail::empty_error_code;
+  /** Uses the raw poll path and adapts its result to a ready mask. */
+  kqueue_poll_sender_operation(
+      kqueue_context& context, descriptor_view descriptor, unsigned poll_mask,
+      Receiver
+          receiver) noexcept(std::is_nothrow_move_constructible_v<Receiver>)
+      : kqueue_poll_operation<async_io::detail::poll_receiver<Receiver>>(
+            context, descriptor, poll_mask, {std::move(receiver)}) {}
 };
 
 /** Sender returned by kqueue_context::async_poll. */
@@ -183,7 +90,8 @@ class kqueue_poll_sender {
 
   /** Connects a receiver, creating the poll operation. */
   template <class Receiver>
-  auto connect(Receiver receiver) const {
+  auto connect(Receiver receiver) const
+      noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
     return kqueue_poll_sender_operation<std::remove_cvref_t<Receiver>>(
         *context_, descriptor_, poll_mask_, std::move(receiver));
   }

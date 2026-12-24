@@ -58,11 +58,6 @@ class io_uring_read_operation
                   detail::stream_file_offset);
   }
 
-  /**
-   * Starts the read operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   descriptor_view descriptor_;
   buffer_view buffer_;
@@ -99,11 +94,6 @@ class io_uring_write_operation
                    detail::stream_file_offset);
   }
 
-  /**
-   * Starts the write operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   descriptor_view descriptor_;
   buffer_view buffer_;
@@ -139,11 +129,6 @@ class io_uring_readv_operation
                    buffers_.size(), detail::stream_file_offset);
   }
 
-  /**
-   * Starts the readv operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   descriptor_view descriptor_;
   buffer_sequence_view buffers_;
@@ -178,11 +163,6 @@ class io_uring_writev_operation
     sqe.prep_writev(descriptor_.native_handle(), buffers_.native_data(),
                     buffers_.size(), detail::stream_file_offset);
   }
-
-  /**
-   * Starts the writev operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   descriptor_view descriptor_;

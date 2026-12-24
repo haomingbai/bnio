@@ -10,13 +10,9 @@
 #include <bnio/async_io/descriptor_view.h>
 #include <bnio/async_io/linux/detail/io_uring_receiver_operation.h>
 #include <bnio/base/linux/submission_queue_entry.h>
-#include <bnio/detail/error_code.h>
-#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
-#include <cerrno>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -58,8 +54,10 @@ class io_uring_poll_operation
   /**
    * Creates a poll operation for a file descriptor.
    */
-  io_uring_poll_operation(io_uring_context& context, descriptor_view descriptor,
-                          unsigned poll_mask, Receiver receiver)
+  io_uring_poll_operation(
+      io_uring_context& context, descriptor_view descriptor, unsigned poll_mask,
+      Receiver
+          receiver) noexcept(std::is_nothrow_move_constructible_v<Receiver>)
       : detail::io_uring_receiver_operation<Receiver>(context,
                                                       std::move(receiver)),
         request_(descriptor, poll_mask) {}
@@ -73,11 +71,6 @@ class io_uring_poll_operation
     request_.prepare(sqe);
   }
 
-  /**
-   * Starts the poll operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   io_uring_poll_request request_;
 };
@@ -86,116 +79,17 @@ class io_uring_poll_operation
  * Operation state used by the typed io_uring poll sender.
  */
 template <class Receiver>
-class io_uring_poll_sender_operation : public io_uring_io_operation_base {
+class io_uring_poll_sender_operation
+    : public io_uring_poll_operation<
+          async_io::detail::poll_receiver<Receiver>> {
  public:
-  /**
-   * Creates a typed poll operation for a context and receiver.
-   */
-  io_uring_poll_sender_operation(io_uring_context& context,
-                                 descriptor_view descriptor, unsigned poll_mask,
-                                 Receiver receiver)
-      : context_(&context),
-        request_(descriptor, poll_mask),
-        receiver_(std::move(receiver)) {}
-
-  io_uring_poll_sender_operation(const io_uring_poll_sender_operation&) =
-      delete;
-  io_uring_poll_sender_operation& operator=(
-      const io_uring_poll_sender_operation&) = delete;
-  io_uring_poll_sender_operation(io_uring_poll_sender_operation&&) = delete;
-  io_uring_poll_sender_operation& operator=(io_uring_poll_sender_operation&&) =
-      delete;
-
-  /**
-   * Prepares the poll request.
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    request_.prepare(sqe);
-  }
-
-  /**
-   * Starts the poll, or posts an immediate stopped completion if the
-   * stop token is already cancelled. io_context::stop() aborts exit
-   * through set_value(operation_canceled, ...) unless the stop token
-   * won the race.
-   */
-  void start() noexcept {
-    if (stop_requested()) {
-      completion_ = completion_kind::stopped;
-      (void)context_->post(*this);
-      return;
-    }
-
-    completion_ = completion_kind::value;
-    context_->publish_io(*this);
-  }
-
-  void complete_submit_error(int result) noexcept override {
-    completion_ = completion_kind::value_with_ec;
-    error_ = std::error_code(-result, std::generic_category());
-  }
-
-  void complete_submit_stopped() noexcept override {
-    completion_ = completion_kind::stopped;
-  }
-
-  /**
-   * Delivers the typed poll completion.
-   *
-   * set_value carries (ec, ready mask). The mask is meaningful only on
-   * success: a negative CQE result (e.g. EBADF) is converted to ec and
-   * the mask delivered is 0U, never a wrapped unsigned. The stopped
-   * branch emits set_stopped only for a cancelled stop token; otherwise
-   * set_value(operation_canceled, 0U).
-   */
-  void execute() noexcept override {
-    switch (completion_) {
-      case completion_kind::value:
-        if (result < 0) {
-          bexec::set_value(std::move(receiver_),
-                           std::error_code(-result, std::generic_category()),
-                           0U);
-        } else {
-          bnio::detail::set_status_value(std::move(receiver_),
-                                         bnio::detail::empty_error_code,
-                                         static_cast<unsigned>(result));
-        }
-        break;
-      case completion_kind::value_with_ec:
-        bnio::detail::set_status_value(std::move(receiver_), error_, 0U);
-        break;
-      case completion_kind::stopped:
-        // set_stopped only for a cancelled stop token; otherwise report
-        // operation_canceled.
-        if (stop_requested()) {
-          bexec::set_stopped(std::move(receiver_));
-        } else {
-          bexec::set_value(std::move(receiver_),
-                           std::error_code(ECANCELED, std::generic_category()),
-                           0U);
-        }
-        break;
-    }
-  }
-
- private:
-  enum class completion_kind {
-    value,
-    value_with_ec,
-    stopped,
-  };
-
-  [[nodiscard]] bool stop_requested() const noexcept {
-    auto env = bexec::get_env(receiver_);
-    auto token = bexec::query(env, bexec::get_stop_token);
-    return token.stop_requested();
-  }
-
-  io_uring_context* context_;
-  io_uring_poll_request request_;
-  std::remove_cvref_t<Receiver> receiver_;
-  completion_kind completion_ = completion_kind::value;
-  std::error_code error_ = bnio::detail::empty_error_code;
+  /** Uses the raw poll path and adapts its result to a ready mask. */
+  io_uring_poll_sender_operation(
+      io_uring_context& context, descriptor_view descriptor, unsigned poll_mask,
+      Receiver
+          receiver) noexcept(std::is_nothrow_move_constructible_v<Receiver>)
+      : io_uring_poll_operation<async_io::detail::poll_receiver<Receiver>>(
+            context, descriptor, poll_mask, {std::move(receiver)}) {}
 };
 
 /**
@@ -223,7 +117,8 @@ class io_uring_poll_sender {
    * Connects the poll sender to a receiver.
    */
   template <class Receiver>
-  auto connect(Receiver receiver) const {
+  auto connect(Receiver receiver) const
+      noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
     return io_uring_poll_sender_operation<std::remove_cvref_t<Receiver>>(
         *context_, descriptor_, poll_mask_, std::move(receiver));
   }

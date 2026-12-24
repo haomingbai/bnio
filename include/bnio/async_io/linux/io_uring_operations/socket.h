@@ -79,9 +79,7 @@ class io_uring_accept_operation
    * Converts a completed native peer address back into an async_io endpoint.
    */
   void execute() noexcept override {
-    if (remote_endpoint_ != nullptr &&
-        this->completion_ == detail::io_uring_receiver_completion::value &&
-        this->result >= 0) {
+    if (remote_endpoint_ != nullptr && this->succeeded()) {
       const auto endpoint =
           make_endpoint(reinterpret_cast<const sockaddr*>(&remote_address_),
                         remote_address_size_);
@@ -91,13 +89,8 @@ class io_uring_accept_operation
         remote_endpoint_->reset();
       }
     }
-    detail::io_uring_receiver_operation<Receiver>::execute();
+    this->deliver(-1);
   }
-
-  /**
-   * Starts the accept operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   stream_socket_view socket_;
@@ -137,11 +130,6 @@ class io_uring_connect_operation
     sqe.prep_connect(socket_.native_handle(), address_.data(), address_.size());
   }
 
-  /**
-   * Starts the connect operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   stream_socket_view socket_;
   socket_address address_;
@@ -177,11 +165,6 @@ class io_uring_recv_operation
     sqe.prep_recv(socket_.native_handle(), buffer_.data,
                   detail::bounded_io_size(buffer_.size), recv_flags_);
   }
-
-  /**
-   * Starts the recv operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   stream_socket_view socket_;
@@ -219,11 +202,6 @@ class io_uring_send_operation
     sqe.prep_send(socket_.native_handle(), buffer_.data,
                   detail::bounded_io_size(buffer_.size), send_flags_);
   }
-
-  /**
-   * Starts the send operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   stream_socket_view socket_;
@@ -263,11 +241,6 @@ class io_uring_datagram_receive_operation
                   detail::bounded_io_size(buffer_.size), receive_flags_);
   }
 
-  /**
-   * Starts the datagram receive operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   datagram_socket_view socket_;
   buffer_view buffer_;
@@ -305,11 +278,6 @@ class io_uring_datagram_send_operation
     sqe.prep_send(socket_.native_handle(), buffer_.data,
                   detail::bounded_io_size(buffer_.size), send_flags_);
   }
-
-  /**
-   * Starts the datagram send operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   datagram_socket_view socket_;
@@ -349,11 +317,6 @@ class io_uring_recvmsg_operation
                      message_flags_);
   }
 
-  /**
-   * Starts the recvmsg operation.
-   */
-  void start() noexcept { this->start_io(*this); }
-
  private:
   stream_socket_view socket_;
   mutable_message_view message_;
@@ -391,11 +354,6 @@ class io_uring_sendmsg_operation
     sqe.prep_sendmsg(socket_.native_handle(), message_.native_handle(),
                      message_flags_);
   }
-
-  /**
-   * Starts the sendmsg operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   stream_socket_view socket_;
@@ -443,9 +401,9 @@ class io_uring_receive_from_operation
     sqe.prep_recvmsg(socket_.native_handle(), &message_, receive_flags_);
   }
 
+  /** Decodes the peer address only after a successful receive. */
   void execute() noexcept override {
-    if (this->completion_ == detail::io_uring_receiver_completion::value &&
-        this->result >= 0) {
+    if (this->succeeded()) {
       const auto endpoint =
           make_endpoint(reinterpret_cast<const sockaddr*>(&remote_address_),
                         message_.msg_namelen);
@@ -457,11 +415,6 @@ class io_uring_receive_from_operation
     }
     detail::io_uring_receiver_operation<Receiver>::execute();
   }
-
-  /**
-   * Starts the receive-from operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   datagram_socket_view socket_;
@@ -511,11 +464,6 @@ class io_uring_send_to_operation
     message_.msg_iovlen = 1;
     sqe.prep_sendmsg(socket_.native_handle(), &message_, send_flags_);
   }
-
-  /**
-   * Starts the send-to operation.
-   */
-  void start() noexcept { this->start_io(*this); }
 
  private:
   datagram_socket_view socket_;
