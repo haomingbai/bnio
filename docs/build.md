@@ -16,6 +16,13 @@ see [`usage/index.md`](usage/index.md); for runnable samples see
 | OpenSSL       | 1.1.1           | `pkg-config` required; TLS feature   |
 | bexec         | 0.1.0           | Package, source tree, or FetchContent |
 
+Linux builds use the liburing version reported by `pkg-config`. With
+liburing 2.1 through 2.3 the base layer enables disabled rings through
+`io_uring_register` because those shared libraries can lack the enable
+helper. From 2.4 it calls the liburing helper directly. Synchronous
+cancellation is enabled from liburing 2.3 when the kernel supports it.
+Older versions use individual cancel requests on a working queue.
+
 ## Quick build
 
 ```sh
