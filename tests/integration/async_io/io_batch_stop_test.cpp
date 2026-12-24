@@ -3,6 +3,9 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
+#include <semaphore>
+#include <thread>
 
 namespace {
 
@@ -98,6 +101,36 @@ class IoBatchStopTest : public testing::Test {
   recorded_io next;
   native_context worker;
 };
+
+TEST_F(IoBatchStopTest, earliest_deadline_cannot_turn_into_a_long_sleep) {
+  using bnio::async_io::time_point;
+  struct clock_state {
+    unsigned checks = 0;
+    std::binary_semaphore rechecked{0};
+  } clock;
+  tasks.timeout_heap = &clock;
+  tasks.try_fetch_timeout_operations =
+      [](void*, time_point& deadline, native_operation_base*& ready) noexcept {
+        deadline = time_point::max();
+        ready = nullptr;
+        return true;
+      };
+  tasks.fetch_before_wait = [](void* owner, time_point& deadline,
+                               native_operation_base*& ready) noexcept {
+    auto& clock = *static_cast<clock_state*>(owner);
+    deadline = ++clock.checks == 1 ? time_point::min() : time_point::max();
+    ready = nullptr;
+    if (clock.checks == 2) clock.rechecked.release();
+    return true;
+  };
+
+  std::thread runner([&] { worker.run(); });
+  EXPECT_TRUE(clock.rechecked.try_acquire_for(std::chrono::seconds(2)));
+  (void)worker.stop();
+  runner.join();
+  tasks.timeout_heap = nullptr;
+  EXPECT_EQ(worker.run_error(), 0);
+}
 
 TEST_F(IoBatchStopTest, native_stop_during_local_batch_leaves_shared_queued) {
   run_local_then_shared();

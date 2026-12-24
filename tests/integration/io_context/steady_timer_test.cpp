@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <system_error>
@@ -42,6 +45,29 @@ struct ordered_timer_receiver {
     }
   }
 };
+
+TEST(SteadyTimerTest, relative_expiry_saturates_instead_of_wrapping) {
+  using timer = bnio::steady_timer;
+  bnio::io_context context;
+  timer far(context, timer::duration::max());
+  EXPECT_EQ(far.expiry(), timer::time_point::max());
+  EXPECT_EQ(far.expires_after(std::chrono::seconds::min()), 0u);
+  EXPECT_EQ(far.expiry(), timer::time_point::min());
+  using unsigned_seconds = std::chrono::duration<std::uint64_t>;
+  EXPECT_EQ(far.expires_after(unsigned_seconds::max()), 0u);
+  EXPECT_EQ(far.expiry(), timer::time_point::max());
+  using real_seconds = std::chrono::duration<double>;
+  EXPECT_EQ(far.expires_after(real_seconds::max()), 0u);
+  EXPECT_EQ(far.expiry(), timer::time_point::max());
+  EXPECT_EQ(far.expires_after(real_seconds::min()), 0u);
+  EXPECT_EQ(far.expiry(), timer::time_point::min());
+  const auto before = timer::clock::now();
+  EXPECT_EQ(
+      far.expires_after(real_seconds{std::numeric_limits<double>::quiet_NaN()}),
+      0u);
+  EXPECT_GE(far.expiry(), before);
+  EXPECT_LE(far.expiry(), timer::clock::now());
+}
 
 TEST(SteadyTimerTest, steady_timer_completes) {
   bnio::io_context context;
