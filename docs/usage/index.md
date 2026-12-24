@@ -733,6 +733,11 @@ Lifecycle and introspection methods:
 | `is_stopped()` | True immediately after `request_stop()` or `stop()`, or once the Phase-2 transition has begun. |
 | `get_post_scheduler()` / `get_dispatch_scheduler()` / `get_defer_scheduler()` | Scheduler handles described above. |
 
+Stopping an `io_context` is permanent. For a multi-step exchange, keep
+the context running until both peers have finished. A socket that remains
+open after the workers have exited can also use a new context for later
+operations. Calling `run()` again on the stopped context cannot restart it.
+
 Keep the context alive until every signal handler that can call
 `request_stop()` has returned. A receiver may call `stop()` because it never
 waits for worker exit. When no worker is present it can run other callbacks
