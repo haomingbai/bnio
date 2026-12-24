@@ -289,9 +289,8 @@ operation; the abort machinery itself is untouched.
   payload. The `value`/`value_with_ec` branches never consult the token,
   so real results and kernel-level `ECANCELED` are delivered unchanged.
   `complete_submit_stopped()` in both backends still only marks a
-  completion as stopped (the stop channel); all abort paths
-  (`abort_inflight_io()`, `drain_io_list_complete_stopped()`, publish
-  rejection) are unchanged, keeping the risk surface minimal. On io_uring,
+  completion as stopped. The same cancellation rule covers inflight
+  requests, queued requests and publication rejection. On io_uring,
   a teardown guard at the top of `consume_io_tasks()` routes I/O consumed
   in the stopping/closing state through the stop channel instead of
   preparing SQEs the dying ring could no longer submit.

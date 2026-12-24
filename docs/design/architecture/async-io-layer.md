@@ -155,26 +155,32 @@ submits the SQEs it already prepared and leaves the operations it could not
 prepare in the run-loop-owned retry slot (`pending_io_retry_`), kept outside
 every queue. The next run-loop pass retries that list in the original order
 before popping any queue — no reversal, no re-push. On stop,
-`abort_inflight_io()` drains the retry slot together with the two I/O queues.
+`drain_queued_io()` drains the retry slot together with the two I/O queues.
 `arm_wake_poll()` follows the same rule: a full SQ makes it return `-EAGAIN`
 immediately, and the run loop re-enters the ready-tasks phase, which re-arms
 the poll on a later pass.
 
-A failed submit splits the batch the same way. `submit_and_track_prepared()`
-registers every prepared operation in the inflight list before the enter call,
-so its participants are exactly the operations that can be untracked and
-failed with the submit's errno through `fail_io_list()`. The remainder is
-designed for retryable errors, so `consume_io_tasks()` re-queues it
-unchanged whenever `is_transient_submit_error()` classifies the errno as one
-the next pass can plausibly clear (`-EINTR`, `-EAGAIN`, `-EBUSY`, `-ENOMEM`):
-none of these says anything about the ring's health, and the remainder holds
-no SQE and no inflight registration that a re-queue would have to undo. For
-any other errno the remainder fails with the same errno as the prepared head:
-those errnos (`-EBADFD`, `-EINVAL` and friends) mean the ring rejects every
-submission, so an unconditional re-queue would busy-spin the run loop through
-the retry slot forever and never let the fatal-error routing run. The split
-keeps one operation's outcome independent of where it happened to sit in the
-batch when the SQ filled.
+Every prepared SQE is immediately tracked on the worker's inflight list,
+newest first. On an ordinary ring a positive short submit confirms an
+oldest prefix. The worker submits the remaining SQEs before waiting. With
+SQPOLL a nonnegative result confirms publication only, since the kernel
+consumes entries asynchronously.
+
+A zero count on an ordinary ring, or a transient error (`EINTR`, `EAGAIN`,
+`EBUSY`, `ENOMEM`) gets one retry of the same SQ, without preparing another
+copy of any request. Positive progress renews that retry. If the retry
+stalls or an error is permanent, the worker stops submitting, collects
+ready CQEs and closes its ring. An unsuccessful enter may already have
+published the SQ tail, so a subsequent submit could otherwise replay a
+request after its receiver ran.
+
+A ready terminal CQE takes precedence. Unconfirmed requests receive the
+submit error (`EAGAIN` for a repeated zero). Earlier inflight requests
+without a terminal CQE are cancelled. If the SQ filled, a permanent error
+also applies to the unprepared remainder of that batch. After a repeated
+transient failure the worker cancels the remainder. A successful retry
+keeps the remainder in its usual retry slot. The worker does not request
+a group stop or change any peer's ring.
 
 Each ready-task pass first drains CQEs to keep the completion ring from
 overflowing. When the worker reaches I/O submission, it handles the retry
@@ -242,8 +248,8 @@ pending Phase 2 first, so the timer aborts that Phase 2 stages are delivered
 by the same drain. A fatal ring or wake-channel error therefore cannot exit
 the loop with receivers left silent.
 
-Delivery through the stop path is two-stage. `complete_submit_error`
-delivers `set_value(ec, ...)` directly. `complete_submit_stopped()` only
+Delivery through the stop path is two-stage. `complete_submit_error()`
+selects an error for `execute()` to deliver through `set_value(ec, ...)`. `complete_submit_stopped()` only
 marks the completion as stopped (the stop channel); the final signal is
 decided by the token arbitration in each operation's `execute()` stopped
 branch: if the receiver's stop token is cancelled, the operation delivers
