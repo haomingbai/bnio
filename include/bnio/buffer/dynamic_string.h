@@ -69,8 +69,10 @@ class dynamic_string_buffer {
    * Grows the string and returns the newly prepared mutable region.
    */
   [[nodiscard]] mutable_buffer prepare(std::size_t size) {
-    prepared_offset_ = storage_->size();
-    storage_->resize(prepared_offset_ + size);
+    // Let the container check the increment before changing the last region.
+    const auto offset = storage_->size();
+    storage_->append(size, '\0');
+    prepared_offset_ = offset;
     prepared_size_ = size;
     return {storage_->data() + prepared_offset_, prepared_size_};
   }
