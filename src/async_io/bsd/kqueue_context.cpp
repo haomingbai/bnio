@@ -7,7 +7,10 @@
 
 #include <cassert>
 #include <cerrno>
+#include <cstddef>
+#include <limits>
 #include <new>
+#include <utility>
 
 #include "kqueue_context_internal.h"
 
@@ -37,6 +40,15 @@ void kqueue_context::apply_context_options(
 int kqueue_context::queue_init(const kqueue_context_options& options) noexcept {
   if (run_state_.queue_initialized) {
     return -EALREADY;
+  }
+
+  // kevent takes an int count. Reject an unrepresentable batch before
+  // allocating and initializing its events, including on 32-bit systems.
+  constexpr auto max_events =
+      std::numeric_limits<std::ptrdiff_t>::max() / sizeof(bnio::base::event);
+  if (!std::in_range<int>(options.event_batch_window) ||
+      options.event_batch_window > max_events) {
+    return -EINVAL;
   }
 
   apply_context_options(options);
