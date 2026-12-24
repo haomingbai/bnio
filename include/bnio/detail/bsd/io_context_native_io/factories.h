@@ -20,28 +20,32 @@ namespace bnio::detail {
 
 /** Creates one objectized nonblocking stream receive request. */
 [[nodiscard]] inline auto make_stream_read_request(
-    async_io::stream_socket_view socket, mutable_buffer buffer, int flags) {
+    async_io::stream_socket_view socket, mutable_buffer buffer,
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_receive_request(socket.native_handle(),
                                                       buffer.view(), flags);
 }
 
 /** Creates one objectized nonblocking stream send request. */
 [[nodiscard]] inline auto make_stream_write_request(
-    async_io::stream_socket_view socket, const_buffer buffer, int flags) {
+    async_io::stream_socket_view socket, const_buffer buffer,
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_send_request(
       socket.native_handle(), buffer.data(), buffer.size(), flags);
 }
 
 /** Creates one objectized nonblocking connected-datagram receive request. */
 [[nodiscard]] inline auto make_datagram_receive_request(
-    async_io::datagram_socket_view socket, mutable_buffer buffer, int flags) {
+    async_io::datagram_socket_view socket, mutable_buffer buffer,
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_receive_request(socket.native_handle(),
                                                       buffer.view(), flags);
 }
 
 /** Creates one objectized nonblocking connected-datagram send request. */
 [[nodiscard]] inline auto make_datagram_send_request(
-    async_io::datagram_socket_view socket, const_buffer buffer, int flags) {
+    async_io::datagram_socket_view socket, const_buffer buffer,
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_send_request(
       socket.native_handle(), buffer.data(), buffer.size(), flags);
 }
@@ -49,7 +53,7 @@ namespace bnio::detail {
 /** Creates one endpoint-aware datagram receive request. */
 [[nodiscard]] inline auto make_datagram_receive_from_request(
     async_io::datagram_socket_view socket, mutable_buffer buffer,
-    ip::endpoint& endpoint, int flags) {
+    ip::endpoint& endpoint, int flags) noexcept {
   return async_io::bsd_native::kqueue_receive_from_request(
       socket, buffer.view(), endpoint, flags);
 }
@@ -57,20 +61,21 @@ namespace bnio::detail {
 /** Creates one endpoint-aware datagram send request. */
 [[nodiscard]] inline auto make_datagram_send_to_request(
     async_io::datagram_socket_view socket, const_buffer buffer,
-    const ip::endpoint& endpoint, int flags) {
+    const ip::endpoint& endpoint, int flags) noexcept {
   return async_io::bsd_native::kqueue_send_to_request(
       socket, buffer.data(), buffer.size(), endpoint, flags);
 }
 
 /** Creates one objectized nonblocking accept request. */
 [[nodiscard]] inline auto make_accept_request(
-    async_io::stream_socket_view socket, int flags) {
+    async_io::stream_socket_view socket, int flags) noexcept {
   return async_io::bsd_native::kqueue_accept_request(socket, flags);
 }
 
 /** Creates one objectized nonblocking connect request. */
 [[nodiscard]] inline auto make_connect_request(
-    async_io::stream_socket_view socket, const ip::endpoint& endpoint) {
+    async_io::stream_socket_view socket,
+    const ip::endpoint& endpoint) noexcept {
   return async_io::bsd_native::kqueue_connect_request(socket, endpoint);
 }
 
@@ -78,54 +83,54 @@ namespace bnio::detail {
 // send/recv requests, never a network-specific variant.
 [[nodiscard]] inline auto make_local_stream_read_request(
     async_io::local::stream_socket_view socket, mutable_buffer buffer,
-    int flags) {
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_receive_request(socket.native_handle(),
                                                       buffer.view(), flags);
 }
 
 [[nodiscard]] inline auto make_local_stream_write_request(
     async_io::local::stream_socket_view socket, const_buffer buffer,
-    int flags) {
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_send_request(
       socket.native_handle(), buffer.data(), buffer.size(), flags);
 }
 
 [[nodiscard]] inline auto make_local_datagram_receive_request(
     async_io::local::datagram_socket_view socket, mutable_buffer buffer,
-    int flags) {
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_receive_request(socket.native_handle(),
                                                       buffer.view(), flags);
 }
 
 [[nodiscard]] inline auto make_local_datagram_send_request(
     async_io::local::datagram_socket_view socket, const_buffer buffer,
-    int flags) {
+    int flags) noexcept {
   return async_io::bsd_native::kqueue_send_request(
       socket.native_handle(), buffer.data(), buffer.size(), flags);
 }
 
 [[nodiscard]] inline auto make_local_datagram_receive_from_request(
     async_io::local::datagram_socket_view socket, mutable_buffer buffer,
-    async_io::local::endpoint& endpoint, int flags) {
+    async_io::local::endpoint& endpoint, int flags) noexcept {
   return async_io::bsd_native::kqueue_local_receive_from_request(
       socket, buffer.view(), endpoint, flags);
 }
 
 [[nodiscard]] inline auto make_local_datagram_send_to_request(
     async_io::local::datagram_socket_view socket, const_buffer buffer,
-    const async_io::local::endpoint& endpoint, int flags) {
+    const async_io::local::endpoint& endpoint, int flags) noexcept {
   return async_io::bsd_native::kqueue_send_to_request(
       socket, buffer.data(), buffer.size(), endpoint, flags);
 }
 
 [[nodiscard]] inline auto make_local_accept_request(
-    async_io::local::stream_socket_view socket, int flags) {
+    async_io::local::stream_socket_view socket, int flags) noexcept {
   return async_io::bsd_native::kqueue_accept_request(socket, flags);
 }
 
 [[nodiscard]] inline auto make_local_connect_request(
     async_io::local::stream_socket_view socket,
-    const async_io::local::endpoint& endpoint) {
+    const async_io::local::endpoint& endpoint) noexcept {
   return async_io::bsd_native::kqueue_connect_request(socket, endpoint);
 }
 

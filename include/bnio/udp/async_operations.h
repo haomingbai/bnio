@@ -7,10 +7,9 @@
 #ifndef BNIO_UDP_ASYNC_OPERATIONS_H_
 #define BNIO_UDP_ASYNC_OPERATIONS_H_
 
-#include <bnio/detail/udp/async_operations.h>
+#include <bnio/detail/socket_sender.h>
 #include <bnio/udp/socket.h>
 
-#include <type_traits>
 #include <utility>
 
 namespace bnio::udp {
@@ -18,20 +17,15 @@ namespace bnio::udp {
 /** Sends one datagram to the default peer (see socket::async_send). */
 template <class Scheduler, class Buffer>
 auto socket::async_send(Scheduler scheduler, Buffer&& buffer, int flags) {
-  auto holder = detail::make_const_buffer_holder(std::forward<Buffer>(buffer));
-  return detail::udp_send_sender<std::remove_cvref_t<Scheduler>,
-                                 decltype(holder), false>(
-      std::move(scheduler), view(), std::move(holder), {}, flags);
+  return detail::socket_send(std::move(scheduler), view(),
+                             std::forward<Buffer>(buffer), flags);
 }
 
 /** Receives one datagram from the default peer (see socket::async_receive). */
 template <class Scheduler, class Buffer>
 auto socket::async_receive(Scheduler scheduler, Buffer&& buffer, int flags) {
-  auto holder =
-      detail::make_mutable_buffer_holder(std::forward<Buffer>(buffer));
-  return detail::udp_receive_sender<std::remove_cvref_t<Scheduler>,
-                                    decltype(holder), false>(
-      std::move(scheduler), view(), std::move(holder), nullptr, flags);
+  return detail::socket_receive(std::move(scheduler), view(),
+                                std::forward<Buffer>(buffer), flags);
 }
 
 /**
@@ -41,10 +35,8 @@ auto socket::async_receive(Scheduler scheduler, Buffer&& buffer, int flags) {
 template <class Scheduler, class Buffer>
 auto socket::async_send_to(Scheduler scheduler, Buffer&& buffer,
                            const ip::endpoint& endpoint, int flags) {
-  auto holder = detail::make_const_buffer_holder(std::forward<Buffer>(buffer));
-  return detail::udp_send_sender<std::remove_cvref_t<Scheduler>,
-                                 decltype(holder), true>(
-      std::move(scheduler), view(), std::move(holder), endpoint, flags);
+  return detail::socket_send_to(std::move(scheduler), view(),
+                                std::forward<Buffer>(buffer), endpoint, flags);
 }
 
 /**
@@ -54,11 +46,9 @@ auto socket::async_send_to(Scheduler scheduler, Buffer&& buffer,
 template <class Scheduler, class Buffer>
 auto socket::async_receive_from(Scheduler scheduler, Buffer&& buffer,
                                 ip::endpoint& endpoint, int flags) {
-  auto holder =
-      detail::make_mutable_buffer_holder(std::forward<Buffer>(buffer));
-  return detail::udp_receive_sender<std::remove_cvref_t<Scheduler>,
-                                    decltype(holder), true>(
-      std::move(scheduler), view(), std::move(holder), &endpoint, flags);
+  return detail::socket_receive_from(std::move(scheduler), view(),
+                                     std::forward<Buffer>(buffer), endpoint,
+                                     flags);
 }
 
 }  // namespace bnio::udp

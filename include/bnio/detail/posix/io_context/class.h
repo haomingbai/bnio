@@ -217,80 +217,86 @@ class BNIO_EXPORT io_context {
 
     /** Reads the whole buffer from a socket. */
     [[nodiscard]] auto async_read(async_io::stream_socket_view socket,
-                                  mutable_buffer buffer, int flags = 0) const;
+                                  mutable_buffer buffer,
+                                  int flags = 0) const noexcept;
 
     /** Performs one socket read operation. */
     [[nodiscard]] auto async_read_some(async_io::stream_socket_view socket,
                                        mutable_buffer buffer,
-                                       int flags = 0) const;
+                                       int flags = 0) const noexcept;
 
     /** Writes the whole buffer to a socket. */
     [[nodiscard]] auto async_write(async_io::stream_socket_view socket,
-                                   const_buffer buffer, int flags = 0) const;
+                                   const_buffer buffer,
+                                   int flags = 0) const noexcept;
 
     /** Performs one socket write; short writes are not retried. */
     [[nodiscard]] auto async_write_some(async_io::stream_socket_view socket,
                                         const_buffer buffer,
-                                        int flags = 0) const;
+                                        int flags = 0) const noexcept;
 
     /** Reads the whole buffer from a local stream socket. */
     [[nodiscard]] auto async_read(async_io::local::stream_socket_view socket,
-                                  mutable_buffer buffer, int flags = 0) const;
+                                  mutable_buffer buffer,
+                                  int flags = 0) const noexcept;
 
     /** Performs one local stream socket read. */
     [[nodiscard]] auto async_read_some(
         async_io::local::stream_socket_view socket, mutable_buffer buffer,
-        int flags = 0) const;
+        int flags = 0) const noexcept;
 
     /** Writes the whole buffer to a local stream socket. */
     [[nodiscard]] auto async_write(async_io::local::stream_socket_view socket,
-                                   const_buffer buffer, int flags = 0) const;
+                                   const_buffer buffer,
+                                   int flags = 0) const noexcept;
 
     /** Performs one local socket write; short writes are not retried. */
     [[nodiscard]] auto async_write_some(
         async_io::local::stream_socket_view socket, const_buffer buffer,
-        int flags = 0) const;
+        int flags = 0) const noexcept;
 
     /** Receives one datagram on a connected socket. */
     [[nodiscard]] auto async_receive(async_io::datagram_socket_view socket,
                                      mutable_buffer buffer,
-                                     int flags = 0) const;
+                                     int flags = 0) const noexcept;
 
     /** Sends one datagram on a connected socket. */
     [[nodiscard]] auto async_send(async_io::datagram_socket_view socket,
-                                  const_buffer buffer, int flags = 0) const;
+                                  const_buffer buffer,
+                                  int flags = 0) const noexcept;
 
     /** Receives one datagram and stores the source in @p endpoint. */
     [[nodiscard]] auto async_receive_from(async_io::datagram_socket_view socket,
                                           mutable_buffer buffer,
                                           ip::endpoint& endpoint,
-                                          int flags = 0) const;
+                                          int flags = 0) const noexcept;
 
     /** Sends one datagram to @p endpoint; no connect() required. */
     [[nodiscard]] auto async_send_to(async_io::datagram_socket_view socket,
                                      const_buffer buffer,
                                      const ip::endpoint& endpoint,
-                                     int flags = 0) const;
+                                     int flags = 0) const noexcept;
 
     /** Receives one local datagram on a connected socket. */
     [[nodiscard]] auto async_receive(async_io::local::datagram_socket_view,
                                      mutable_buffer buffer,
-                                     int flags = 0) const;
+                                     int flags = 0) const noexcept;
 
     /** Sends one local datagram on a connected socket. */
     [[nodiscard]] auto async_send(async_io::local::datagram_socket_view socket,
-                                  const_buffer buffer, int flags = 0) const;
+                                  const_buffer buffer,
+                                  int flags = 0) const noexcept;
 
     /** Receives one local datagram and stores the source in @p endpoint. */
     [[nodiscard]] auto async_receive_from(
         async_io::local::datagram_socket_view socket, mutable_buffer buffer,
-        async_io::local::endpoint& endpoint, int flags = 0) const;
+        async_io::local::endpoint& endpoint, int flags = 0) const noexcept;
 
     /** Sends one local datagram to @p endpoint; no connect() required. */
     [[nodiscard]] auto async_send_to(async_io::local::datagram_socket_view,
                                      const_buffer buffer,
                                      const async_io::local::endpoint& endpoint,
-                                     int flags = 0) const;
+                                     int flags = 0) const noexcept;
     /** Reads the whole buffer from a descriptor, advancing its position. */
     [[nodiscard]] auto async_read(async_io::descriptor_view descriptor,
                                   mutable_buffer buffer) const;
@@ -329,20 +335,21 @@ class BNIO_EXPORT io_context {
 
     /** Accepts one connection. */
     [[nodiscard]] auto async_accept(async_io::stream_socket_view socket,
-                                    int flags = 0) const;
+                                    int flags = 0) const noexcept;
 
     /** Connects a socket to an endpoint. */
-    [[nodiscard]] auto async_connect(async_io::stream_socket_view socket,
-                                     const ip::endpoint& endpoint) const;
+    [[nodiscard]] auto async_connect(
+        async_io::stream_socket_view socket,
+        const ip::endpoint& endpoint) const noexcept;
 
     /** Accepts one connection on a local stream socket. */
     [[nodiscard]] auto async_accept(async_io::local::stream_socket_view socket,
-                                    int flags = 0) const;
+                                    int flags = 0) const noexcept;
 
     /** Connects a local stream socket to a local endpoint. */
     [[nodiscard]] auto async_connect(
         async_io::local::stream_socket_view socket,
-        const async_io::local::endpoint& endpoint) const;
+        const async_io::local::endpoint& endpoint) const noexcept;
 
     /** Waits for events on a descriptor. */
     [[nodiscard]] auto async_poll(async_io::descriptor_view descriptor,
@@ -567,42 +574,46 @@ class BNIO_EXPORT io_context {
    */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_read(async_io::stream_socket_view socket,
-                                mutable_buffer buffer, int flags = 0);
+                                mutable_buffer buffer, int flags = 0) noexcept;
 
   /** One socket read through a non-owning stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_read_some(async_io::stream_socket_view socket,
-                                     mutable_buffer buffer, int flags = 0);
+                                     mutable_buffer buffer,
+                                     int flags = 0) noexcept;
 
   /** Writes the whole buffer through a non-owning stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_write(async_io::stream_socket_view socket,
-                                 const_buffer buffer, int flags = 0);
+                                 const_buffer buffer, int flags = 0) noexcept;
 
   /** One socket write through a non-owning stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_write_some(async_io::stream_socket_view socket,
-                                      const_buffer buffer, int flags = 0);
+                                      const_buffer buffer,
+                                      int flags = 0) noexcept;
 
   /** Reads the whole buffer from a local stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_read(async_io::local::stream_socket_view socket,
-                                mutable_buffer buffer, int flags = 0);
+                                mutable_buffer buffer, int flags = 0) noexcept;
 
   /** One local stream socket read. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_read_some(async_io::local::stream_socket_view,
-                                     mutable_buffer buffer, int flags = 0);
+                                     mutable_buffer buffer,
+                                     int flags = 0) noexcept;
 
   /** Writes the whole buffer to a local stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_write(async_io::local::stream_socket_view socket,
-                                 const_buffer buffer, int flags = 0);
+                                 const_buffer buffer, int flags = 0) noexcept;
 
   /** One local stream socket write. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_write_some(async_io::local::stream_socket_view,
-                                      const_buffer buffer, int flags = 0);
+                                      const_buffer buffer,
+                                      int flags = 0) noexcept;
 
   /** Reads bytes from a descriptor, advancing the file position. */
   template <schedule_kind Kind = schedule_kind::post>
@@ -649,66 +660,71 @@ class BNIO_EXPORT io_context {
   /** Receives one datagram on a connected socket. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_receive(async_io::datagram_socket_view socket,
-                                   mutable_buffer buffer, int flags = 0);
+                                   mutable_buffer buffer,
+                                   int flags = 0) noexcept;
 
   /** Sends one datagram on a connected socket. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_send(async_io::datagram_socket_view socket,
-                                const_buffer buffer, int flags = 0);
+                                const_buffer buffer, int flags = 0) noexcept;
 
   /** Receives one datagram and stores the source in @p endpoint. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_receive_from(async_io::datagram_socket_view socket,
                                         mutable_buffer buffer,
-                                        ip::endpoint& endpoint, int flags = 0);
+                                        ip::endpoint& endpoint,
+                                        int flags = 0) noexcept;
 
   /** Sends one datagram to @p endpoint; no connect() required. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_send_to(async_io::datagram_socket_view socket,
                                    const_buffer buffer,
-                                   const ip::endpoint& endpoint, int flags = 0);
+                                   const ip::endpoint& endpoint,
+                                   int flags = 0) noexcept;
 
   /** Receives one local datagram on a connected socket. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_receive(async_io::local::datagram_socket_view,
-                                   mutable_buffer buffer, int flags = 0);
+                                   mutable_buffer buffer,
+                                   int flags = 0) noexcept;
 
   /** Sends one local datagram on a connected socket. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_send(async_io::local::datagram_socket_view socket,
-                                const_buffer buffer, int flags = 0);
+                                const_buffer buffer, int flags = 0) noexcept;
 
   /** Receives one local datagram and stores the source in @p endpoint. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_receive_from(
       async_io::local::datagram_socket_view socket, mutable_buffer buffer,
-      async_io::local::endpoint& endpoint, int flags = 0);
+      async_io::local::endpoint& endpoint, int flags = 0) noexcept;
 
   /** Sends one local datagram to @p endpoint; no connect() required. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_send_to(async_io::local::datagram_socket_view,
                                    const_buffer buffer,
                                    const async_io::local::endpoint& endpoint,
-                                   int flags = 0);
+                                   int flags = 0) noexcept;
   /** Accepts one connection from a non-owning listening socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_accept(async_io::stream_socket_view socket,
-                                  int flags = 0);
+                                  int flags = 0) noexcept;
 
   /** Connects a non-owning stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_connect(async_io::stream_socket_view socket,
-                                   const ip::endpoint& endpoint);
+                                   const ip::endpoint& endpoint) noexcept;
 
   /** Accepts one connection on a listening local stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
   [[nodiscard]] auto async_accept(async_io::local::stream_socket_view socket,
-                                  int flags = 0);
+                                  int flags = 0) noexcept;
 
   /** Connects a non-owning local stream socket view. */
   template <schedule_kind Kind = schedule_kind::post>
-  [[nodiscard]] auto async_connect(async_io::local::stream_socket_view socket,
-                                   const async_io::local::endpoint& endpoint);
+  [[nodiscard]] auto async_connect(
+      async_io::local::stream_socket_view socket,
+      const async_io::local::endpoint& endpoint) noexcept;
 
   /** Waits for events on a file descriptor. */
   template <schedule_kind Kind = schedule_kind::post>
