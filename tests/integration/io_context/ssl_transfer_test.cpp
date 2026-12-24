@@ -1,13 +1,89 @@
 #include <bnio/local.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <atomic>
+#include <bexec/when_all.hpp>
 #include <chrono>
 #include <thread>
 
 #include "../../support/io_context/ssl_test_support.h"
 
 namespace {
+
+struct invalid_stream_result {
+  unsigned& calls;
+  void set_value(std::error_code ec, std::size_t n = 0) noexcept {
+    EXPECT_EQ(ec, bnio::ssl::make_no_ssl_error());
+    EXPECT_EQ(n, 0u);
+    ++calls;
+  }
+  void set_stopped() noexcept { ADD_FAILURE(); }
+};
+
+class InvalidSslStreamTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    ASSERT_TRUE(owner.valid());
+    ASSERT_FALSE(source.valid());
+    context.stop();
+  }
+
+  void check(auto sender) {
+    unsigned calls = 0;
+    auto op = bexec::connect(std::move(sender), invalid_stream_result{calls});
+    bexec::start(op);
+    EXPECT_EQ(calls, 1u);
+  }
+
+  bnio::io_context context;
+  bnio::io_context::post_scheduler scheduler = context.get_post_scheduler();
+  bnio::ssl::context ssl{bnio::ssl::context_method::tls_client};
+  using stream = bnio::ssl::tcp::stream<bnio::local::stream_socket>;
+  stream source{bnio::local::stream_socket{}, ssl};
+  stream owner{std::move(source)};
+};
+
+TEST_F(InvalidSslStreamTest, read_releases_the_unused_reservation) {
+  std::string bytes("prefix");
+  check(source.async_read(scheduler, bnio::dynamic_buffer(bytes)));
+  EXPECT_EQ(bytes, "prefix");
+}
+
+TEST_F(InvalidSslStreamTest, write_reports_zero_progress) {
+  check(source.async_write(scheduler, std::string_view("hello")));
+}
+
+TEST_F(InvalidSslStreamTest, shutdown_uses_the_handshake_error_contract) {
+  check(source.async_shutdown(scheduler));
+}
+
+TEST_F(InvalidSslStreamTest, tls_owners_compose_in_an_empty_environment) {
+  auto compose = [](auto sender) {
+    unsigned calls = 0;
+    invalid_stream_result result{calls};
+    struct throwing_receiver : invalid_stream_result {
+      explicit throwing_receiver(unsigned& n) noexcept
+          : invalid_stream_result{n} {}
+      throwing_receiver(throwing_receiver&& other) noexcept(false)
+          : invalid_stream_result{other.calls} {}
+    };
+    static_assert(
+        !noexcept(bexec::connect(std::move(sender), throwing_receiver{calls})));
+    if constexpr (noexcept(bexec::connect(std::move(sender), result))) {
+      auto op = bexec::connect(bexec::when_all(std::move(sender)), result);
+      bexec::start(op);
+      EXPECT_EQ(calls, 1u);
+    } else {
+      ADD_FAILURE() << "TLS connect must be noexcept with io_context";
+    }
+  };
+  std::array<char, 1> bytes{};
+  compose(source.async_handshake(scheduler, bnio::ssl::handshake_type::client));
+  compose(source.async_read_some(scheduler, bytes));
+  compose(source.async_write_some(scheduler, bytes));
+  compose(source.async_shutdown(scheduler));
+}
 
 TEST(SslTransferTest, socketpair_read_write_transfers_plaintext) {
   test_certificate_files files;
