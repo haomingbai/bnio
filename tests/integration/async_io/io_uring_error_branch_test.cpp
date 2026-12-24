@@ -712,6 +712,39 @@ TEST(IoUringErrorBranchTest, queue_init_rejects_zero_entries) {
       << "plain-flags init must fail fast without the fallback retry";
 }
 
+// A caller can open a ring before it has a worker group to bind.
+TEST(IoUringErrorBranchTest, unbound_ring_can_be_closed_and_reopened) {
+  io_uring_context context;
+  const int result = context.queue_init({});
+  if (is_unsupported_ring_error(result)) {
+    GTEST_SKIP() << "io_uring is unavailable (queue_init=" << result << ")";
+  }
+  ASSERT_EQ(result, 0);
+  ASSERT_EQ(context.get_global_state(), nullptr);
+  context.queue_exit();
+  EXPECT_FALSE(context.is_open());
+  context.queue_exit();
+  ASSERT_EQ(context.queue_init({}), 0);
+  // Destruction also calls queue_exit() with no group.
+}
+
+TEST(IoUringErrorBranchTest, unbound_ring_can_be_stopped_before_binding) {
+  io_uring_task_queue_state tasks;
+  io_uring_context context;
+  const int result = context.queue_init({});
+  if (is_unsupported_ring_error(result)) {
+    GTEST_SKIP() << "io_uring is unavailable (queue_init=" << result << ")";
+  }
+  ASSERT_EQ(result, 0);
+  EXPECT_EQ(context.stop(), 0);
+  ASSERT_EQ(tasks.wake_channel_.open(), 0);
+  context.set_global_state(&tasks);
+  context.run();
+  EXPECT_EQ(context.enter_run_error(), 0);
+  context.queue_exit();
+  context.set_global_state(nullptr);
+}
+
 // queue_init() is single-shot: a second initialization returns
 // -EALREADY.
 TEST(IoUringErrorBranchTest, queue_init_twice_returns_ealready) {
