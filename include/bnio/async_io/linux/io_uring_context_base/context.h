@@ -134,11 +134,15 @@ class BNIO_EXPORT io_uring_context {
   /** Negative errno that aborted enter_run(), or 0 if run() entered normally
    *  (or never ran).
    *
-   *  Written once by the run() caller before any worker starts and read after
-   *  run() returns, so no synchronization is needed; run() surfaces it as its
-   *  error_code. */
+   *  Read after run() returns. */
   [[nodiscard]] int enter_run_error() const noexcept {
     return enter_run_error_;
+  }
+
+  /** First native startup or run-loop failure as a negative errno.
+   *  Read after run() returns. A normal exit leaves this zero. */
+  [[nodiscard]] int run_error() const noexcept {
+    return enter_run_error_ ? enter_run_error_ : loop_error_;
   }
 
   /** Internal: posts an operation for execution by the run loop.
@@ -186,8 +190,6 @@ class BNIO_EXPORT io_uring_context {
 
   int prepare_io(io_uring_io_operation_base& operation) noexcept;
 
-  int submit_ring() noexcept;
-
   /** Enables a disabled ring on its run-loop thread. */
   int enable_ring() noexcept;
 
@@ -230,7 +232,7 @@ class BNIO_EXPORT io_uring_context {
 
   /** Resolves short submits without re-preparing. On failure @p pending
    *  counts entries without a confirmed submit. */
-  [[nodiscard]] int submit_prepared(unsigned& pending) noexcept;
+  [[nodiscard]] int submit_prepared(unsigned& pending, bool retry) noexcept;
 
   /** Adds an I/O operation to the inflight doubly-linked list. */
   void add_inflight(io_uring_io_operation_base& operation) noexcept;
@@ -260,15 +262,10 @@ class BNIO_EXPORT io_uring_context {
   /** Signals the eventfd used by posted work and stop requests. */
   [[nodiscard]] int signal_eventfd() noexcept;
 
-  /**
-   * Submits IORING_POLL_ADD for fd. Under SQPOLL the kernel may install
-   * the poll later. pending_flag covers submission through CQE collection.
-   * Returns 1 when submitted or already pending, 0 when stopping (do not block
-   * without an independent wake source), or a negative errno (-EINVAL closed,
-   * others fatal for the channel).
-   */
-  [[nodiscard]] int arm_wake_poll(int fd, void* user_data,
-                                  bool& pending_flag) noexcept;
+  /** Arms both wake sources at startup and before blocking. Returns 1
+   *  when submitted, 0 on stop, or a negative errno. SQ pressure before
+   *  preparation is retryable in the wait path. */
+  [[nodiscard]] int arm_wake_polls(bool retry) noexcept;
 
   /** Sentinel user data for eventfd poll SQEs. */
   [[nodiscard]] static void* eventfd_user_data() noexcept;
@@ -407,6 +404,7 @@ class BNIO_EXPORT io_uring_context {
   /** enter_run() failure errno, 0 otherwise; owned by the run() caller
    *  thread. See enter_run_error(). */
   int enter_run_error_ = 0;
+  int loop_error_ = 0;
 
   /** Poll-arming state for the shared and per-worker wake channels. */
   struct poll_state {

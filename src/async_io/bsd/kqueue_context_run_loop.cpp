@@ -125,7 +125,7 @@ void kqueue_context::run() noexcept {
 
   current_context_ = previous_context;
   if (global_state_ != nullptr) {
-    global_state_->awake_workers.fetch_sub(1, std::memory_order_acq_rel);
+    async_io::detail::leave_awake_worker(*global_state_);
   }
   run_state_.run_active.store(false, std::memory_order_release);
 }
@@ -330,7 +330,7 @@ bool kqueue_context::should_finish() noexcept {
     return true;
   }
   if (stop_requested()) {
-    return inflight_io_head_ == nullptr;
+    return loop_error_ || inflight_io_head_ == nullptr;
   }
   return false;
 }

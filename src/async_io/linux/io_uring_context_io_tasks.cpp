@@ -75,12 +75,13 @@ bool io_uring_context::consume_io_tasks() noexcept {
 
   // Even when stop interrupted collection, resolve all SQEs we prepared.
   if (prepared != 0) {
-    const int error = submit_prepared(prepared);
+    const int error = submit_prepared(prepared, /*retry=*/true);
     if (error < 0) {
       // liburing may already have published the tail. A later submit on this
       // ring could otherwise replay a request after its terminal delivery.
       run_state_.state.store(context_state::finishing,
                              std::memory_order_release);
+      loop_error_ = error;
       retire_ring(prepared, error);
       // An unprepared request never participated in a transient failure.
       complete_io_list(remaining, is_transient_submit_error(error) ? 0 : error);
@@ -121,8 +122,7 @@ io_uring_io_operation_base* io_uring_context::prepare_io_batch(
   return nullptr;
 }
 
-int io_uring_context::submit_prepared(unsigned& pending) noexcept {
-  bool retried = false;
+int io_uring_context::submit_prepared(unsigned& pending, bool retry) noexcept {
   for (;;) {
     const int result = ring_.submit();
     if (result >= 0) {
@@ -134,15 +134,15 @@ int io_uring_context::submit_prepared(unsigned& pending) noexcept {
       }
       if (accepted != 0) {
         pending -= accepted;
-        retried = false;
+        retry = true;
         continue;
       }
     }
     // Retry the existing SQ once per stall. Preparing the operations
     // again would duplicate SQEs, and waiting could strand the suffix.
     const int error = result == 0 ? -EAGAIN : result;
-    if (retried || !is_transient_submit_error(error)) return error;
-    retried = true;
+    if (!retry || !is_transient_submit_error(error)) return error;
+    retry = false;
   }
 }
 
@@ -160,13 +160,6 @@ int io_uring_context::prepare_io(
   operation.prepare(sqe);
   sqe.set_data(static_cast<io_uring_operation_base*>(&operation));
   return 0;
-}
-
-int io_uring_context::submit_ring() noexcept {
-  if (!ring_.is_open()) {
-    return -EINVAL;
-  }
-  return ring_.submit();
 }
 
 int io_uring_context::enable_ring() noexcept {

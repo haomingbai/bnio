@@ -99,8 +99,8 @@ void io_context::wake_one_sleeping_locked() noexcept {
 
 void io_context::wake_one_if_all_workers_sleeping() noexcept {
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
-  // An awake worker rechecks the heap before sleeping. On Linux an
-  // exceptional exit of the last awake worker hands this duty to a sleeper
+  // An awake worker rechecks the heap before sleeping. An exceptional
+  // exit of the last awake worker hands this duty to a sleeper
   // under the same submit_lock (leave_awake_worker).
   if (global_state_.awake_workers.load(std::memory_order_acquire) != 0) {
     return;

@@ -203,6 +203,12 @@ class BNIO_EXPORT kqueue_context {
     return enter_run_error_;
   }
 
+  /** First native startup or run-loop failure as a negative errno.
+   *  Read after run() returns. A normal exit leaves this zero. */
+  [[nodiscard]] int run_error() const noexcept {
+    return enter_run_error_ ? enter_run_error_ : loop_error_;
+  }
+
   /**
    * Posts an operation to the context run loop. Internal submission API:
    * always enqueues and never refuses, so the caller must keep the context
@@ -496,6 +502,7 @@ class BNIO_EXPORT kqueue_context {
   bnio::base::kqueue queue_;
   /** First wake setup failure for this run. */
   int enter_run_error_ = 0;
+  int loop_error_ = 0;
   kqueue_context_options options_{};
   run_state run_state_;
   scheduling_state scheduling_state_;

@@ -159,7 +159,7 @@ std::error_code io_context::run_native_loop() noexcept {
   ctx.run();
   current_worker_native_ = previous_worker;
   current_context_ = previous_context;
-  return std::error_code(-ctx.enter_run_error(), std::generic_category());
+  return std::error_code(-ctx.run_error(), std::generic_category());
 }
 
 int io_context::stop() noexcept {

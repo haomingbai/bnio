@@ -132,40 +132,35 @@ bool io_uring_task_queue_state::drain_shared_wake() noexcept {
   return true;
 }
 
-int io_uring_context::arm_wake_poll(int fd, void* user_data,
-                                    bool& pending_flag) noexcept {
-  // read_fd() is -1 once the channel is closed, covering a channel torn down
-  // underneath the run loop.
-  if (!ring_.is_open() || fd < 0) {
-    return -EINVAL;
-  }
-  if (pending_flag) {
+int io_uring_context::arm_wake_polls(bool retry) noexcept {
+  if (!ring_.is_open()) return -EINVAL;
+  const auto arm = [&](int fd, void* tag, bool& pending) noexcept {
+    if (fd < 0) return -EINVAL;
+    if (pending) return 1;
+    if (stop_requested()) return 0;
+
+    auto sqe = ring_.get_sqe();
+    if (!sqe.raw()) return -EAGAIN;
+    sqe.prep_poll_add(fd, static_cast<unsigned>(POLLIN));
+    sqe.set_data(tag);
+
+    unsigned count = 1;
+    const int error = submit_prepared(count, retry);
+    if (error < 0) {
+      // Distinguish a stalled submit from an SQ with no free slot.
+      // The latter has no prepared entry and can safely be tried later.
+      if (retry) loop_error_ = error;
+      return error;
+    }
+    pending = true;
     return 1;
-  }
-  if (run_state_.state.load(std::memory_order_acquire) !=
-      context_state::running) {
-    // 0 means "not armed because stopping": callers must not block without
-    // another wake source (inflight completions or a bounded timeout).
-    return 0;
-  }
+  };
 
-  bnio::base::submission_queue_entry sqe = ring_.get_sqe();
-  if (sqe.raw() == nullptr) {
-    // SQ full: the caller's -EAGAIN path re-enters the run loop, which
-    // re-arms on the next pass.
-    return -EAGAIN;
-  }
-
-  sqe.prep_poll_add(fd, static_cast<unsigned>(POLLIN));
-  sqe.set_data(user_data);
-
-  const int submit_result = submit_ring();
-  if (submit_result <= 0) {
-    return submit_result < 0 ? submit_result : -EAGAIN;
-  }
-
-  pending_flag = true;
-  return 1;
+  const int shared = arm(global_state_->wake_channel_.read_fd(),
+                         eventfd_user_data(), poll_state_.eventfd_poll_pending);
+  if (shared <= 0) return shared;
+  return arm(local_state_.wake_channel_.read_fd(), local_eventfd_user_data(),
+             poll_state_.local_eventfd_poll_pending);
 }
 
 void* io_uring_context::eventfd_user_data() noexcept {

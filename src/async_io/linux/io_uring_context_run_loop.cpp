@@ -32,6 +32,10 @@ void compute_wait_timespec(async_io::time_point deadline,
 
 }  // namespace
 
+void io_uring_task_queue_state::leave_awake_worker() noexcept {
+  async_io::detail::leave_awake_worker(*this);
+}
+
 bool io_uring_context::enter_run() noexcept {
   bool expected_active = false;
   if (!run_state_.run_active.compare_exchange_strong(
@@ -60,23 +64,11 @@ bool io_uring_context::enter_run() noexcept {
   current_context_ = this;
   run_state_.waiting.store(false, std::memory_order_release);
   global_state_->awake_workers.fetch_add(1, std::memory_order_acq_rel);
-  // Arm both wake polls; failing either carries the same stranding risk as
-  // the enable_ring() failure above.
-  const int shared_poll_result =
-      arm_wake_poll(global_state_->wake_channel_.read_fd(), eventfd_user_data(),
-                    poll_state_.eventfd_poll_pending);
-  if (shared_poll_result < 0) {
-    enter_run_error_ = shared_poll_result;
+  const int result = arm_wake_polls(/*retry=*/false);
+  if (result < 0) {
+    enter_run_error_ = result;
     return fail_enter_run(/*awake_worker_added=*/true);
   }
-  const int local_poll_result = arm_wake_poll(
-      local_state_.wake_channel_.read_fd(), local_eventfd_user_data(),
-      poll_state_.local_eventfd_poll_pending);
-  if (local_poll_result < 0) {
-    enter_run_error_ = local_poll_result;
-    return fail_enter_run(/*awake_worker_added=*/true);
-  }
-
   return true;
 }
 
@@ -273,8 +265,7 @@ io_uring_context::run_phase io_uring_context::wait_for_io_work() noexcept {
   // it falls through to the re-evaluation below.
   if (wait_result < 0 && wait_result != -ETIME && wait_result != -EINTR &&
       !should_finish()) {
-    // Fatal ring error: go through the finish drain so queued operations
-    // reach terminal receiver calls.
+    loop_error_ = wait_result;
     return run_phase::finish_drain;
   }
 
@@ -296,36 +287,14 @@ bool io_uring_context::collect_pending_work() noexcept {
 
 io_uring_context::run_phase
 io_uring_context::rearm_wake_polls_for_wait() noexcept {
-  // 1 = submitted (possibly still in the SQ), 0 = stopping, <0 = failure.
-  const int poll_result =
-      arm_wake_poll(global_state_->wake_channel_.read_fd(), eventfd_user_data(),
-                    poll_state_.eventfd_poll_pending);
-  if (poll_result < 0) {
-    if (poll_result == -EAGAIN) {
-      // Transient SQ pressure: the poll is not armed, so never block here;
-      // retry the collect/submit cycle.
-      return run_phase::run_ready_tasks;
-    }
-    // Fatal re-arm failure: go through the finish drain so operations reach
-    // terminal receiver calls.
+  const int result = arm_wake_polls(/*retry=*/true);
+  if (result < 0) {
+    if (result == -EAGAIN && !loop_error_) return run_phase::run_ready_tasks;
+    loop_error_ = result;
     return run_phase::finish_drain;
   }
-  const int local_poll_result = arm_wake_poll(
-      local_state_.wake_channel_.read_fd(), local_eventfd_user_data(),
-      poll_state_.local_eventfd_poll_pending);
-  if (local_poll_result < 0) {
-    if (local_poll_result == -EAGAIN) {
-      // Transient SQ pressure; see the -EAGAIN branch above.
-      return run_phase::run_ready_tasks;
-    }
-    // Fatal re-arm failure; see the finish_drain branch above.
-    return run_phase::finish_drain;
-  }
-  // A skipped poll (0) is safe to block on only with another wake source;
-  // re-check should_finish() to close the race with the last completion.
-  if ((poll_result == 0 || local_poll_result == 0) && should_finish()) {
-    return run_phase::finish_drain;
-  }
+  // A skipped poll is safe only with an independent wake source.
+  if (result == 0 && should_finish()) return run_phase::finish_drain;
   return run_phase::wait_for_work;
 }
 

@@ -64,6 +64,7 @@ int kqueue_context::queue_init(const kqueue_context_options& options) noexcept {
   run_state_.run_active.store(false, std::memory_order_release);
   run_state_.waiting.store(false, std::memory_order_release);
   enter_run_error_ = 0;
+  loop_error_ = 0;
   run_state_.queue_initialized = true;
   run_state_.state.store(context_state::running, std::memory_order_release);
   return 0;

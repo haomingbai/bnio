@@ -28,7 +28,7 @@ bool kqueue_context::collect_ready_events(
 unsigned kqueue_context::collect_event_tasks(
     operation_queue& event_tasks, bool wait,
     const timespec* wait_timeout) noexcept {
-  if (!queue_.is_open() || !event_buffer_) {
+  if (loop_error_ || !queue_.is_open() || !event_buffer_) {
     return 0;
   }
 
@@ -43,6 +43,13 @@ unsigned kqueue_context::collect_event_tasks(
     // Still observe a signal-driven stop on every interrupted wait.
   } while (retry_interrupted_wait(timeout, should_finish()));
   if (ready_count <= 0) {
+    if (ready_count < 0 && ready_count != -EINTR) {
+      // No more waits or registrations on a failed queue. The ordinary
+      // finish drain owns all remaining operations.
+      loop_error_ = ready_count;
+      run_state_.state.store(context_state::finishing,
+                             std::memory_order_release);
+    }
     return 0;
   }
 
