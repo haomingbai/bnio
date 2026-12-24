@@ -2,7 +2,7 @@
 // open -> bind -> listen -> async_accept -> async_connect over a filesystem
 // path and over an abstract address, full-duplex echo, and shutdown/close
 // semantics (docs/design/architecture/local-socket-split.md §7.3).
-// connect first: kqueue connect is synchronous, so accept is not canceled.
+// Each phase stops only once all senders in the phase have completed.
 
 #include <bnio/io_context.h>
 #include <bnio/local.h>
@@ -12,10 +12,13 @@
 #include <unistd.h>
 
 #include <array>
-#include <cstring>
+#include <bexec/when_all.hpp>
+#include <exception>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "../../support/io_context/io_context_runtime_test_support.h"
 
@@ -28,38 +31,56 @@ namespace {
 using bnio::async_io::local::endpoint;
 using bnio::async_io::local::endpoint_kind;
 
-// Receiver for async_accept on a local::stream_acceptor: stores the
-// delivered owner instead of releasing its descriptor.
-struct local_accept_receiver {
-  std::shared_ptr<shared_state> state = std::make_shared<shared_state>();
-  bnio::io_context* context = nullptr;
-  bnio::local::stream_socket* storage = nullptr;
+void unlink_quietly(const char* path) { (void)::unlink(path); }
 
-  void set_value(std::error_code ec,
-                 bnio::local::stream_socket socket) noexcept {
-    if (ec) {
-      state->signal = signal_kind::error;
-      state->error = ec;
-    } else {
-      state->signal = signal_kind::value;
-      *storage = std::move(socket);
-    }
-    (void)context->stop();
+template <class Check>
+struct phase_receiver {
+  bnio::io_context& context;
+  Check check;
+
+  [[nodiscard]] stop_env get_env() const noexcept { return {}; }
+
+  template <class... Values>
+  void set_value(Values&&... values) noexcept {
+    check(std::forward<Values>(values)...);
+    (void)context.stop();
+  }
+
+  void set_error(std::exception_ptr) noexcept {
+    ADD_FAILURE() << "phase failed to connect";
+    (void)context.stop();
   }
 
   void set_stopped() noexcept {
-    state->signal = signal_kind::stopped;
-    (void)context->stop();
+    ADD_FAILURE() << "phase stopped early";
+    (void)context.stop();
   }
 };
 
-void unlink_quietly(const char* path) { (void)::unlink(path); }
-
-// Phase runner: every phase connects its senders on the caller's stack and
-// stops the context when all targeted completions have landed.
-void run_phase(bnio::io_context& context) {
+template <class Sender, class Check>
+void run_phase(bnio::io_context& context, Sender sender, Check check) {
   ASSERT_FALSE(context.is_stopped());
+  auto operation = bexec::connect(std::move(sender),
+                                  phase_receiver{context, std::move(check)});
+  bexec::start(operation);
   EXPECT_FALSE(context.run());
+}
+
+void connect_pair(bnio::io_context& context,
+                  bnio::local::stream_acceptor& acceptor,
+                  bnio::local::stream_socket& client,
+                  bnio::local::stream_socket& accepted, const endpoint& address,
+                  int flags = 0) {
+  auto scheduler = context.get_post_scheduler();
+  run_phase(context,
+            bexec::when_all(client.async_connect(scheduler, address),
+                            acceptor.async_accept(scheduler, flags)),
+            [&](std::error_code connected, std::error_code ec,
+                bnio::local::stream_socket socket) {
+              ASSERT_FALSE(connected) << connected.message();
+              ASSERT_FALSE(ec) << ec.message();
+              accepted = std::move(socket);
+            });
 }
 
 TEST(LocalStreamLifecycleTest, open_bind_listen_accept_connect_over_path) {
@@ -67,7 +88,6 @@ TEST(LocalStreamLifecycleTest, open_bind_listen_accept_connect_over_path) {
   if (!context_available(context)) {
     GTEST_SKIP() << "native I/O context is unavailable";
   }
-  auto scheduler = context.get_post_scheduler();
 
   const char* socket_path = "/tmp/bnio-lifecycle-path.sock";
   unlink_quietly(socket_path);
@@ -82,28 +102,8 @@ TEST(LocalStreamLifecycleTest, open_bind_listen_accept_connect_over_path) {
 
   bnio::local::stream_socket accepted;
 
-  local_accept_receiver accept_receiver;
-  accept_receiver.context = &context;
-  accept_receiver.storage = &accepted;
-  auto accept_state = accept_receiver.state;
-
-  void_receiver connect_receiver;
-  connect_receiver.context = &context;
-  auto connect_state = connect_receiver.state;
-
-  auto accept_operation =
-      bexec::connect(acceptor.async_accept(scheduler, SOCK_CLOEXEC),
-                     std::move(accept_receiver));
-  auto connect_operation =
-      bexec::connect(client.async_connect(scheduler, endpoint(socket_path)),
-                     std::move(connect_receiver));
-
-  bexec::start(connect_operation);
-  bexec::start(accept_operation);
-  run_phase(context);
-
-  ASSERT_EQ(accept_state->signal, signal_kind::value);
-  EXPECT_EQ(connect_state->signal, signal_kind::value);
+  ASSERT_NO_FATAL_FAILURE(connect_pair(context, acceptor, client, accepted,
+                                       endpoint(socket_path), SOCK_CLOEXEC));
 
   // The accepted descriptor is a live socket, nonblocking like every owner.
   ASSERT_TRUE(accepted.is_open());
@@ -130,7 +130,6 @@ TEST(LocalStreamLifecycleTest, open_bind_listen_accept_connect_over_abstract) {
   if (!context_available(context)) {
     GTEST_SKIP() << "native I/O context is unavailable";
   }
-  auto scheduler = context.get_post_scheduler();
 
   const char* abstract_name = "bnio-lifecycle-abstract";
 
@@ -144,27 +143,8 @@ TEST(LocalStreamLifecycleTest, open_bind_listen_accept_connect_over_abstract) {
 
   bnio::local::stream_socket accepted;
 
-  local_accept_receiver accept_receiver;
-  accept_receiver.context = &context;
-  accept_receiver.storage = &accepted;
-  auto accept_state = accept_receiver.state;
-
-  void_receiver connect_receiver;
-  connect_receiver.context = &context;
-  auto connect_state = connect_receiver.state;
-
-  auto accept_operation = bexec::connect(acceptor.async_accept(scheduler),
-                                         std::move(accept_receiver));
-  auto connect_operation = bexec::connect(
-      client.async_connect(scheduler, endpoint::abstract(abstract_name)),
-      std::move(connect_receiver));
-
-  bexec::start(connect_operation);
-  bexec::start(accept_operation);
-  run_phase(context);
-
-  EXPECT_EQ(accept_state->signal, signal_kind::value);
-  EXPECT_EQ(connect_state->signal, signal_kind::value);
+  ASSERT_NO_FATAL_FAILURE(connect_pair(context, acceptor, client, accepted,
+                                       endpoint::abstract(abstract_name)));
 
   endpoint peer;
   ASSERT_FALSE(client.remote_endpoint(peer));
@@ -178,7 +158,6 @@ TEST(LocalStreamLifecycleTest, bind_and_local_endpoint) {
   if (!context_available(context)) {
     GTEST_SKIP() << "native I/O context is unavailable";
   }
-  auto scheduler = context.get_post_scheduler();
 
   const std::filesystem::path directory =
       std::filesystem::temp_directory_path();
@@ -216,29 +195,9 @@ TEST(LocalStreamLifecycleTest, bind_and_local_endpoint) {
   ASSERT_FALSE(connected_client.open(bnio::async_io::local::stream_protocol{}));
   bnio::local::stream_socket accepted;
 
-  local_accept_receiver accept_receiver;
-  accept_receiver.context = &context;
-  accept_receiver.storage = &accepted;
-  auto accept_state = accept_receiver.state;
-
-  void_receiver connect_receiver;
-  connect_receiver.context = &context;
-  auto connect_state = connect_receiver.state;
-
-  auto accept_operation = bexec::connect(acceptor.async_accept(scheduler),
-                                         std::move(accept_receiver));
-  auto connect_operation = bexec::connect(
-      connected_client.async_connect(scheduler, endpoint(acceptor_path)),
-      std::move(connect_receiver));
-  bexec::start(connect_operation);
-  bexec::start(accept_operation);
-  run_phase(context);
-
-  ASSERT_EQ(accept_state->signal, signal_kind::value);
-  ASSERT_EQ(connect_state->signal, signal_kind::value);
+  ASSERT_NO_FATAL_FAILURE(connect_pair(context, acceptor, connected_client,
+                                       accepted, endpoint(acceptor_path)));
   ASSERT_TRUE(accepted.is_open());
-  EXPECT_FALSE(accept_state->error);
-  EXPECT_FALSE(connect_state->error);
 
   endpoint acceptor_after;
   ASSERT_FALSE(acceptor.local_endpoint(acceptor_after));
@@ -249,12 +208,34 @@ TEST(LocalStreamLifecycleTest, bind_and_local_endpoint) {
   unlink_quietly(acceptor_path.c_str());
 }
 
+// A context is terminal after stop(). Drive each direction on a fresh
+// context and wait for both sides, including the deferred I/O path.
+void transfer(bnio::local::stream_socket& writer,
+              bnio::local::stream_socket& reader, std::string_view payload,
+              std::array<char, 64>& buffer, bool eager) {
+  bnio::io_context context(
+      bnio::io_context_options{.enable_immediate_io = eager});
+  auto scheduler = context.get_post_scheduler();
+  run_phase(
+      context,
+      bexec::when_all(
+          writer.async_write(scheduler, bnio::buffer(payload), MSG_NOSIGNAL),
+          reader.async_read_some(scheduler, bnio::buffer(buffer))),
+      [&](std::error_code write_ec, std::size_t written,
+          std::error_code read_ec, std::size_t read) {
+        ASSERT_FALSE(write_ec) << write_ec.message();
+        ASSERT_FALSE(read_ec) << read_ec.message();
+        EXPECT_EQ(written, payload.size());
+        ASSERT_EQ(read, payload.size());
+        EXPECT_EQ(std::string_view(buffer.data(), read), payload);
+      });
+}
+
 TEST(LocalStreamLifecycleTest, full_duplex_echo) {
   bnio::io_context context;
   if (!context_available(context)) {
     GTEST_SKIP() << "native I/O context is unavailable";
   }
-  auto scheduler = context.get_post_scheduler();
 
   const char* socket_path = "/tmp/bnio-lifecycle-echo.sock";
   unlink_quietly(socket_path);
@@ -270,80 +251,22 @@ TEST(LocalStreamLifecycleTest, full_duplex_echo) {
   bnio::local::stream_socket accepted;
 
   // Phase 1: establish the connection.
-  local_accept_receiver accept_receiver;
-  accept_receiver.context = &context;
-  accept_receiver.storage = &accepted;
-  auto accept_state = accept_receiver.state;
-  void_receiver connect_receiver;
-  connect_receiver.context = &context;
-  auto connect_state = connect_receiver.state;
+  ASSERT_NO_FATAL_FAILURE(
+      connect_pair(context, acceptor, client, accepted, endpoint(socket_path)));
 
-  auto accept_operation = bexec::connect(acceptor.async_accept(scheduler),
-                                         std::move(accept_receiver));
-  auto connect_operation =
-      bexec::connect(client.async_connect(scheduler, endpoint(socket_path)),
-                     std::move(connect_receiver));
-  bexec::start(connect_operation);
-  bexec::start(accept_operation);
-  run_phase(context);
-
-  ASSERT_EQ(accept_state->signal, signal_kind::value);
-  ASSERT_EQ(connect_state->signal, signal_kind::value);
-
-  // Phase 2: client -> server. Both ops live on this stack frame across
-  // the run loop.
   constexpr std::string_view payload = "duplex echo payload";
-  byte_receiver write_receiver;
-  write_receiver.context = &context;
-  auto write_state = write_receiver.state;
-  byte_receiver read_receiver;
-  read_receiver.context = &context;
-  auto read_state = read_receiver.state;
-
-  std::array<char, 64> server_buffer{};
-  auto client_write_operation = bexec::connect(
-      client.async_write(scheduler, bnio::buffer(payload), MSG_NOSIGNAL),
-      std::move(write_receiver));
-  auto server_read_operation = bexec::connect(
-      accepted.async_read_some(scheduler, bnio::buffer(server_buffer)),
-      std::move(read_receiver));
-  bexec::start(client_write_operation);
-  bexec::start(server_read_operation);
-  run_phase(context);
-
-  ASSERT_EQ(write_state->signal, signal_kind::value);
-  ASSERT_EQ(read_state->signal, signal_kind::value);
-  EXPECT_EQ(write_state->size, payload.size());
-  EXPECT_EQ(read_state->size, payload.size());
-  EXPECT_TRUE(
-      std::memcmp(server_buffer.data(), payload.data(), payload.size()) == 0);
-
-  // Phase 3: server -> client.
-  byte_receiver write_back_receiver;
-  write_back_receiver.context = &context;
-  auto write_back_state = write_back_receiver.state;
-  byte_receiver read_back_receiver;
-  read_back_receiver.context = &context;
-  auto read_back_state = read_back_receiver.state;
-
-  std::array<char, 64> client_buffer{};
-  auto server_write_operation = bexec::connect(
-      accepted.async_write(scheduler,
-                           bnio::buffer(server_buffer.data(), read_state->size),
-                           MSG_NOSIGNAL),
-      std::move(write_back_receiver));
-  auto client_read_operation = bexec::connect(
-      client.async_read_some(scheduler, bnio::buffer(client_buffer)),
-      std::move(read_back_receiver));
-  bexec::start(server_write_operation);
-  bexec::start(client_read_operation);
-  run_phase(context);
-
-  ASSERT_EQ(write_back_state->signal, signal_kind::value);
-  ASSERT_EQ(read_back_state->signal, signal_kind::value);
-  EXPECT_EQ(read_back_state->size, payload.size());
-  EXPECT_TRUE(
-      std::memcmp(client_buffer.data(), payload.data(), payload.size()) == 0);
+  for (bool eager : {true, false}) {
+    SCOPED_TRACE(eager);
+    std::array<char, 64> server_buffer{};
+    std::array<char, 64> client_buffer{};
+    ASSERT_NO_FATAL_FAILURE(
+        transfer(client, accepted, payload, server_buffer, eager));
+    ASSERT_NO_FATAL_FAILURE(
+        transfer(accepted, client,
+                 std::string_view(server_buffer.data(), payload.size()),
+                 client_buffer, eager));
+    EXPECT_EQ(std::string_view(client_buffer.data(), payload.size()), payload);
+  }
 
   unlink_quietly(socket_path);
 }
@@ -353,7 +276,6 @@ TEST(LocalStreamLifecycleTest, shutdown_and_close_semantics) {
   if (!context_available(context)) {
     GTEST_SKIP() << "native I/O context is unavailable";
   }
-  auto scheduler = context.get_post_scheduler();
 
   const char* socket_path = "/tmp/bnio-lifecycle-shutdown.sock";
   unlink_quietly(socket_path);
@@ -367,41 +289,25 @@ TEST(LocalStreamLifecycleTest, shutdown_and_close_semantics) {
   ASSERT_FALSE(client.open(bnio::async_io::local::stream_protocol{}));
   bnio::local::stream_socket accepted;
 
-  local_accept_receiver accept_receiver;
-  accept_receiver.context = &context;
-  accept_receiver.storage = &accepted;
-  auto accept_state = accept_receiver.state;
-  void_receiver connect_receiver;
-  connect_receiver.context = &context;
-  auto connect_state = connect_receiver.state;
-
-  auto accept_operation = bexec::connect(acceptor.async_accept(scheduler),
-                                         std::move(accept_receiver));
-  auto connect_operation =
-      bexec::connect(client.async_connect(scheduler, endpoint(socket_path)),
-                     std::move(connect_receiver));
-  bexec::start(connect_operation);
-  bexec::start(accept_operation);
-  run_phase(context);
-
-  ASSERT_EQ(accept_state->signal, signal_kind::value);
-  ASSERT_EQ(connect_state->signal, signal_kind::value);
+  ASSERT_NO_FATAL_FAILURE(
+      connect_pair(context, acceptor, client, accepted, endpoint(socket_path)));
 
   // Shutdown the write side: the peer observes a zero-byte read (EOF).
   EXPECT_FALSE(client.shutdown(SHUT_WR));
 
-  byte_receiver eof_receiver;
-  eof_receiver.context = &context;
-  auto eof_state = eof_receiver.state;
-  std::array<char, 16> eof_buffer{};
-  auto eof_operation =
-      bexec::connect(accepted.async_read(scheduler, bnio::buffer(eof_buffer)),
-                     std::move(eof_receiver));
-  bexec::start(eof_operation);
-  run_phase(context);
-
-  ASSERT_EQ(eof_state->signal, signal_kind::value);
-  EXPECT_EQ(eof_state->size, 0U);
+  for (bool eager : {true, false}) {
+    SCOPED_TRACE(eager);
+    bnio::io_context eof_context(
+        bnio::io_context_options{.enable_immediate_io = eager});
+    std::array<char, 16> eof_buffer{};
+    run_phase(eof_context,
+              accepted.async_read(eof_context.get_post_scheduler(),
+                                  bnio::buffer(eof_buffer)),
+              [](std::error_code ec, std::size_t count) {
+                EXPECT_FALSE(ec) << ec.message();
+                EXPECT_EQ(count, 0U);
+              });
+  }
 
   // close() releases the descriptor; a second close reports nothing.
   EXPECT_FALSE(client.close());
