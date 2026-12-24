@@ -118,7 +118,7 @@ class step_operation {
       : state_(state), receiver_(std::move(receiver)) {}
 
   void start() noexcept {
-    if (stop_requested(receiver_)) {
+    if (bnio::detail::stop_requested(receiver_)) {
       // Token canceled at start: deliver set_stopped. Context-stop aborts
       // surface as value(operation_canceled, bytes) from transport arbitration.
       complete_stopped();

@@ -19,6 +19,7 @@
 #include <bnio/detail/posix/io_context/steady_timer.h>
 #include <bnio/detail/posix/io_context/timer_types.h>
 #include <bnio/detail/status_value.h>
+#include <bnio/detail/stop_requested.h>
 #include <bnio/export.h>
 #include <bnio/io_context_cpo.h>
 #include <bnio/ip.h>
@@ -42,19 +43,6 @@
 namespace bnio {
 
 namespace detail {
-
-/**
- * Queries the stop token in the receiver's bexec environment.
- *
- * Call as `detail::stop_requested(receiver)` to keep argument-dependent
- * lookup from selecting an unrelated overload in the receiver's namespace.
- */
-template <class Receiver>
-[[nodiscard]] bool stop_requested(const Receiver& receiver) noexcept {
-  auto env = bexec::get_env(receiver);
-  auto token = bexec::query(env, bexec::get_stop_token);
-  return token.stop_requested();
-}
 
 /**
  * Scheduling policy used by io_context scheduler handles.

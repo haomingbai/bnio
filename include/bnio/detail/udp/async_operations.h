@@ -39,7 +39,7 @@ class udp_receive_operation {
 
   /**
    * Receiver adapted onto the child sender: forwards the parent environment
-   * and completes the parent receiver, committing received bytes on success.
+   * and completes the parent receiver, committing the reported byte count.
    */
   class child_receiver {
    public:
@@ -57,15 +57,16 @@ class udp_receive_operation {
       return bexec::get_env(operation_->receiver_);
     }
 
-    /** Commits received bytes on success, then completes the parent. */
+    /** Commits received bytes, then completes the parent. */
     void set_value(std::error_code ec, std::size_t size) noexcept {
-      if (!ec) operation_->holder_.commit(size);
+      operation_->holder_.commit(size);
       bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
                                      size);
     }
 
     /** Completes the parent receiver as stopped. */
     void set_stopped() noexcept {
+      operation_->holder_.commit(0);
       bexec::set_stopped(std::move(operation_->receiver_));
     }
 

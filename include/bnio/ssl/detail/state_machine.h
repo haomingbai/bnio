@@ -61,7 +61,7 @@ class operation_base {
   operation_base& operator=(operation_base&&) = delete;
 
   void start() noexcept {
-    if (stop_requested(receiver_)) {
+    if (bnio::detail::stop_requested(receiver_)) {
       // Token canceled before start: deliver set_stopped. Context-stop aborts
       // take the value(operation_canceled) path via token arbitration.
       post_complete_stopped();

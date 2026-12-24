@@ -14,6 +14,7 @@
 #include <concepts>
 #include <cstddef>
 #include <type_traits>
+#include <utility>
 
 namespace bnio {
 
@@ -37,6 +38,8 @@ class mutable_buffer_holder {
     return buffer_.view();
   }
 
+  [[nodiscard]] void* data() const noexcept { return buffer_.data(); }
+  [[nodiscard]] std::size_t size() const noexcept { return buffer_.size(); }
   void commit(std::size_t) noexcept {}
 
  private:
@@ -61,13 +64,30 @@ class dynamic_buffer_holder {
  public:
   explicit dynamic_buffer_holder(DynamicBuffer buffer,
                                  std::size_t prepare_size = 4096)
-      : buffer_(buffer), prepared_(buffer_.prepare(prepare_size)) {}
+      : buffer_(std::move(buffer)), prepared_(buffer_.prepare(prepare_size)) {}
+
+  // Moving the sender or connecting it transfers the outstanding reservation.
+  // Only its last owner can discard a read that never started.
+  dynamic_buffer_holder(dynamic_buffer_holder&& other) noexcept(
+      std::is_nothrow_move_constructible_v<DynamicBuffer>)
+      : buffer_(std::move(other.buffer_)),
+        prepared_(std::exchange(other.prepared_, {})) {}
+
+  ~dynamic_buffer_holder() { commit(0); }
+
+  [[nodiscard]] void* data() const noexcept { return prepared_.data(); }
+  [[nodiscard]] std::size_t size() const noexcept { return prepared_.size(); }
 
   [[nodiscard]] async_io::buffer_view view() const noexcept {
     return prepared_.view();
   }
 
-  void commit(std::size_t size) { buffer_.commit(size); }
+  void commit(std::size_t size) noexcept {
+    const auto capacity = std::exchange(prepared_, {}).size();
+    if (capacity == 0) return;
+    // A truncated datagram can report more bytes than the window holds.
+    buffer_.commit(size < capacity ? size : capacity);
+  }
 
  private:
   DynamicBuffer buffer_;

@@ -8,14 +8,13 @@
 #define BNIO_SSL_DETAIL_COMMON_H_
 
 #include <bnio/buffer.h>
+#include <bnio/detail/stop_requested.h>
 // Keep this header self-contained: clang-format sorting once processed it
 // before the ssl umbrella header and exposed the missing include below.
 #include <bnio/ssl/tcp/stream_class.h>
 #include <openssl/ssl.h>
 #include <sys/socket.h>
 
-#include <bexec/query.hpp>
-#include <bexec/receiver.hpp>
 #include <cstddef>
 #include <limits>
 #include <system_error>
@@ -63,13 +62,6 @@ enum class resume_action {
   constexpr auto max_int =
       static_cast<std::size_t>(std::numeric_limits<int>::max());
   return static_cast<int>(size > max_int ? max_int : size);
-}
-
-template <class Receiver>
-[[nodiscard]] bool stop_requested(const Receiver& receiver) noexcept {
-  auto env = bexec::get_env(receiver);
-  auto token = bexec::query(env, bexec::get_stop_token);
-  return token.stop_requested();
 }
 
 template <class Scheduler, class NextLayer>

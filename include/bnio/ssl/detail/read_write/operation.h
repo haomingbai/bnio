@@ -11,7 +11,6 @@
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/read_write/step.h>
 
-#include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/repeat_until.hpp>
 #include <cstddef>
@@ -69,13 +68,10 @@ class io_operation {
   io_operation(std::remove_cvref_t<Scheduler> scheduler,
                tcp::stream<NextLayer>& stream, Holder buffer, Receiver receiver)
       : state_(std::move(scheduler), stream, std::move(buffer)),
-        receiver_(std::move(receiver)) {
-    repeat_operation_.emplace_from([this] {
-      return bexec::connect(
-          bexec::repeat_until(factory_type(&state_), predicate_type(&state_)),
-          repeat_receiver(*this));
-    });
-  }
+        receiver_(std::move(receiver)),
+        repeat_operation_(bexec::connect(
+            bexec::repeat_until(factory_type(&state_), predicate_type(&state_)),
+            repeat_receiver(*this))) {}
 
   io_operation(const io_operation&) = delete;
   io_operation& operator=(const io_operation&) = delete;
@@ -83,7 +79,7 @@ class io_operation {
   io_operation& operator=(io_operation&&) = delete;
 
   void start() noexcept {
-    if (stop_requested(receiver_)) {
+    if (bnio::detail::stop_requested(receiver_)) {
       // Token canceled before start: deliver set_stopped (unified contract).
       complete_stopped();
       return;
@@ -93,7 +89,7 @@ class io_operation {
       return;
     }
 
-    bexec::start(*repeat_operation_);
+    bexec::start(repeat_operation_);
   }
 
  private:
@@ -103,20 +99,21 @@ class io_operation {
 
   void complete_value(std::error_code ec, std::size_t bytes) noexcept {
     if constexpr (Application == application_io::read) {
-      if (!ec) {
-        state_.buffer.commit(bytes);
-      }
+      state_.buffer.commit(bytes);
       bnio::detail::set_status_value(std::move(receiver_), ec, bytes);
     } else {
       bnio::detail::set_status_value(std::move(receiver_), ec, state_.bytes);
     }
   }
 
-  void complete_stopped() noexcept { bexec::set_stopped(std::move(receiver_)); }
+  void complete_stopped() noexcept {
+    if constexpr (Application == application_io::read) state_.buffer.commit(0);
+    bexec::set_stopped(std::move(receiver_));
+  }
 
   state_type state_;
   receiver_type receiver_;
-  bexec::detail::manual_lifetime<repeat_operation_type> repeat_operation_;
+  repeat_operation_type repeat_operation_;
 };
 
 template <class Scheduler, class NextLayer, class Holder, class Receiver>

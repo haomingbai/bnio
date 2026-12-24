@@ -59,12 +59,13 @@ class local_read_operation {
     }
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
-      if (!ec) operation_->holder_.commit(size);
+      operation_->holder_.commit(size);
       bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
                                      size);
     }
 
     void set_stopped() noexcept {
+      operation_->holder_.commit(0);
       bexec::set_stopped(std::move(operation_->receiver_));
     }
 
@@ -377,12 +378,13 @@ class local_receive_operation {
     }
 
     void set_value(std::error_code ec, std::size_t size) noexcept {
-      if (!ec) operation_->holder_.commit(size);
+      operation_->holder_.commit(size);
       bnio::detail::set_status_value(std::move(operation_->receiver_), ec,
                                      size);
     }
 
     void set_stopped() noexcept {
+      operation_->holder_.commit(0);
       bexec::set_stopped(std::move(operation_->receiver_));
     }
 
