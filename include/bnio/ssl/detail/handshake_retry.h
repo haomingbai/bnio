@@ -17,7 +17,8 @@
 
 #include <atomic>
 #include <bexec/completion_signatures.hpp>
-#include <bexec/detail/operation_storage.hpp>
+#include <bexec/detail/manual_lifetime.hpp>
+#include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
 #include <cstdint>
@@ -87,8 +88,6 @@ class handshake_retry_operation
 
   using retry_operation_type = decltype(bexec::connect(
       std::declval<retry_sender_type>(), std::declval<retry_receiver>()));
-  using child_operations_type =
-      bexec::detail::operation_storage<bexec::type_list<retry_operation_type>>;
 
   // Factory invocation, sender move, and connect are the only steps that can
   // throw; take the try/catch route only when one of them can.
@@ -362,10 +361,8 @@ class handshake_retry_operation
    * the driver or the child; the loser processes the stored result.
    */
   [[nodiscard]] bool start_wait_round() noexcept {
-    // The previous round is done: the epoch handoff guarantees both parties
-    // are done with the stored child, so replacing it is safe.
-    child_operation_.reset();
-
+    // The epoch handoff lets emplace_from retire the previous child
+    // before invoking the factory for this round.
     const std::uint64_t child_epoch = epoch_.load(std::memory_order_acquire);
     if constexpr (retry_nothrow) {
       emplace_wait_child(child_epoch);
@@ -381,7 +378,7 @@ class handshake_retry_operation
       }
     }
 
-    child_operation_.start();
+    bexec::start(*child_operation_);
 
     // Race the child receiver to claim the round; the loser processes the
     // stored completion.
@@ -403,7 +400,7 @@ class handshake_retry_operation
    * const-lvalue pause code and connects its sender.
    */
   void emplace_wait_child(std::uint64_t child_epoch) {
-    child_operation_.template emplace_from<retry_operation_type>(
+    child_operation_.emplace_from(
         // noexcept(retry_nothrow) lets the compiler drop unreachable
         // exception-cleanup edges.
         [this, child_epoch]() noexcept(retry_nothrow) {
@@ -488,7 +485,7 @@ class handshake_retry_operation
 
   // Declared last: it owns the factory child operation, which refers back to
   // this operation state.
-  child_operations_type child_operation_;
+  bexec::detail::manual_lifetime<retry_operation_type> child_operation_;
 };
 
 /**

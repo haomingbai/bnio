@@ -10,7 +10,8 @@
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/common.h>
 
-#include <bexec/detail/operation_storage.hpp>
+#include <bexec/detail/manual_variant.hpp>
+#include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/scheduler.hpp>
 #include <bexec/sender.hpp>
@@ -138,9 +139,8 @@ class operation_base {
       std::declval<write_sender_type>(), std::declval<child_receiver>()));
   using post_operation_type = decltype(bexec::connect(
       std::declval<post_sender_type>(), std::declval<post_receiver>()));
-  using child_operations_type =
-      bexec::detail::operation_storage<bexec::type_list<
-          read_operation_type, write_operation_type, post_operation_type>>;
+  using child_operations_type = bexec::detail::manual_variant<bexec::type_list<
+      read_operation_type, write_operation_type, post_operation_type>>;
 
   void complete_value(std::error_code ec) noexcept {
     ec_ = ec;
@@ -279,31 +279,35 @@ class operation_base {
     child_ = child_io::read;
     transport_data_ = data;
     transport_size_ = static_cast<std::size_t>(available);
-    child_operation_.template emplace_from<read_operation_type>([this] {
-      return bexec::connect(
-          make_transport_read_sender(scheduler_, *stream_, transport_data_,
-                                     transport_size_),
-          child_receiver(*this));
-    });
-    child_operation_.start();
+    auto& child =
+        child_operation_.template emplace_from<read_operation_type>([this] {
+          return bexec::connect(
+              make_transport_read_sender(scheduler_, *stream_, transport_data_,
+                                         transport_size_),
+              child_receiver(*this));
+        });
+    bexec::start(child);
   }
 
   void submit_transport_write() noexcept {
     child_ = child_io::write;
-    child_operation_.template emplace_from<write_operation_type>([this] {
-      return bexec::connect(
-          make_transport_write_sender(scheduler_, *stream_, transport_data_,
-                                      transport_size_),
-          child_receiver(*this));
-    });
-    child_operation_.start();
+    auto& child =
+        child_operation_.template emplace_from<write_operation_type>([this] {
+          return bexec::connect(
+              make_transport_write_sender(scheduler_, *stream_, transport_data_,
+                                          transport_size_),
+              child_receiver(*this));
+        });
+    bexec::start(child);
   }
 
   void submit_post() noexcept {
-    child_operation_.template emplace_from<post_operation_type>([this] {
-      return bexec::connect(bexec::schedule(scheduler_), post_receiver(*this));
-    });
-    child_operation_.start();
+    auto& child =
+        child_operation_.template emplace_from<post_operation_type>([this] {
+          return bexec::connect(bexec::schedule(scheduler_),
+                                post_receiver(*this));
+        });
+    bexec::start(child);
   }
 
   void handle_transport_complete(std::error_code ec,

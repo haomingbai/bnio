@@ -12,7 +12,8 @@
 
 #include <atomic>
 #include <bexec/completion_signatures.hpp>
-#include <bexec/detail/operation_storage.hpp>
+#include <bexec/detail/manual_variant.hpp>
+#include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <cstddef>
 #include <system_error>
@@ -109,7 +110,7 @@ class step_operation {
       std::declval<read_sender_type>(), std::declval<child_receiver>()));
   using write_operation_type = decltype(bexec::connect(
       std::declval<write_sender_type>(), std::declval<child_receiver>()));
-  using child_operations_type = bexec::detail::operation_storage<
+  using child_operations_type = bexec::detail::manual_variant<
       bexec::type_list<read_operation_type, write_operation_type>>;
 
   step_operation(State* state, Receiver receiver)
@@ -272,23 +273,27 @@ class step_operation {
 
     state_->transport_data = data;
     state_->transport_size = static_cast<std::size_t>(available);
-    child_operation_.template emplace_from<read_operation_type>([this] {
-      return bexec::connect(make_transport_read_sender(
-                                state_->scheduler, *state_->stream,
-                                state_->transport_data, state_->transport_size),
-                            child_receiver(*this));
-    });
-    child_operation_.start();
+    auto& child =
+        child_operation_.template emplace_from<read_operation_type>([this] {
+          return bexec::connect(
+              make_transport_read_sender(state_->scheduler, *state_->stream,
+                                         state_->transport_data,
+                                         state_->transport_size),
+              child_receiver(*this));
+        });
+    bexec::start(child);
   }
 
   void submit_transport_write() noexcept {
-    child_operation_.template emplace_from<write_operation_type>([this] {
-      return bexec::connect(make_transport_write_sender(
-                                state_->scheduler, *state_->stream,
-                                state_->transport_data, state_->transport_size),
-                            child_receiver(*this));
-    });
-    child_operation_.start();
+    auto& child =
+        child_operation_.template emplace_from<write_operation_type>([this] {
+          return bexec::connect(
+              make_transport_write_sender(state_->scheduler, *state_->stream,
+                                          state_->transport_data,
+                                          state_->transport_size),
+              child_receiver(*this));
+        });
+    bexec::start(child);
   }
 
   void handle_transport_complete(std::error_code ec,
