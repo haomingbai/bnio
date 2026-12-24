@@ -37,6 +37,24 @@ struct scheduled_result {
   }
 };
 
+TEST(IoContextSchedulerTest, deferred_scope_join_observes_scheduler_shutdown) {
+  struct result : scheduled_result {
+    void set_value() noexcept { ADD_FAILURE() << "shutdown was ignored"; }
+  };
+  bnio::io_context caller;
+  bexec::simple_counting_scope scope;
+  auto active = scope.get_token().try_associate();
+  int deliveries = 0;
+  std::error_code error;
+  auto op = bexec::connect(scope.join(), result{{caller, deliveries, error}});
+  bexec::start(op);
+  caller.stop();
+  EXPECT_EQ(deliveries, 0);
+  active = {};
+  EXPECT_EQ(deliveries, 1);
+  EXPECT_EQ(error, std::errc::operation_canceled);
+}
+
 TEST(IoContextSchedulerTest, bexec_on_returns_through_the_callers_queue) {
   bnio::io_context target, caller;
   int deliveries = 0;
