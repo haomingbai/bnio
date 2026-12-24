@@ -367,8 +367,11 @@ select the backend at build time.
 
 Composite operations can own child operations. For example, the write-all
 sender uses `repeat_until` and submits a `native_io_operation` on each
-iteration. SSL reads and writes similarly own SSL state and submit
-transport operations as children.
+iteration. TLS transport operations use one in-place `manual_variant` for
+the active read, write or completion post. The step starts the operation
+returned by emplacement directly. Handshake retry has a single child type
+and uses `manual_lifetime`. Its epoch handoff completes before the next
+factory call replaces the child. Neither path allocates child storage.
 
 ## Move-Only and Non-Movable Types
 

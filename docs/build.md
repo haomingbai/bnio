@@ -114,6 +114,11 @@ non-public symbols, and install versioned library names with ABI version `0`.
 
 ## Consumption modes
 
+The source, installed CMake and pkg-config tests all compile `<bnio/bnio.h>`.
+This checks that the dependency also supplies the headers used by TLS
+handshakes and transfers.
+
+
 All three consumption modes provide the `bnio::bnio` CMake target or equivalent
 pkg-config link information.
 
