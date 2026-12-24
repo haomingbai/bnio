@@ -166,10 +166,9 @@ High-level async runtime, stream owners, and buffer types.
 - `ssl/detail/read_write/operation.h` — TLS read/write operation.
 - `ssl/detail/async_operations.h` — umbrella for SSL async operation
   implementations.
-- `detail/tcp/async_operations.h` — TCP async operation sender factories.
-- `detail/udp/async_operations.h` — UDP datagram sender factories.
-- `detail/local/async_operations.h` — local (AF_UNIX) async operation sender
-  factories.
+- `detail/socket_sender.h` — shared layer-3 adapter for TCP, UDP and local
+  socket owners. It retains the scheduler, buffer and destination, connects
+  the child in place, commits reads and adopts successful accepts.
 - `buffer/` — buffer types:
   - `basic.h` — `mutable_buffer` and `const_buffer`.
   - `dynamic_string.h` — `dynamic_string_buffer`.

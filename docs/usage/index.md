@@ -268,13 +268,11 @@ For `async_poll(...)`, the `unsigned` ready mask is meaningful only on success
 mask. A negative native result is never converted to `unsigned`, so no wrapped
 value can reach a caller's `mask & POLLIN` test.
 
-A descriptor-yielding operation never invents a descriptor.
-`tcp_acceptor::async_accept(...)` sends a `tcp_socket` that owns a descriptor
-only when the operation completes successfully; on failure or cancellation the
-socket is closed and `native_handle()` is `-1`. `-1` is the only value that can
-mean "no descriptor": `0` is a legal descriptor number, so unlike a byte count
-a negative native result cannot be made harmless by clamping it with
-`std::max(0, ...)`.
+The TCP and local stream acceptors transfer ownership only on success.
+On any error, including context shutdown, the delivered socket is closed
+and `native_handle()` is `-1`. Even if a scheduler supplies a nonnegative
+payload with the error, the acceptor ignores it. A successful accept can
+legitimately return descriptor `0`.
 
 All of these senders complete with `set_value(std::error_code, ...)` as the
 universal result exit (the leading `ec` distinguishes success, recoverable
@@ -649,6 +647,17 @@ progress, or discarding unstarted work releases the whole reservation.
 Writes borrow an immutable view and never commit. Custom adapters must
 keep their prepared view valid across moves and support nonthrowing
 `commit(n)` for every valid count including zero.
+
+Socket owners create the scheduler's transfer or accept sender during
+`connect`. A send-to operation copies its destination when the owner creates
+the sender. A receive-from operation borrows its output endpoint until
+completion. Keep the socket open for the lifetime of the operation.
+
+With `io_context` schedulers, the built-in buffer adapters and a nonthrowing
+receiver move, these connections can participate in `bexec::when_all` in
+an empty environment without an exception channel. A custom scheduler's
+factory or child connection can throw from `connect`. A failed connection
+that has acquired a dynamic read reservation releases it during unwinding.
 
 ### Closing sockets, descriptors, and in-flight operations
 
