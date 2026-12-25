@@ -1,7 +1,25 @@
 #include <bnio/async_io/ip/address.h>
 #include <gtest/gtest.h>
 
+#include <string_view>
 #include <type_traits>
+
+#if defined(BNIO_HAS_ASYNC_IO_IP_ADDRESS_PARSER)
+TEST(AddressTest, parsers_consume_the_whole_view) {
+  using namespace std::string_view_literals;
+  namespace ip = bnio::async_io::ip;
+  EXPECT_FALSE(ip::make_address("127.0.0.1\0extra"sv));
+  EXPECT_FALSE(ip::make_v4_address("127.0.0.1\0"sv));
+  EXPECT_FALSE(ip::make_addr("::1\0extra"sv));
+  EXPECT_FALSE(ip::make_v6_address("::1\0"sv));
+  EXPECT_FALSE(ip::make_address({}));
+  EXPECT_TRUE(ip::make_v4_address("255.255.255.255!"sv.substr(0, 15)));
+  constexpr auto longest = "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255!"sv;
+  static_assert(longest.size() == 46);
+  EXPECT_TRUE(ip::make_address(longest.substr(0, 45)));
+  EXPECT_FALSE(ip::make_address(longest));
+}
+#endif
 
 TEST(AddressTest, behavior) {
   using bnio::async_io::ip::address;

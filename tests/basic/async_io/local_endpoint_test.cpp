@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -22,6 +23,17 @@ TEST(LocalEndpointTest, path_roundtrip) {
   const endpoint value("/tmp/bnio-echo.sock");
   EXPECT_EQ(value.kind(), endpoint_kind::path_name);
   EXPECT_EQ(value.path(), "/tmp/bnio-echo.sock");
+}
+
+TEST(LocalEndpointTest, rejects_nuls_in_paths_but_preserves_abstract_bytes) {
+  using namespace std::string_view_literals;
+  EXPECT_EQ(endpoint("path\0extra"sv).kind(), endpoint_kind::unspecified);
+  EXPECT_EQ(endpoint("\0name"sv).kind(), endpoint_kind::unspecified);
+#if defined(BNIO_HAS_ASYNC_IO_LINUX)
+  const auto name = endpoint::abstract("a\0b"sv);
+  EXPECT_EQ(name.kind(), endpoint_kind::abstract);
+  EXPECT_EQ(name.path(), "a\0b"sv);
+#endif
 }
 
 TEST(LocalEndpointTest, empty_path_is_path_name) {

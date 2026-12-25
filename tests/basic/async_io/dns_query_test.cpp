@@ -67,6 +67,45 @@ TEST(DnsTest, query_capacity_edges_and_empty_view) {
   EXPECT_EQ(query.service(), "7");
 }
 
+TEST(DnsTest, query_reuses_its_own_views) {
+  bnio::async_io::basic_dns_query<10, 5> query("xlocalhost", "12345");
+  ASSERT_TRUE(query.set_host(query.host()));
+  EXPECT_EQ(query.host(), "xlocalhost");
+  ASSERT_TRUE(query.set_host(query.host().substr(1)));
+  EXPECT_EQ(query.host(), "localhost");
+  EXPECT_STREQ(query.view().host, "localhost");
+  ASSERT_TRUE(query.set_service(query.service().substr(1, 3)));
+  EXPECT_EQ(query.service(), "234");
+  EXPECT_STREQ(query.view().service, "234");
+  ASSERT_TRUE(query.set_service(query.service().substr(3)));
+  EXPECT_EQ(query.view().service, nullptr);
+  EXPECT_TRUE(query.valid());
+}
+
+TEST(DnsTest, query_rejects_embedded_nuls_and_recovers_per_field) {
+  using namespace std::string_view_literals;
+  using namespace bnio::async_io;
+  dns_query query("127.0.0.1\0ignored"sv, "80");
+  query.set_flags(dns_query_flags::numeric_host |
+                  dns_query_flags::numeric_service);
+  std::array<ip::endpoint, 1> endpoints{};
+  std::size_t count = 1;
+  EXPECT_FALSE(query.valid());
+  EXPECT_TRUE(query.host().empty());
+  EXPECT_EQ(query.view().host, nullptr);
+  EXPECT_EQ(resolve_dns(query, dns_result_view(endpoints), count),
+            std::errc::invalid_argument);
+  EXPECT_EQ(count, 0u);
+
+  EXPECT_FALSE(query.set_service("80\0"sv));
+  EXPECT_TRUE(query.set_host("127.0.0.1"));
+  EXPECT_FALSE(query.valid());
+  EXPECT_EQ(query.view().service, nullptr);
+  EXPECT_TRUE(query.set_port(443));
+  EXPECT_TRUE(query.valid());
+  EXPECT_EQ(query.service(), "443");
+}
+
 TEST(DnsTest, result_view) {
   using endpoint = bnio::async_io::ip::endpoint;
 

@@ -18,6 +18,7 @@
  * operation; the memory-BIO work itself does not allocate.
  */
 
+#include <bnio/async_io/ip/address.h>
 #include <bnio/local.h>
 #include <bnio/ssl.h>
 #include <bnio/ssl/detail/handshake_concepts.h>
@@ -335,6 +336,22 @@ TEST(SslHandshakeRetryNoHeapTest, allocation_probe_counts_allocations) {
   EXPECT_EQ(measured, 1u) << "the allocation probe failed to observe a single "
                              "allocation; the no-heap assertion would be void";
 }
+
+#if defined(BNIO_HAS_ASYNC_IO_IP_ADDRESS_PARSER)
+TEST(AddressNoHeapTest, parses_long_ipv6_and_rejects_oversized_input) {
+  allocation_probe probe;
+  probe.begin();
+  const auto address = bnio::async_io::ip::make_address(
+      "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255");
+  const auto oversized = bnio::async_io::ip::make_v6_address(
+      "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255!");
+  const auto allocations = probe.end();
+  ASSERT_TRUE(address);
+  EXPECT_TRUE(address->is_v6());
+  EXPECT_FALSE(oversized);
+  EXPECT_EQ(allocations, 0u);
+}
+#endif
 
 TEST(SslHandshakeRetryNoHeapTest, socket_and_tls_group_uses_inline_storage) {
   bnio::io_context context;
