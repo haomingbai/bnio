@@ -89,8 +89,13 @@
 
 - Write runtime tests as focused GoogleTest `TEST` cases and register them with
   the shared `bnio_add_gtest` CMake helper.
-- Use `GTEST_SKIP()` when a supported backend is unavailable on the host; do
-  not silently return from a runtime test.
+- Use `GTEST_SKIP()` when a supported backend is unavailable on the host.
+  Use the shared `context_available()` helper for tests requiring a worker.
+  `io_context::is_open()` precedes native worker startup. On Linux the
+  helper probes a small ring once per process and recognizes only
+  `-ENOSYS`, `-EPERM` and `-EACCES` as unavailable. Other errors fail
+  the test. Tests of already queued validation results can exercise the
+  no-worker `stop()` drain on hosts where rings are unavailable.
 - Exercise production defaults in behavioral regression tests. Do not clear
   setup flags or weaken concurrency merely to make a test pass; a test that
   intentionally targets a non-default mode must name and assert that mode.
