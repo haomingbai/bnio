@@ -197,11 +197,10 @@ void io_uring_context::dispatch_cqe_tasks(operation_queue& cqe_tasks,
 
   // Tier 2: within the per-iteration budget (threshold 0 = unlimited).
   if (options_.local_queue_threshold == 0 ||
-      (scheduling_state_.local_task_budget > 0 &&
-       task_count <= scheduling_state_.local_task_budget)) {
+      (local_task_budget_ > 0 && task_count <= local_task_budget_)) {
     local_state_.push_cpu(cqe_tasks.pop_all());
     if (options_.local_queue_threshold > 0) {
-      scheduling_state_.local_task_budget -= task_count;
+      local_task_budget_ -= task_count;
     }
     return;
   }

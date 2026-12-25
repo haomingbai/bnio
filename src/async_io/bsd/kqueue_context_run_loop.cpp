@@ -130,6 +130,18 @@ bool kqueue_context::is_in_context() const noexcept {
   return current_context_ == this;
 }
 
+kqueue_operation_base* kqueue_context::fetch_cpu_task() noexcept {
+  // Local queue first (locality), then shared.
+  if (kqueue_operation_base* operations = local_state_.pop_cpu_all()) {
+    return operations;
+  }
+  return global_state_ ? global_state_->pop_cpu_all() : nullptr;
+}
+
+bool kqueue_context::run_cpu_batch() noexcept {
+  return execute_tasks(fetch_cpu_task());
+}
+
 bool kqueue_context::consume_timeout_operations() noexcept {
   if (global_state_ == nullptr || global_state_->timeout_heap == nullptr ||
       global_state_->try_fetch_timeout_operations == nullptr) {
@@ -149,23 +161,16 @@ bool kqueue_context::consume_timeout_operations() noexcept {
 }
 
 kqueue_context::run_phase kqueue_context::handle_run_ready_tasks() noexcept {
-  scheduling_state_.local_task_budget = options_.local_queue_threshold;
-
-  // Poll only when inflight I/O could have produced a completion: without
-  // it, kevent() always returns 0 and is pure syscall overhead.
-  if (inflight_io_head_ != nullptr) {
-    (void)collect_ready_events(false);
-  }
-
-  // Count the first CPU batch of each ready pass, local or shared.
-  if (run_cpu_batch()) {
-    if (!async_io::detail::check_other_sources(options_.cpu_batch_interval,
-                                               scheduling_state_.cpu_batches)) {
-      return run_phase::run_ready_tasks;
-    }
-
+  const auto run_batch = [this]() noexcept {
+    scheduling_state_.local_task_budget = options_.local_queue_threshold;
+    // No inflight I/O means a poll can only waste a syscall.
+    if (inflight_io_head_ != nullptr) (void)collect_ready_events(false);
+    return run_cpu_batch();
+  };
+  if (async_io::detail::run_cpu_batches(options_.cpu_batch_interval,
+                                        run_batch)) {
     // Either batch can request stop. The extra shared batch does not
-    // advance the counter or suppress the timer and I/O checks.
+    // count toward the next interval or replace the timer and I/O checks.
     if (should_finish()) return run_phase::finish_drain;
     if (global_state_) execute_tasks(global_state_->pop_cpu_all());
     if (should_finish()) return run_phase::finish_drain;
@@ -173,7 +178,6 @@ kqueue_context::run_phase kqueue_context::handle_run_ready_tasks() noexcept {
     (void)consume_io_tasks();
     return run_phase::run_ready_tasks;
   }
-  scheduling_state_.cpu_batches = 0;
 
   if (consume_timeout_operations()) {
     return run_phase::run_ready_tasks;

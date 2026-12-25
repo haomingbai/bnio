@@ -56,18 +56,6 @@ void io_uring_context::push_cpu_tasks(operation_queue& operations) noexcept {
   notify_one_waiter();
 }
 
-io_uring_operation_base* io_uring_context::fetch_cpu_task() noexcept {
-  // Local queue first (locality), then shared.
-  if (io_uring_operation_base* operations = local_state_.pop_cpu_all()) {
-    return operations;
-  }
-  return global_state_->pop_cpu_all();
-}
-
-bool io_uring_context::run_cpu_batch() noexcept {
-  return execute_tasks(fetch_cpu_task());
-}
-
 void io_uring_context::unregister_local_state() noexcept {
   // Unlink from the suspend list if still linked; the normal wait path
   // already unlinked in end_wait().

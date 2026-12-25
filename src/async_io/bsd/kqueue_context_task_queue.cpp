@@ -58,18 +58,6 @@ void kqueue_context::push_cpu_tasks(operation_queue& operations) noexcept {
   notify_one_waiter();
 }
 
-kqueue_operation_base* kqueue_context::fetch_cpu_task() noexcept {
-  // Local queue first (locality), then shared.
-  if (kqueue_operation_base* operations = local_state_.pop_cpu_all()) {
-    return operations;
-  }
-  return global_state_ ? global_state_->pop_cpu_all() : nullptr;
-}
-
-bool kqueue_context::run_cpu_batch() noexcept {
-  return execute_tasks(fetch_cpu_task());
-}
-
 void kqueue_context::unregister_local_state() noexcept {
   if (global_state_ == nullptr) {
     return;

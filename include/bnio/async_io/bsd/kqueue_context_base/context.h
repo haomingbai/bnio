@@ -493,7 +493,6 @@ class BNIO_EXPORT kqueue_context {
   struct scheduling_state {
     /** Remaining local inline-completion budget for this round. */
     unsigned local_task_budget = 0;
-    unsigned cpu_batches = 0;
     /** Assigned during initial preparation, unchanged by a retry. */
     std::uint64_t next_registration_sequence = 0;
   };

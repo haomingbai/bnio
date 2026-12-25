@@ -443,11 +443,7 @@ class BNIO_EXPORT io_uring_context {
   io_uring_io_operation_base* pending_io_retry_ = nullptr;
 
   /** Run-loop scheduling budget. */
-  struct scheduling_state {
-    unsigned local_task_budget = 0;
-    unsigned cpu_batches = 0;
-  };
-  scheduling_state scheduling_state_;
+  unsigned local_task_budget_ = 0;
 };
 
 }  // namespace bnio::async_io::linux_native
