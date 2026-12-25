@@ -144,19 +144,24 @@ storage. Work it posts is picked up by a later fetch.
 
 ### Optional checks during CPU work
 
-With the default `cpu_batch_interval = 0`, continuous CPU work can starve
-timers and queued I/O. Continuous local work can also starve shared CPU
-tasks. A positive interval counts consecutive ready passes in which
-`run_cpu_batch()` found work. The first batch counts whether it came from
-the local or the shared queue. An empty fetch resets the counter.
+In the ready phase, `run_cpu_batches()` repeats a complete pass. Before
+each CPU fetch, the worker resets its local completion budget and drains
+ready CQEs on Linux or polls kqueue when I/O is in flight. A nonempty
+local or shared CPU batch counts as one pass.
 
-At the interval the worker resets its counter and checks for stop. If it
-can continue, it directly takes one extra shared CPU batch if available,
-checks for stop again, then checks timers and I/O independently. The
-extra batch, spin checks, sleep rechecks and shutdown drains do not count
-towards the next interval. Nothing preempts a callback or splits a batch.
-The option offers opportunities to check other sources without bounding
-completion latency. See §7 for the I/O queues on each backend.
+The default `cpu_batch_interval = 0` keeps CPU priority until an empty
+fetch. Continuous CPU work can starve timers and queued I/O. Continuous
+local work can also starve shared CPU tasks. A positive interval limits
+the number of consecutive nonempty passes. The remaining count is local
+to the loop, so an empty fetch starts the next interval from scratch.
+
+At the limit the worker checks for stop, takes one extra shared CPU batch
+if available, checks for stop again, then checks timers and I/O
+independently. The extra batch, spin checks, sleep rechecks and shutdown
+drains do not count towards the next interval. Nothing preempts a callback
+or splits a batch. The option offers opportunities to check other sources
+without bounding completion latency. See §7 for the I/O queues on each
+backend.
 
 ## 4. Sleep/wake transitions
 
