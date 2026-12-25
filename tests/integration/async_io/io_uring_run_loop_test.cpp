@@ -1,5 +1,7 @@
+#include <bnio/async_io/linux/detail/file_request.h>
 #include <gtest/gtest.h>
 #include <poll.h>
+#include <sys/mman.h>
 
 #include <array>
 #include <atomic>
@@ -15,6 +17,64 @@
 namespace {
 
 using namespace bnio_async_io_io_uring_test;
+
+#if defined(MFD_CLOEXEC)
+TEST(IoUringRunLoopTest, unsupported_nowait_probes_back_off_then_retry) {
+  using bnio::async_io::random_access_file;
+  using bnio::async_io::linux_native::detail::read_request;
+  io_uring_task_queue_state tasks;
+  io_uring_context worker;
+  if (!queue_init_shared_or_skip(worker, tasks, {})) {
+    GTEST_SKIP() << "io_uring is unavailable";
+  }
+
+  const int fd = ::memfd_create("bnio-nowait", MFD_CLOEXEC);
+  if (fd < 0) GTEST_SKIP() << "memfd is unavailable";
+  char byte = 0;
+  read_request request(random_access_file(fd), {&byte, 1}, 0);
+  // A failed syscall sets errno. An omitted probe leaves it alone.
+  errno = 0;
+  if (request.start_io(true) != -EAGAIN || errno != EOPNOTSUPP) {
+    ::close(fd);
+    GTEST_SKIP() << "this kernel does not reject NOWAIT on memfd";
+  }
+
+  struct probe {
+    io_uring_context& worker;
+    read_request& request;
+    int fd;
+    int& attempts;
+    void set_value(std::error_code ec) noexcept {
+      EXPECT_FALSE(ec);
+      for (int i = 0; i < 65; ++i) {
+        errno = 0;
+        const int result = request.start_io(true);
+        if (errno == EOPNOTSUPP) ++attempts;
+        EXPECT_EQ(result, -EAGAIN);
+      }
+      char data = 0;
+      read_request invalid(random_access_file(fd), {&data, 1}, UINT64_MAX);
+      EXPECT_EQ(invalid.start_io(true), -EOVERFLOW);
+      read_request other(random_access_file(-1), {&data, 1}, 0);
+      EXPECT_EQ(other.start_io(true), -EBADF);
+      (void)worker.stop();
+    }
+    void set_stopped() noexcept {
+      ADD_FAILURE();
+      (void)worker.stop();
+    }
+  };
+  int attempts = 0;
+  io_uring_post_operation<probe> work(worker,
+                                      probe{worker, request, fd, attempts});
+  bexec::start(work);
+  worker.run();
+  ::close(fd);
+
+  EXPECT_GT(attempts, 1);
+  EXPECT_LT(attempts, 10);
+}
+#endif
 
 // Classifies terminal receiver calls for external posts: every op should
 // complete via set_value() with an empty error_code; a set_value(error)
