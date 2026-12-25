@@ -74,9 +74,9 @@ and its consumers. The build system pins the version used by the release
 (`cmake/bexec.cmake`), enforces a lower bound for consumers, and does not enforce
 an upper bound; consumers must pin it themselves.
 
-bexec is not shipped by the Debian/Ubuntu, Fedora, openSUSE, or Arch
-repositories. The bnio development packages declare a `bexec` dependency, so
-consumers must install bexec from source first.
+The bnio development packages declare a `bexec` dependency. Install the
+matching bexec development package before installing them. For a source
+build, a local checkout or a CMake installation also works.
 
 ## Dependency requirements
 
@@ -85,7 +85,7 @@ consumers must install bexec from source first.
 | bexec | Exact version pinned by `cmake/bexec.cmake`; any change is an ABI change | Header-only; compiled into every consumer |
 | OpenSSL | Release packages use the OpenSSL 3 ABI: `libssl.so.3`, `OPENSSL_3.0.0` symbols | OpenSSL 4 (`libssl.so.4`) is a separate ABI unit. Build against the oldest OpenSSL ABI you intend to support. Fedora 45 provides OpenSSL 3 compatibility libraries as `openssl3-libs`. |
 | liburing | 2.1 or newer for source builds. Inspect `LIBURING_*` requirements for prebuilt packages. | Builds with 2.1–2.3 enable rings through `io_uring_register`. Builds with 2.4 or newer link `io_uring_enable_rings` and require the corresponding export at runtime. Synchronous cancellation uses a liburing helper from 2.3 onward. |
-| glibc / libstdc++ | `GLIBC_2.34`, `GLIBCXX_3.4.21` runtime floor for the reference build | These are floors recorded from the artifact, not guarantees for older runtimes. |
+| glibc / libstdc++ | Check the artifact with `readelf --version-info` | The Ubuntu 24.04 GCC 13.3 build requires `GLIBC_2.34` and `GLIBCXX_3.4.30`. Newer compilers may require newer runtimes. |
 | Compiler (consumer) | C++20; GCC 12 or newer recommended | GCC 11.5 (the default on EL9, Amazon Linux 2023, and Ubuntu 22.04) cannot compile the pinned bexec headers; use gcc-toolset. openSUSE Leap 15.6's default GCC 7.5 is too old and needs gcc13. Clang 18 and newer build the library and examples. |
 | libc | glibc only | Alpine/musl is not covered by the DEB/RPM artifacts; build from source with the musl toolchain. |
 
@@ -96,7 +96,7 @@ given `libbnio.so`:
 
 ```sh
 readelf -d libbnio.so | grep -E 'SONAME|NEEDED'
-readelf --version-info libbnio.so | grep -oE 'GLIBC_?[A-Z_]*_[0-9.]+' | sort -Vu | tail
+readelf --version-info libbnio.so | grep -oE '(GLIBC|GLIBCXX|CXXABI|LIBURING|OPENSSL)_[0-9.]+' | sort -Vu
 nm -D --defined-only libbnio.so | wc -l
 ldd -r libbnio.so
 ```
@@ -155,9 +155,10 @@ Known limits, all dependency-driven rather than bnio-version-specific:
   For a source build check `pkg-config --modversion liburing`. Ubuntu
   22.04's `liburing-dev` 2.1-2build1 reports 2.0 there, so CMake rejects it.
   Use a liburing installation advertising 2.1 or later.
-- EL9 and Amazon Linux 2023 satisfy the glibc floor and can run the library, but
-  their default GCC 11.5 cannot compile the pinned bexec headers; use
-  gcc-toolset-14 or newer for consumers. openSUSE Leap 15.6 also needs gcc13.
+- On EL9 and Amazon Linux 2023, verify the libstdc++ symbol versions as
+  well as glibc before using a package. The default GCC 11.5 cannot
+  compile the pinned bexec headers. Use gcc-toolset-14 or newer for
+  consumers. openSUSE Leap 15.6 also needs gcc13.
 - Alpine/musl is not covered by the glibc-linked packages.
 
 Earlier version-specific reports remain available in git history. This document
