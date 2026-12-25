@@ -450,6 +450,12 @@ extra registration for `(wakeup_ident, EVFILT_USER)` with `EV_CLEAR`
 before it can publish a wait. Other filters can use the same number.
 Shared workers use their group pipe and skip this registration.
 
+Native kqueue releases wake filters on close. When built with libkqueue,
+the worker explicitly removes the pipe filters at the end of the drain,
+including after a partial startup. The compatibility library can process
+close asynchronously, after the descriptor numbers have been reused.
+Cleanup leaves the original registration or wait error intact.
+
 Starting readiness-backed work only publishes a
 `kqueue_io_operation_base`. The run-loop thread is the sole owner of
 `kqueue_helper` preparation, `kevent()` registration, and the active
