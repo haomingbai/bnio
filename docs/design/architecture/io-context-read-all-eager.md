@@ -49,6 +49,14 @@ It does not disable an optional probe.
 | BSD file transfer | Validate and issue the first call, wait only on a nonregular stream that would block | Same |
 | BSD poll | Register the requested filters | Same |
 
+On Linux, `EOPNOTSUPP` on a file probe makes the current worker skip up
+to 31 further optional probes for that descriptor number and direction.
+Each skipped probe takes the ordinary SQE path. A different descriptor or
+direction on the next probe clears the hint, as does queue initialization.
+A reused descriptor can therefore miss an optimization, but gets its own
+kernel request. The worker stores no file handle, data or result. Outside
+a worker there is no hint. Transient errors such as `EAGAIN` never arm it.
+
 Layer 2 owns [Linux SQE preparation](../../../include/bnio/async_io/linux/detail/io_uring_request_operation.h)
 and [BSD readiness and retry](../../../include/bnio/async_io/bsd/kqueue_operations/detail/io_request.h).
 Both validate explicit file offsets before any transfer, even when the

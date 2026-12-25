@@ -29,10 +29,10 @@ struct io_context_options {
   std::uint32_t concurrency_hint = 1;
 
   /**
-   * Enables eager immediate completion. When true (default), start() tries
-   * a non-blocking operation first and registers with the native poller
-   * only if not ready; when false it registers directly. Read once at
-   * construction; immutable afterwards.
+   * Enables optional nonblocking probes at start() where supported.
+   * A Linux worker can temporarily skip repeated unsupported NOWAIT
+   * probes. Disabling probes preserves mandatory platform calls and
+   * argument validation. This setting is fixed at construction.
    */
   bool enable_immediate_io = true;
 

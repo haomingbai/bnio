@@ -775,6 +775,11 @@ struct io_context_options {
 Pass it to `bnio::io_context ctx(options);`. `concurrency_hint` is advisory
 and does not pre-create threads. `enable_immediate_io` is immutable after
 construction and is also queryable through `ctx.enable_immediate_io()`.
+The option allows a nonblocking first attempt where supported. It never
+guarantees immediate completion. A Linux worker that sees `EOPNOTSUPP` for
+a file's `RWF_NOWAIT` probe temporarily sends matching operations directly
+to io_uring. It checks the offset on every request and retries the probe
+after at most 31 such operations.
 
 Lifecycle and introspection methods:
 
