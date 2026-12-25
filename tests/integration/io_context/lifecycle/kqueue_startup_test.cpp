@@ -1,6 +1,9 @@
 #include <bnio/io_context.h>
 #include <gtest/gtest.h>
+#include <poll.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstdint>
@@ -49,7 +52,7 @@ TEST(KqueueStartupTest, shared_pipe_open_failure_preserves_errno_and_drains) {
 #if defined(BNIO_TEST_WRAP_KQUEUE)
 
 struct startup_failure {
-  // A zero index targets pipe(). Positive indices count wake registrations.
+  // A zero index targets pipe(). Positive indices count matching EV_ADDs.
   unsigned registration;
   bnio::io_context* stop_during_open = nullptr;
   bool injected = false;
@@ -113,6 +116,57 @@ extern "C" int __wrap_kevent(int fd, const struct kevent* changes, int count,
 }
 
 namespace {
+
+TEST(KqueueStartupTest, failed_write_promotion_preserves_next_reader) {
+  struct failed_poll {
+    bnio::detail::native_task_queue_state& tasks;
+    int peer;
+    int& calls;
+    void set_value(std::error_code ec, unsigned mask) noexcept {
+      ++calls;
+      EXPECT_EQ(ec, std::errc::not_enough_memory);
+      EXPECT_EQ(mask, 0u);
+      // Make the next read ready. The final drain cancels a stranded
+      // reader instead of letting a missing filter hang the test.
+      EXPECT_EQ(::write(peer, "x", 1), 1);
+      tasks.life_state.store(
+          static_cast<int>(bnio::async_io::stop_transition::stopping));
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+
+  bnio::detail::native_task_queue_state tasks;
+  ASSERT_EQ(tasks.wake_channel_.open(), 0);
+  bnio::detail::native_context worker;
+  worker.set_global_state(&tasks);
+  ASSERT_EQ(worker.queue_init(), 0);
+  int pair[2];
+  ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
+  const bnio::async_io::descriptor_view fd(pair[0]);
+  poll_receiver writer, reader;
+  int calls = 0;
+  auto first = worker.async_poll(fd, POLLOUT).connect(writer);
+  auto both = worker.async_poll(fd, POLLIN | POLLOUT)
+                  .connect(failed_poll{tasks, pair[1], calls});
+  auto last = worker.async_poll(fd, POLLIN).connect(reader);
+  first.start();
+  both.start();
+  last.start();
+  // Only the first writer is ready. The dual poll owns the read filter
+  // when its queued write filter is promoted and fails to register.
+  startup_failure failure{2};
+  failure.filter = EVFILT_WRITE;
+  fault = &failure;
+  worker.run();
+  fault = nullptr;
+  EXPECT_TRUE(failure.injected);
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(writer.state->poll_events, static_cast<unsigned>(POLLOUT));
+  EXPECT_EQ(reader.state->poll_events, static_cast<unsigned>(POLLIN));
+  EXPECT_FALSE(reader.state->error);
+  EXPECT_EQ(::close(pair[0]), 0);
+  EXPECT_EQ(::close(pair[1]), 0);
+}
 
 #if defined(LIBKQUEUE)
 TEST(KqueueStartupTest, releases_wake_filters_before_libkqueue_close) {
