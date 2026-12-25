@@ -4,6 +4,14 @@
  */
 
 #include <bnio/async_io/ip/address.h>
+
+#if defined(BNIO_HAS_ASYNC_IO_IP_ADDRESS_PARSER)
+#include <arpa/inet.h>
+
+#include <cstddef>
+#include <cstring>
+#endif
+
 namespace bnio::async_io::ip {
 namespace {
 
@@ -28,6 +36,21 @@ std::uint32_t v4_bytes_to_host_order(const address::v4_bytes& value) noexcept {
          (static_cast<std::uint32_t>(value[2]) << 8U) |
          static_cast<std::uint32_t>(value[3]);
 }
+
+#if defined(BNIO_HAS_ASYNC_IO_IP_ADDRESS_PARSER)
+bool parse_address(int family, std::string_view text, void* bytes) noexcept {
+  const std::size_t limit =
+      family == AF_INET ? INET_ADDRSTRLEN : INET6_ADDRSTRLEN;
+  if (text.empty() || text.size() >= limit ||
+      text.find('\0') != std::string_view::npos) {
+    return false;
+  }
+  char value[INET6_ADDRSTRLEN];
+  std::memcpy(value, text.data(), text.size());
+  value[text.size()] = '\0';
+  return ::inet_pton(family, value, bytes) == 1;
+}
+#endif
 
 }  // namespace
 
@@ -98,5 +121,34 @@ const address::v6_bytes* address::v6() const noexcept {
 std::uint32_t address::to_v4() const noexcept {
   return is_v4() ? v4_bytes_to_host_order(v4_) : 0;
 }
+
+#if defined(BNIO_HAS_ASYNC_IO_IP_ADDRESS_PARSER)
+std::optional<address> make_address(std::string_view text) {
+  if (auto address = make_v4_address(text)) {
+    return address;
+  }
+  return make_v6_address(text);
+}
+
+std::optional<address> make_addr(std::string_view text) {
+  return make_address(text);
+}
+
+std::optional<address> make_v4_address(std::string_view text) {
+  address::v4_bytes parsed{};
+  if (!parse_address(AF_INET, text, parsed.data())) {
+    return std::nullopt;
+  }
+  return address::v4(parsed);
+}
+
+std::optional<address> make_v6_address(std::string_view text) {
+  address::v6_bytes parsed{};
+  if (!parse_address(AF_INET6, text, parsed.data())) {
+    return std::nullopt;
+  }
+  return address::v6(parsed);
+}
+#endif
 
 }  // namespace bnio::async_io::ip

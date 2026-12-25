@@ -1,7 +1,6 @@
 target_sources(
   bnio
-  PRIVATE address.cpp
-          dns.cpp
+  PRIVATE dns.cpp
           kqueue_context.cpp
           kqueue_context_events.cpp
           kqueue_context_io_tasks.cpp

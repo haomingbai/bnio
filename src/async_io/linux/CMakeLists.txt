@@ -1,7 +1,6 @@
 target_sources(
   bnio
-  PRIVATE address.cpp
-          dns.cpp
+  PRIVATE dns.cpp
           io_uring_context.cpp
           io_uring_context_cqe.cpp
           io_uring_context_io_tasks.cpp

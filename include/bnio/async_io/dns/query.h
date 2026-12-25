@@ -166,15 +166,15 @@ class basic_dns_query {
     static_assert(Size > 0);
     constexpr std::size_t capacity = Size - 1;
 
-    storage.fill('\0');
-    if (value.size() > capacity) {
+    if (value.size() > capacity || value.find('\0') != std::string_view::npos) {
+      storage[0] = '\0';
       size = 0;
       field_valid = false;
       return false;
     }
 
     if (!value.empty()) {
-      std::memcpy(storage.data(), value.data(), value.size());
+      std::memmove(storage.data(), value.data(), value.size());
     }
     storage[value.size()] = '\0';
     size = value.size();

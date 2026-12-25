@@ -12,7 +12,8 @@ namespace bnio::async_io::local {
 endpoint::endpoint() noexcept = default;
 
 endpoint::endpoint(std::string_view path) noexcept {
-  if (path.size() > max_path_length) {
+  if (path.size() > max_path_length ||
+      path.find('\0') != std::string_view::npos) {
     return;
   }
   kind_ = endpoint_kind::path_name;
@@ -26,7 +27,7 @@ endpoint::endpoint(std::string_view path) noexcept {
 endpoint endpoint::abstract(std::string_view name) noexcept {
   // The native form spends sun_path[0] on the leading NUL, so only
   // max_path_length - 1 name bytes fit.
-  if (name.size() + 1 > max_path_length) {
+  if (name.size() >= max_path_length) {
     return endpoint();
   }
   endpoint value;
