@@ -70,12 +70,18 @@ jobs:
         run: cmake --build build
 
       - name: Run tests
-        run: ctest --test-dir build --output-on-failure -LE stress
+        run: >-
+          ctest --test-dir build --output-on-failure
+          -LE stress --output-junit ctest.xml
 
       - name: Run stress tests repeatedly
         run: >-
           ctest --test-dir build --output-on-failure
-          -L stress --repeat until-fail:20
+          -L stress --repeat until-fail:20 --output-junit ctest.xml
+
+      - name: Annotate failed tests
+        if: failure() && hashFiles('build/ctest.xml') != ''
+        run: python3 scripts/ctest_annotations.py < build/ctest.xml
 
       - name: Generate Linux coverage report
         if: runner.os == 'Linux'
