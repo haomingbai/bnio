@@ -61,6 +61,14 @@ thread_local bnio::io_context* fail_wait = nullptr;
 thread_local int wait_calls = 0;
 thread_local startup_failure* fault = nullptr;
 
+#if defined(LIBKQUEUE)
+struct wake_filters {
+  unsigned installed = 0;
+  unsigned removed = 0;
+};
+thread_local wake_filters* watch = nullptr;
+#endif
+
 }  // namespace
 
 extern "C" int __real_pipe(int*);
@@ -93,10 +101,47 @@ extern "C" int __wrap_kevent(int fd, const struct kevent* changes, int count,
     errno = ENOMEM;
     return -1;
   }
-  return __real_kevent(fd, changes, count, events, capacity, timeout);
+  const int result =
+      __real_kevent(fd, changes, count, events, capacity, timeout);
+#if defined(LIBKQUEUE)
+  if (watch && result == 0 && count == 1 && changes->filter == EVFILT_READ) {
+    if (changes->flags & EV_ADD) ++watch->installed;
+    if (changes->flags & EV_DELETE) ++watch->removed;
+  }
+#endif
+  return result;
 }
 
 namespace {
+
+#if defined(LIBKQUEUE)
+TEST(KqueueStartupTest, releases_wake_filters_before_libkqueue_close) {
+  // The Linux compatibility library reclaims queues asynchronously.
+  // Each successful pipe registration needs its own synchronous removal.
+  for (bool fail_second : {false, true}) {
+    SCOPED_TRACE(fail_second);
+    bnio::io_context ctx;
+    scheduled_stop task(ctx);
+    startup_failure failure{2};
+    wake_filters filters;
+    fault = fail_second ? &failure : nullptr;
+    watch = &filters;
+    const auto ec = ctx.run();
+    watch = nullptr;
+    fault = nullptr;
+    EXPECT_EQ(failure.injected, fail_second);
+    if (fail_second) {
+      EXPECT_EQ(ec, std::errc::not_enough_memory);
+    } else {
+      EXPECT_FALSE(ec);
+    }
+    EXPECT_EQ(filters.installed, fail_second ? 1U : 2U);
+    EXPECT_EQ(filters.removed, filters.installed);
+    EXPECT_EQ(task.calls, 1U);
+    ctx.stop();
+  }
+}
+#endif
 
 TEST(KqueueStartupTest, fatal_wait_error_reaches_run_without_stopping_group) {
   bnio::io_context ctx;
