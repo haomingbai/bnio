@@ -4,6 +4,7 @@
  */
 
 #include <cerrno>
+#include <cstdint>
 
 #include "../cpu_batch.h"
 #include "../wait_deadline.h"
@@ -12,12 +13,12 @@
 namespace bnio::async_io::bsd_native {
 namespace {
 
-int register_wake_poll(bnio::base::kqueue& queue,
-                       const bnio::base::wake_channel& channel,
-                       void* tag) noexcept {
+int change_wake_poll(bnio::base::kqueue& queue,
+                     const bnio::base::wake_channel& channel,
+                     std::uint16_t flags, void* tag = nullptr) noexcept {
   if (!channel.is_open()) return -EBADF;
   bnio::base::event event(static_cast<std::uintptr_t>(channel.read_fd()),
-                          EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, tag);
+                          EVFILT_READ, flags, 0, 0, tag);
   return queue.control(&event, 1, nullptr, 0, nullptr);
 }
 
@@ -31,16 +32,16 @@ int kqueue_context::register_wake_filters() noexcept {
     if (global_state_->wake_open_error < 0) {
       return global_state_->wake_open_error;
     }
-    error = register_wake_poll(queue_, global_state_->wake_channel_,
-                               wakeup_user_data());
+    error = change_wake_poll(queue_, global_state_->wake_channel_,
+                             EV_ADD | EV_CLEAR, wakeup_user_data());
   } else {
     bnio::base::event user(options_.wakeup_ident, EVFILT_USER,
                            EV_ADD | EV_CLEAR, 0, 0, wakeup_user_data());
     error = queue_.control(&user, 1, nullptr, 0, nullptr);
   }
   if (error < 0) return error;
-  return register_wake_poll(queue_, local_state_.wake_channel_,
-                            local_wakeup_user_data());
+  return change_wake_poll(queue_, local_state_.wake_channel_, EV_ADD | EV_CLEAR,
+                          local_wakeup_user_data());
 }
 
 bool kqueue_context::enter_run() noexcept {
@@ -350,6 +351,15 @@ void kqueue_context::finish() noexcept {
     drain_local_cpu_tasks();
   }
 
+#if defined(LIBKQUEUE)
+  // libkqueue defers close processing and can lose pipe registrations
+  // when fd numbers are reused. Remove them while both ends are live.
+  // A failed startup may have installed only the shared filter.
+  (void)change_wake_poll(queue_, local_state_.wake_channel_, EV_DELETE);
+  if (global_state_) {
+    (void)change_wake_poll(queue_, global_state_->wake_channel_, EV_DELETE);
+  }
+#endif
   run_state_.state.store(context_state::finished, std::memory_order_release);
 }
 
