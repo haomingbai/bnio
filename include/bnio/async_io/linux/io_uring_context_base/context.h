@@ -21,6 +21,10 @@
 
 namespace bnio::async_io::linux_native {
 
+namespace detail {
+class file_request;
+}  // namespace detail
+
 /**
  * Single-threaded run loop backed by a Linux io_uring instance.
  */
@@ -421,6 +425,12 @@ class BNIO_EXPORT io_uring_context {
     bool local_eventfd_poll_pending = false;
   };
   poll_state poll_state_;
+
+  // Worker-local hint for consecutive file probes. No descriptor is owned.
+  friend class detail::file_request;
+  bool nowait_write_ = false;
+  std::uint8_t nowait_skip_ = 0;
+  int nowait_fd_ = -1;
 
   static thread_local io_uring_context* current_context_;
   io_uring_task_queue_state* global_state_ = nullptr;

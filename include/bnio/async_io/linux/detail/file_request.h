@@ -10,6 +10,7 @@
 #include <bnio/async_io/buffer_view.h>
 #include <bnio/async_io/descriptor_view.h>
 #include <bnio/async_io/linux/detail/io_uring_request_operation.h>
+#include <bnio/async_io/linux/io_uring_context_base/context.h>
 #include <bnio/async_io/linux/io_uring_operations/random_access_file.h>
 #include <bnio/async_io/random_access_file.h>
 #include <sys/syscall.h>
@@ -56,6 +57,15 @@ class file_request : public byte_result {
     if (!valid_) return -EOVERFLOW;
 #if defined(SYS_preadv2) && defined(SYS_pwritev2)
     if (!eager) return -EAGAIN;
+    auto* worker = io_uring_context::current_context_;
+    if (worker && worker->nowait_skip_) {
+      if (worker->nowait_fd_ == descriptor_ && worker->nowait_write_ == write) {
+        --worker->nowait_skip_;
+        return -EAGAIN;
+      }
+      worker->nowait_skip_ = 0;
+    }
+
     // The Linux syscall ABI splits the offset only on 32-bit platforms.
     const auto low = static_cast<unsigned long>(offset_);
     const auto high = sizeof(unsigned long) == 4
@@ -66,6 +76,13 @@ class file_request : public byte_result {
                   low, high, nowait_flag());
     if (result >= 0) return static_cast<int>(result);
     const int error = errno;
+    // Probe once per 32 consecutive attempts after an unsupported call.
+    // A reused descriptor still gets its own SQE and a fresh probe soon.
+    if (error == EOPNOTSUPP && worker) {
+      worker->nowait_fd_ = descriptor_;
+      worker->nowait_write_ = write;
+      worker->nowait_skip_ = 31;
+    }
     return should_defer_nowait_error(error) ? -EAGAIN : -error;
 #else
     (void)eager;
