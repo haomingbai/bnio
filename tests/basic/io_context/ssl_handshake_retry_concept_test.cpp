@@ -310,12 +310,8 @@ TEST(SslHandshakeRetryConceptTest, sender_contract_counts) {
 }
 
 // ---------------------------------------------------------------------------
-// The defensive resume() fallback: operation_base only forwards handshake,
-// finish, fail, and pause to the retry operation. resume_action::handshake is
-// now a valid retry action (it re-runs the SSL attempt after an internal
-// transport step), so exercise the unexpected-action branch with a
-// shutdown action the retry operation never produces; it must stay a
-// terminal, visible protocol violation.
+// The shared driver forwards only handshake and pause to the retry operation.
+// An unexpected shutdown action must still report a protocol violation.
 // ---------------------------------------------------------------------------
 
 struct fallback_record {

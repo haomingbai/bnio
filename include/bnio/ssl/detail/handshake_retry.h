@@ -7,7 +7,6 @@
 #ifndef BNIO_SSL_DETAIL_HANDSHAKE_RETRY_H_
 #define BNIO_SSL_DETAIL_HANDSHAKE_RETRY_H_
 
-#include <bnio/detail/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/context.h>
 #include <bnio/ssl/detail/common.h>
@@ -16,14 +15,11 @@
 #include <bnio/ssl/detail/state_machine.h>
 #include <bnio/ssl/handshake_pause.h>
 
-#include <atomic>
 #include <bexec/completion_signatures.hpp>
 #include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
-#include <cassert>
-#include <optional>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -78,7 +74,7 @@ class handshake_retry_operation
 
     void set_value(std::error_code ec) noexcept {
       if (!ec) {
-        operation_->kick(driver_action::ssl_attempt);
+        operation_->kick(resume_action::handshake);
         return;
       }
       // Returning a pause would expose an internal status or loop forever.
@@ -125,91 +121,24 @@ class handshake_retry_operation
     } else {
       SSL_set_accept_state(native_ssl(*this->stream_));
     }
-    kick(driver_action::ssl_attempt);
+    this->kick(resume_action::handshake);
   }
 
-  /**
-   * Receives the staged action once the pending output flush finished.
-   *
-   * operation_base forwards handshake, finish, fail, and pause here. The action
-   * is staged, never executed here: an inline flush completion must not nest
-   * another driver frame.
-   */
   void resume(resume_action action) noexcept {
     switch (action) {
       case resume_action::handshake:
-        // An internal transport step (WANT_READ/WANT_WRITE) made progress:
-        // run another SSL attempt.
-        kick(driver_action::ssl_attempt);
-        return;
-      case resume_action::finish:
-        this->post_complete_value(bnio::ssl::base::empty_error_code);
-        return;
-      case resume_action::fail:
-        this->post_complete_error(this->pending_error_);
+        run_ssl_attempt();
         return;
       case resume_action::pause:
-        kick(driver_action::wait);
+        start_wait_round();
         return;
       default:
-        // Defensive: operation_base never forwards transport_read here.
-        // Report a protocol violation rather than re-running the attempt.
         this->post_complete_value(
             std::make_error_code(std::errc::protocol_error));
-        return;
     }
-  }
-
-  /**
-   * Receives a terminal completion staged by operation_base.
-   *
-   * Only queues it: driver_action::complete posts it as the driver loop's last
-   * action, because the schedule post may destroy *this inline.
-   */
-  void on_terminal_staged() noexcept { kick(driver_action::complete); }
-
-  void deliver_value(std::error_code ec) noexcept {
-    bnio::detail::set_status_value(std::move(this->receiver_), ec);
   }
 
  private:
-  enum class driver_action { idle, running, ssl_attempt, wait, complete };
-
-  // One child is outstanding at a time. Its only completion either takes
-  // the idle driver or publishes the next action for the active driver.
-  // In particular, an inline callback cannot replace its own child during
-  // start(). A failed release means there is already another action to run.
-  void kick(driver_action action) noexcept {
-    if (driver_.exchange(action, std::memory_order_acq_rel) !=
-        driver_action::idle) {
-      return;
-    }
-
-    for (;;) {
-      if (action == driver_action::complete) {
-        // The receiver can destroy this operation inside the post.
-        this->submit_staged_completion();
-        return;
-      }
-      // No new child can publish until this action starts it.
-      driver_.store(driver_action::running, std::memory_order_relaxed);
-      if (action == driver_action::ssl_attempt) {
-        run_ssl_attempt();
-      } else {
-        assert(action == driver_action::wait);
-        start_wait_round();
-      }
-
-      action = driver_action::running;
-      if (driver_.compare_exchange_strong(action, driver_action::idle,
-                                          std::memory_order_acq_rel,
-                                          std::memory_order_acquire)) {
-        // Do not recheck the slot: another thread can already have deleted it.
-        return;
-      }
-    }
-  }
-
   void run_ssl_attempt() noexcept {
     bnio::ssl::base::clear_errors();
     const int result = SSL_do_handshake(native_ssl(*this->stream_));
@@ -220,31 +149,15 @@ class handshake_retry_operation
     }
 
     const int error = SSL_get_error(native_ssl(*this->stream_), result);
-    if (error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE) {
-      // Transport progress: flush pending output and perform the requested
-      // read or write; resume(handshake) then runs another attempt.
-      this->handle_ssl_error_value(error, resume_action::handshake);
-      return;
+    if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
+      if (const auto reason = lookup_handshake_pause(error)) {
+        // A pause is not an error: do not read the OpenSSL error queue.
+        last_pause_ = make_handshake_pause_error(*reason);
+        this->flush_then(resume_action::pause);
+        return;
+      }
     }
-    if (const std::optional<handshake_pause_reason> reason =
-            lookup_handshake_pause(error)) {
-      // A pause is not an error: do not read the OpenSSL error queue.
-      last_pause_ = make_handshake_pause_error(*reason);
-      this->flush_then(resume_action::pause);
-      return;
-    }
-
-    if (error == SSL_ERROR_ZERO_RETURN) {
-      // Orderly close: terminal, no flush (like a transport EOF).
-      this->post_complete_value(
-          std::make_error_code(std::errc::connection_reset));
-      return;
-    }
-
-    // Hard failure: the write BIO may hold a fatal alert (e.g. an ALPN
-    // rejection), so flush before reporting the error.
-    this->pending_error_ = bnio::ssl::base::last_error();
-    this->flush_then(resume_action::fail);
+    this->handle_ssl_error_value(error, resume_action::handshake);
   }
 
   void start_wait_round() noexcept {
@@ -269,7 +182,6 @@ class handshake_retry_operation
   handshake_type type_;
   factory_type factory_;
   std::error_code last_pause_ = bnio::ssl::base::empty_error_code;
-  std::atomic<driver_action> driver_{driver_action::idle};
 
   // Declared last: it owns the factory child operation, which refers back to
   // this operation state.

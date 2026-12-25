@@ -47,6 +47,9 @@ template <class NextLayer>
 }
 
 enum class resume_action {
+  idle,
+  running,
+  flush_output,
   // Resume another SSL attempt after an internal transport step.
   handshake,
   application_read,
@@ -54,9 +57,6 @@ enum class resume_action {
   shutdown,
   transport_read,
   finish,
-  // Delivered after the hard-failure flush completes: complete the
-  // operation with the staged SSL error (see operation_base).
-  fail,
   // Delivered after the output flush of a callback-driven handshake pause:
   // the retry operation invokes its factory for the staged pause.
   pause,

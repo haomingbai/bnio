@@ -7,12 +7,8 @@
 #ifndef BNIO_SSL_DETAIL_SHUTDOWN_H_
 #define BNIO_SSL_DETAIL_SHUTDOWN_H_
 
-#include <bnio/detail/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/state_machine.h>
-
-#include <bexec/receiver.hpp>
-#include <utility>
 
 namespace bnio::ssl {
 
@@ -30,28 +26,14 @@ class shutdown_operation
 
   using base::base;
 
-  void on_start() noexcept { run_shutdown(); }
+  void on_start() noexcept { this->kick(resume_action::shutdown); }
 
   void resume(resume_action action) noexcept {
-    if (action == resume_action::finish) {
-      this->post_complete_value(bnio::ssl::base::empty_error_code);
+    if (action != resume_action::shutdown) {
+      this->post_complete_value(
+          std::make_error_code(std::errc::protocol_error));
       return;
     }
-    if (action == resume_action::fail) {
-      // The pending output (e.g. the fatal alert) has been flushed; deliver
-      // the staged SSL error.
-      this->post_complete_error(this->pending_error_);
-      return;
-    }
-    run_shutdown();
-  }
-
-  void deliver_value(std::error_code ec) noexcept {
-    bnio::detail::set_status_value(std::move(this->receiver_), ec);
-  }
-
- private:
-  void run_shutdown() noexcept {
     bnio::ssl::base::clear_errors();
     const int result = SSL_shutdown(native_ssl(*this->stream_));
     if (result == 1) {
@@ -62,7 +44,9 @@ class shutdown_operation
       this->flush_then(resume_action::shutdown);
       return;
     }
-    this->handle_ssl_error(result, resume_action::shutdown);
+    this->handle_ssl_error_value(
+        SSL_get_error(native_ssl(*this->stream_), result),
+        resume_action::shutdown);
   }
 };
 

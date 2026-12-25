@@ -7,9 +7,11 @@
 #ifndef BNIO_SSL_DETAIL_STATE_MACHINE_H_
 #define BNIO_SSL_DETAIL_STATE_MACHINE_H_
 
+#include <bnio/detail/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/common.h>
 
+#include <atomic>
 #include <bexec/detail/manual_variant.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
@@ -24,24 +26,6 @@ namespace bnio::ssl {
 
 /** @cond BNIO_DETAIL */
 namespace detail {
-
-enum class completion_kind {
-  value,
-  error,
-  stopped,
-};
-
-enum class child_io {
-  none,
-  read,
-  write,
-};
-
-enum class output_chunk_state {
-  none,
-  ready,
-  error,
-};
 
 template <class Derived, class Scheduler, class NextLayer, class Receiver>
 class operation_base {
@@ -72,13 +56,14 @@ class operation_base {
     }
 
     if (!stream_->valid()) {
-      post_complete_error(base::make_no_ssl_error());
+      post_complete_value(base::make_no_ssl_error());
       return;
     }
     static_cast<Derived*>(this)->on_start();
   }
 
  protected:
+  template <bool Read>
   class child_receiver {
    public:
     // Named explicitly so get_env's return type is available while the
@@ -93,7 +78,7 @@ class operation_base {
     }
 
     void set_value(std::error_code ec, std::size_t bytes) noexcept {
-      operation_->handle_transport_complete(ec, bytes);
+      operation_->template handle_transport_complete<Read>(ec, bytes);
     }
 
     void set_stopped() noexcept { operation_->post_complete_stopped(); }
@@ -124,7 +109,7 @@ class operation_base {
     void set_stopped() noexcept {
       // Token cancellation wins over any staged completion: override it, then
       // deliver stopped.
-      operation_->complete_stopped();
+      operation_->stopped_ = true;
       operation_->deliver_terminal();
     }
 
@@ -141,87 +126,61 @@ class operation_base {
   using post_sender_type =
       decltype(bexec::schedule(std::declval<scheduler_type&>()));
   using read_operation_type = decltype(bexec::connect(
-      std::declval<read_sender_type>(), std::declval<child_receiver>()));
-  using write_operation_type = decltype(bexec::connect(
-      std::declval<write_sender_type>(), std::declval<child_receiver>()));
+      std::declval<read_sender_type>(), std::declval<child_receiver<true>>()));
+  using write_operation_type =
+      decltype(bexec::connect(std::declval<write_sender_type>(),
+                              std::declval<child_receiver<false>>()));
   using post_operation_type = decltype(bexec::connect(
       std::declval<post_sender_type>(), std::declval<post_receiver>()));
   using child_operations_type = bexec::detail::manual_variant<bexec::type_list<
       read_operation_type, write_operation_type, post_operation_type>>;
 
-  void complete_value(std::error_code ec) noexcept {
-    ec_ = ec;
-    completion_ = completion_kind::value;
-    child_ = child_io::none;
-  }
+  // Only one child is outstanding. Its completion either acquires the
+  // idle driver or publishes one action for the current driver to pick up
+  // after start() returns. An inline child never replaces itself in start().
+  void kick(resume_action action) noexcept {
+    if (driver_.exchange(action, std::memory_order_acq_rel) !=
+        resume_action::idle) {
+      return;
+    }
+    for (;;) {
+      if (action == resume_action::finish) {
+        // Posting can destroy the operation inline.
+        submit_post();
+        return;
+      }
 
-  void complete_error(std::error_code error) noexcept {
-    ec_ = error;
-    completion_ = completion_kind::error;
-    child_ = child_io::none;
-  }
+      // No child can publish until this step starts one.
+      driver_.store(resume_action::running, std::memory_order_relaxed);
+      if (action == resume_action::flush_output) {
+        flush_output();
+      } else {
+        static_cast<Derived*>(this)->resume(action);
+      }
 
-  void complete_stopped() noexcept {
-    completion_ = completion_kind::stopped;
-    child_ = child_io::none;
+      action = resume_action::running;
+      if (driver_.compare_exchange_strong(action, resume_action::idle,
+                                          std::memory_order_acq_rel,
+                                          std::memory_order_acquire)) {
+        // Releasing the driver must be the last access to the operation.
+        return;
+      }
+    }
   }
 
   void post_complete_value(std::error_code ec) noexcept {
-    complete_value(ec);
-    submit_completion();
-  }
-
-  void post_complete_error(std::error_code error) noexcept {
-    complete_error(error);
-    submit_completion();
+    ec_ = ec;
+    kick(resume_action::finish);
   }
 
   void post_complete_stopped() noexcept {
-    complete_stopped();
-    submit_completion();
+    stopped_ = true;
+    kick(resume_action::finish);
   }
-
-  /**
-   * Submits the completion staged by post_complete_*.
-   *
-   * If Derived defines on_terminal_staged(), the staged completion goes to that
-   * hook instead: the schedule post may complete inline and destroy the
-   * operation, so it must be a driver loop's last action. Operations without
-   * the hook post immediately.
-   */
-  void submit_completion() noexcept {
-    if constexpr (requires(Derived& derived) {
-                    derived.on_terminal_staged();
-                  }) {
-      static_cast<Derived*>(this)->on_terminal_staged();
-    } else {
-      submit_post();
-    }
-  }
-
-  // Submits the already staged completion; the caller must not touch the
-  // operation afterwards (the post may complete inline and destroy it).
-  void submit_staged_completion() noexcept { submit_post(); }
 
   void flush_then(resume_action action) noexcept {
     after_flush_ = action;
-    switch (load_output_chunk()) {
-      case output_chunk_state::ready:
-        submit_transport_write();
-        return;
-      case output_chunk_state::none:
-        resume_after_flush();
-        return;
-      case output_chunk_state::error:
-        return;
-    }
-  }
-
-  // Computes SSL_get_error() and dispatches it; callers that already have the
-  // value use the overload below to avoid computing it twice.
-  void handle_ssl_error(int ssl_result, resume_action action) noexcept {
-    handle_ssl_error_value(SSL_get_error(native_ssl(*stream_), ssl_result),
-                           action);
+    flush_output();
   }
 
   // Dispatches an already computed SSL_get_error() value.
@@ -241,8 +200,8 @@ class operation_base {
         // Hard failure: the write BIO may hold a fatal alert (e.g. an ALPN
         // rejection), so flush it before completing; otherwise the peer hangs.
         // If the flush itself fails, the transport error is reported instead.
-        pending_error_ = base::last_error();
-        flush_then(resume_action::fail);
+        ec_ = base::last_error();
+        flush_then(resume_action::finish);
         return;
     }
   }
@@ -251,23 +210,27 @@ class operation_base {
   tcp::stream<NextLayer>* stream_;
   receiver_type receiver_;
 
-  // Error staged by the hard-failure branch, delivered through
-  // resume(resume_action::fail) after the output flush.
-  std::error_code pending_error_ = base::empty_error_code;
-
  private:
-  [[nodiscard]] output_chunk_state load_output_chunk() noexcept {
+  void flush_output() noexcept {
     char* data = nullptr;
     const int available = BIO_nread0(write_bio(*stream_), &data);
-    if (available > 0) {
-      transport_data_ = data;
-      transport_size_ = static_cast<std::size_t>(available);
-      return output_chunk_state::ready;
+    if (available <= 0) {
+      if (after_flush_ == resume_action::transport_read) {
+        submit_transport_read();
+      } else {
+        kick(after_flush_);
+      }
+      return;
     }
-
-    transport_data_ = nullptr;
-    transport_size_ = 0;
-    return output_chunk_state::none;
+    transport_size_ = static_cast<std::size_t>(available);
+    if (!try_start_child(child_operation_, [this, data] {
+          return bexec::connect(
+              make_transport_write_sender(scheduler_, *stream_, data,
+                                          transport_size_),
+              child_receiver<false>(*this));
+        })) {
+      post_complete_value(std::make_error_code(std::errc::protocol_error));
+    }
   }
 
   void submit_transport_read() noexcept {
@@ -279,28 +242,14 @@ class operation_base {
       return;
     }
 
-    child_ = child_io::read;
-    transport_data_ = data;
     transport_size_ = static_cast<std::size_t>(available);
-    if (!try_start_child(child_operation_, [this] {
+    if (!try_start_child(child_operation_, [this, data] {
           return bexec::connect(
-              make_transport_read_sender(scheduler_, *stream_, transport_data_,
+              make_transport_read_sender(scheduler_, *stream_, data,
                                          transport_size_),
-              child_receiver(*this));
+              child_receiver<true>(*this));
         })) {
-      post_complete_error(std::make_error_code(std::errc::protocol_error));
-    }
-  }
-
-  void submit_transport_write() noexcept {
-    child_ = child_io::write;
-    if (!try_start_child(child_operation_, [this] {
-          return bexec::connect(
-              make_transport_write_sender(scheduler_, *stream_, transport_data_,
-                                          transport_size_),
-              child_receiver(*this));
-        })) {
-      post_complete_error(std::make_error_code(std::errc::protocol_error));
+      post_complete_value(std::make_error_code(std::errc::protocol_error));
     }
   }
 
@@ -310,11 +259,12 @@ class operation_base {
                                 post_receiver(*this));
         })) {
       // The result is already staged. A failed post cannot replace it.
-      if (bnio::detail::stop_requested(receiver_)) complete_stopped();
+      if (bnio::detail::stop_requested(receiver_)) stopped_ = true;
       deliver_terminal();
     }
   }
 
+  template <bool Read>
   void handle_transport_complete(std::error_code ec,
                                  std::size_t result) noexcept {
     if (ec) {
@@ -328,84 +278,33 @@ class operation_base {
       return;
     }
 
-    const child_io completed_child = child_;
-    child_ = child_io::none;
-
-    switch (completed_child) {
-      case child_io::read:
-        handle_read_complete(result);
-        return;
-      case child_io::write:
-        handle_write_complete(result);
-        return;
-      case child_io::none:
-        post_complete_error(std::make_error_code(std::errc::protocol_error));
-        return;
+    if constexpr (Read) {
+      ec = advance_bio<BIO_nwrite>(read_bio(*stream_), transport_size_, result);
+    } else {
+      ec = advance_bio<BIO_nread>(write_bio(*stream_), transport_size_, result);
     }
-  }
-
-  void handle_read_complete(std::size_t result) noexcept {
-    if (const auto ec = advance_bio<BIO_nwrite>(read_bio(*stream_),
-                                                transport_size_, result)) {
-      post_complete_error(ec);
+    if (ec) {
+      post_complete_value(ec);
       return;
     }
-
-    resume(after_read_);
-  }
-
-  void handle_write_complete(std::size_t result) noexcept {
-    if (const auto ec = advance_bio<BIO_nread>(write_bio(*stream_),
-                                               transport_size_, result)) {
-      post_complete_error(ec);
-      return;
-    }
-
-    switch (load_output_chunk()) {
-      case output_chunk_state::ready:
-        submit_transport_write();
-        return;
-      case output_chunk_state::none:
-        resume_after_flush();
-        return;
-      case output_chunk_state::error:
-        return;
-    }
-  }
-
-  void resume_after_flush() noexcept {
-    const resume_action action = after_flush_;
-    if (action == resume_action::transport_read) {
-      submit_transport_read();
-      return;
-    }
-    resume(action);
-  }
-
-  void resume(resume_action action) noexcept {
-    static_cast<Derived*>(this)->resume(action);
+    kick(Read ? after_read_ : resume_action::flush_output);
   }
 
   void deliver_terminal() noexcept {
-    switch (completion_) {
-      case completion_kind::value:
-      case completion_kind::error:
-        static_cast<Derived*>(this)->deliver_value(ec_);
-        break;
-      case completion_kind::stopped:
-        bexec::set_stopped(std::move(receiver_));
-        break;
+    if (stopped_) {
+      bexec::set_stopped(std::move(receiver_));
+    } else {
+      bnio::detail::set_status_value(std::move(receiver_), ec_);
     }
   }
 
-  child_operations_type child_operation_;
   std::error_code ec_ = base::empty_error_code;
-  char* transport_data_ = nullptr;
   std::size_t transport_size_ = 0;
-  child_io child_ = child_io::none;
-  completion_kind completion_ = completion_kind::value;
+  std::atomic<resume_action> driver_{resume_action::idle};
   resume_action after_read_ = resume_action::handshake;
   resume_action after_flush_ = resume_action::handshake;
+  bool stopped_ = false;
+  child_operations_type child_operation_;
 };
 
 }  // namespace detail
