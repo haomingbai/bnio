@@ -811,8 +811,7 @@ TEST(IoContextReadWriteTest, inflight_write_all_aborted_by_io_context_stop) {
   EXPECT_GT(state->size, 0u);
 }
 
-// Covers write_all_operation::start() empty-buffer path (write_all.h:291-294):
-// a zero-size buffer must complete synchronously with ec={} and bytes=0
+// A zero-size buffer must complete synchronously with ec={} and bytes=0
 // without entering the repeat_until loop.
 TEST(IoContextReadWriteTest, zero_size_buffer_write_reports_success) {
   bnio::io_context context;

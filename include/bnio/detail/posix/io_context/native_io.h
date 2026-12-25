@@ -22,10 +22,9 @@
 #endif
 
 #include <bnio/detail/posix/io_context/native_io_sender.h>
-#include <bnio/detail/posix/io_context/read_all.h>
 #include <bnio/detail/posix/io_context/resolve.h>
 #include <bnio/detail/posix/io_context/timer_wait.h>
-#include <bnio/detail/posix/io_context/write_all.h>
+#include <bnio/detail/posix/io_context/transfer_all.h>
 
 namespace bnio {
 
@@ -35,8 +34,8 @@ namespace bnio {
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_read(async_io::stream_socket_view socket,
                                    mutable_buffer buffer, int flags) noexcept {
-  return detail::write_all_sender<detail::socket_read_all_state<Kind> >(
-      detail::socket_read_all_state<Kind>(*this, socket, buffer, flags));
+  return detail::make_transfer<Kind, detail::make_stream_read_request>(
+      *this, socket, buffer, flags);
 }
 
 template <io_context::schedule_kind Kind>
@@ -50,8 +49,8 @@ inline auto io_context::async_read_some(async_io::stream_socket_view socket,
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_write(async_io::stream_socket_view socket,
                                     const_buffer buffer, int flags) noexcept {
-  return detail::write_all_sender<detail::socket_write_all_state<Kind> >(
-      detail::socket_write_all_state<Kind>(*this, socket, buffer, flags));
+  return detail::make_transfer<Kind, detail::make_stream_write_request>(
+      *this, socket, buffer, flags);
 }
 
 template <io_context::schedule_kind Kind>
@@ -99,8 +98,8 @@ inline auto io_context::async_send_to(async_io::datagram_socket_view socket,
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_read(async_io::local::stream_socket_view socket,
                                    mutable_buffer buffer, int flags) noexcept {
-  return detail::write_all_sender<detail::local_socket_read_all_state<Kind> >(
-      detail::local_socket_read_all_state<Kind>(*this, socket, buffer, flags));
+  return detail::make_transfer<Kind, detail::make_local_stream_read_request>(
+      *this, socket, buffer, flags);
 }
 
 template <io_context::schedule_kind Kind>
@@ -114,8 +113,8 @@ inline auto io_context::async_read_some(
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_write(async_io::local::stream_socket_view socket,
                                     const_buffer buffer, int flags) noexcept {
-  return detail::write_all_sender<detail::local_socket_write_all_state<Kind> >(
-      detail::local_socket_write_all_state<Kind>(*this, socket, buffer, flags));
+  return detail::make_transfer<Kind, detail::make_local_stream_write_request>(
+      *this, socket, buffer, flags);
 }
 
 template <io_context::schedule_kind Kind>

@@ -68,12 +68,6 @@ enum class schedule_kind {
   defer,
 };
 
-template <schedule_kind Kind>
-class stream_file_write_all_state;
-template <schedule_kind Kind>
-class random_access_write_all_state;
-template <schedule_kind Kind>
-class socket_write_all_state;
 template <schedule_kind Kind, class Receiver>
 class resolve_operation;
 template <schedule_kind Kind>
@@ -552,12 +546,6 @@ class BNIO_EXPORT io_context {
  private:
   friend class steady_timer;
   friend class detail::timer_operation_base;
-  template <schedule_kind Kind>
-  friend class detail::stream_file_write_all_state;
-  template <schedule_kind Kind>
-  friend class detail::random_access_write_all_state;
-  template <schedule_kind Kind>
-  friend class detail::socket_write_all_state;
   template <class Receiver>
   friend class detail::timer_wait_operation;
   template <schedule_kind Kind, class Receiver>

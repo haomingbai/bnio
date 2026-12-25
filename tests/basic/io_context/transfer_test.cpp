@@ -14,7 +14,7 @@ namespace {
 template <class Handle, bool Write>
 struct scripted_transfer {
   using handle_type = Handle;
-  static constexpr bool zero_byte_is_error = Write;
+  static constexpr bool writing = Write;
   std::error_code error;
   std::size_t count;
   std::size_t transferred = 0;
@@ -25,10 +25,6 @@ struct scripted_transfer {
                        transferred ? count : std::size_t{2});
   }
   std::size_t remaining() const noexcept { return 4 - transferred; }
-  void advance(std::size_t n) noexcept {
-    transferred += n;
-    done = transferred >= 4;
-  }
 };
 
 using local = bnio::async_io::local::stream_socket_view;
@@ -57,6 +53,9 @@ TEST(TransferTest, step_progress_is_bounded_and_survives_an_error) {
 TEST(TransferTest, peer_loss_after_progress_is_specific_to_local_writes) {
   for (auto ec : {std::make_error_code(std::errc::connection_reset),
                   std::make_error_code(std::errc::not_connected)}) {
+    scripted_transfer<local, true> first{ec, 0};
+    EXPECT_EQ(bnio::detail::finish_step(first, ec, 0), ec);
+    EXPECT_EQ(first.transferred, 0u);
     check_step<local, true>(ec, 0, std::make_error_code(std::errc::broken_pipe),
                             2);
     check_step<local, false>(ec, 0, ec, 2);

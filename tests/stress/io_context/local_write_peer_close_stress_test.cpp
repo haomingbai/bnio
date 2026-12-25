@@ -156,8 +156,7 @@ TEST(LocalWritePeerCloseStressTest,
         bnio::buffer(static_cast<const unsigned char*>(pair->payload.data()),
                      pair->payload.size()),
         MSG_NOSIGNAL);
-    // write_all_operation is non-movable: construct in place via new, as
-    // read_write_stress_test.cpp does.
+    // The transfer operation needs a stable address throughout the test.
     ops.emplace_back(new op_type(bexec::connect(
         std::move(sender), write_contract_receiver{&pair->record})));
     bexec::start(*ops.back());
