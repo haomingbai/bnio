@@ -456,6 +456,11 @@ Starting readiness-backed work only publishes a
 registration table. The backend consequently exposes no public `prepare()`,
 `submit()`, or batch-submit API and has no submission or registration mutex.
 
+The helper rejects negative file descriptors with `EBADF` before converting
+them to unsigned `kevent` identifiers. A failed read, write or poll preparation
+creates no filters. Poll reports a zero mask and the worker delivers the error
+through its normal completion queue. Descriptor zero remains valid.
+
 The default kqueue policy registers the first nonempty I/O batch, local
 before shared. When periodic checks are enabled, the worker can also
 register a shared batch after a local one. It rechecks stop before taking
