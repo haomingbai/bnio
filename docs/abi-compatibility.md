@@ -150,8 +150,11 @@ and TCP loopback consumers on every supported target.
 Known limits, all dependency-driven rather than bnio-version-specific:
 
 - Debian 12 (stock liburing 2.3), openSUSE Leap 15.6 and Ubuntu 22.04
-  (liburing 2.1) lack `io_uring_enable_rings`. Rebuild against the installed
-  liburing or upgrade it when a prebuilt package requires `LIBURING_2.4`.
+  (liburing 2.1) lack the `io_uring_enable_rings` export. A prebuilt
+  package requiring `LIBURING_2.4` needs a compatible runtime or a rebuild.
+  For a source build check `pkg-config --modversion liburing`. Ubuntu
+  22.04's `liburing-dev` 2.1-2build1 reports 2.0 there, so CMake rejects it.
+  Use a liburing installation advertising 2.1 or later.
 - EL9 and Amazon Linux 2023 satisfy the glibc floor and can run the library, but
   their default GCC 11.5 cannot compile the pinned bexec headers; use
   gcc-toolset-14 or newer for consumers. openSUSE Leap 15.6 also needs gcc13.
