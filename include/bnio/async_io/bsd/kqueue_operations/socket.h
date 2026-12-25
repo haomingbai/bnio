@@ -337,11 +337,14 @@ class kqueue_send_to_request {
   /** Attempts one immediate nonblocking send-to. */
   [[nodiscard]] int start_io() noexcept { return perform_io(); }
 
-  /** Skips the initial sendto; the operation waits for write readiness. */
-  [[nodiscard]] int start_deferred() noexcept { return -EAGAIN; }
+  /** Checks the explicit destination before waiting for write readiness. */
+  [[nodiscard]] int start_deferred() noexcept {
+    return remote_address_.valid() ? -EAGAIN : -EINVAL;
+  }
 
   /** Performs one nonblocking sendto to the stored destination. */
   [[nodiscard]] int perform_io() noexcept {
+    if (!remote_address_.valid()) return -EINVAL;
     if (size_ > 0 && data_ == nullptr) {
       return -EFAULT;
     }
@@ -476,6 +479,7 @@ class kqueue_connect_request {
    *  writable; returns -EAGAIN while the connection is still in progress. */
   [[nodiscard]] int perform_io() noexcept {
     if (!initiated_) {
+      if (!address_.valid()) return -EINVAL;
       const int nonblocking = detail::set_descriptor_nonblocking(descriptor_);
       if (nonblocking < 0) {
         return nonblocking;

@@ -1,9 +1,8 @@
 /**
  * @file dns.cpp
- * @brief BSD DNS resolution implementation.
+ * @brief POSIX DNS resolution implementation.
  */
 
-#include <bnio/async_io/bsd/socket_address.h>
 #include <bnio/async_io/dns.h>
 #include <bnio/detail/error_code.h>
 #include <netdb.h>
@@ -12,6 +11,10 @@
 
 #include <cerrno>
 #include <string>
+
+#include "native_address.h"
+#include "socket.h"
+
 namespace bnio::async_io {
 namespace {
 
@@ -27,18 +30,6 @@ class dns_error_category final : public std::error_category {
                               : std::string(message);
   }
 };
-
-[[nodiscard]] int native_family(ip::address::version version) noexcept {
-  switch (version) {
-    case ip::address::version::v4:
-      return AF_INET;
-    case ip::address::version::v6:
-      return AF_INET6;
-    case ip::address::version::unspecified:
-      return AF_UNSPEC;
-  }
-  return AF_UNSPEC;
-}
 
 [[nodiscard]] int native_socket_type(dns_transport transport) noexcept {
   switch (transport) {
@@ -125,7 +116,7 @@ std::error_code resolve_dns_platform(dns_query_view query,
 
   for (const addrinfo* current = results; current != nullptr;
        current = current->ai_next) {
-    auto endpoint = bsd_native::make_endpoint(
+    auto endpoint = native::make_endpoint(
         current->ai_addr, static_cast<socklen_t>(current->ai_addrlen));
     if (endpoint.has_value()) {
       if (count >= output.size()) {

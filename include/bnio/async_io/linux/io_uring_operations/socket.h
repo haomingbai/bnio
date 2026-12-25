@@ -17,6 +17,7 @@
 #include <bnio/base/linux/submission_queue_entry.h>
 #include <sys/socket.h>
 
+#include <cerrno>
 #include <utility>
 
 namespace bnio::async_io::linux_native {
@@ -120,6 +121,9 @@ class io_uring_connect_operation
         address_(remote_endpoint) {
     this->enable_eagain_rearm();
   }
+
+  /** Checks the destination after cancellation and before submission. */
+  void start() noexcept { this->start_io(address_.valid() ? 0 : -EINVAL); }
 
   /**
    * Prepares the connect SQE.
@@ -448,6 +452,11 @@ class io_uring_send_to_operation
         remote_address_(remote_endpoint),
         send_flags_(send_flags) {
     this->enable_eagain_rearm();
+  }
+
+  /** Rejects missing destinations even on connected datagram sockets. */
+  void start() noexcept {
+    this->start_io(remote_address_.valid() ? 0 : -EINVAL);
   }
 
   /**

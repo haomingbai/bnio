@@ -1,15 +1,23 @@
 /**
  * @file socket_address.cpp
- * @brief BSD socket address storage wrapper.
+ * @brief POSIX socket address storage wrapper.
  */
 
 #include <arpa/inet.h>
-#include <bnio/async_io/bsd/socket_address.h>
 #include <sys/un.h>
 
+#include <cstddef>
 #include <cstring>
-namespace bnio::async_io::bsd_native {
+
+#include "native_address.h"
+
+namespace bnio::async_io {
+using native::socket_address;
+
 namespace {
+
+constexpr auto family_end = offsetof(sockaddr, sa_family) + sizeof(sa_family_t);
+constexpr auto path_offset = offsetof(sockaddr_un, sun_path);
 
 void copy_v4_address(sockaddr_in& output,
                      const ip::address::v4_bytes& input) noexcept {
@@ -70,13 +78,23 @@ socket_address::socket_address(const local::endpoint& endpoint) noexcept {
   native->sun_family = static_cast<sa_family_t>(AF_UNIX);
   const std::string_view path = endpoint.path();
 
-  // Path form: NUL-terminated only when the terminator fits.
-  if (!path.empty()) {
-    std::memcpy(native->sun_path, path.data(), path.size());
+#if defined(BNIO_HAS_ASYNC_IO_LINUX)
+  if (endpoint.kind() == local::endpoint_kind::abstract) {
+    // Abstract form: the leading NUL is part of the address bytes.
+    native->sun_path[0] = '\0';
+    if (!path.empty()) {
+      std::memcpy(native->sun_path + 1, path.data(), path.size());
+    }
+    size_ = static_cast<socklen_t>(path_offset + 1 + path.size());
+    return;
   }
+#endif
+
+  // An empty path must never turn into an abstract or unnamed address.
+  if (path.empty()) return;
+  std::memcpy(native->sun_path, path.data(), path.size());
   const socklen_t terminator = path.size() < sizeof(native->sun_path) ? 1 : 0;
-  size_ = static_cast<socklen_t>(offsetof(sockaddr_un, sun_path) + path.size() +
-                                 terminator);
+  size_ = static_cast<socklen_t>(path_offset + path.size() + terminator);
 }
 
 bool socket_address::valid() const noexcept { return size_ != 0; }
@@ -95,10 +113,9 @@ const sockaddr* socket_address::data() const noexcept {
 
 socklen_t socket_address::size() const noexcept { return size_; }
 
-std::optional<ip::endpoint> make_endpoint(const sockaddr* address,
-                                          socklen_t size) noexcept {
-  if (address == nullptr ||
-      size < static_cast<socklen_t>(sizeof(sa_family_t))) {
+std::optional<ip::endpoint> native::make_endpoint(const sockaddr* address,
+                                                  socklen_t size) noexcept {
+  if (address == nullptr || size < family_end) {
     return std::nullopt;
   }
 
@@ -124,37 +141,36 @@ std::optional<ip::endpoint> make_endpoint(const sockaddr* address,
   }
 }
 
-std::optional<local::endpoint> make_local_endpoint(const sockaddr* address,
-                                                   socklen_t size) noexcept {
-  if (address == nullptr ||
-      size < static_cast<socklen_t>(sizeof(sa_family_t))) {
-    // Zero-length address: unnamed peer (never bound).
-    if (address != nullptr && size == 0) {
-      return local::endpoint();
-    }
-    return std::nullopt;
-  }
-  if (address->sa_family != AF_UNIX) {
-    return std::nullopt;
-  }
-
-  constexpr socklen_t path_offset =
-      static_cast<socklen_t>(offsetof(sockaddr_un, sun_path));
-  // No path bytes: an unnamed (never bound) socket.
-  if (size <= path_offset) {
-    return local::endpoint();
-  }
+std::optional<local::endpoint> native::make_local_endpoint(
+    const sockaddr* address, socklen_t size) noexcept {
+  if (!address) return std::nullopt;
+  if (size == 0) return local::endpoint();
+  if (size < path_offset || address->sa_family != AF_UNIX) return std::nullopt;
+  if (size == path_offset) return local::endpoint();
 
   const auto* native = reinterpret_cast<const sockaddr_un*>(address);
-  const std::size_t name_bytes = size - path_offset;
-  // Full-capacity paths may not carry a terminator. Darwin reports an
-  // unbound endpoint as a 16-byte sun_noname with an all-zero sun_path;
-  // BSD has no abstract namespace, so a zero-length name is always unnamed.
-  const std::size_t length = ::strnlen(native->sun_path, name_bytes);
-  if (length == 0) {
-    return local::endpoint();
+  const auto bytes = size - path_offset;
+  constexpr auto capacity = sizeof(native->sun_path);
+#if defined(BNIO_HAS_ASYNC_IO_LINUX)
+  if (native->sun_path[0] == '\0') {
+    if (bytes > capacity) return std::nullopt;
+    return local::endpoint::abstract(
+        std::string_view(native->sun_path + 1, bytes - 1));
   }
+
+  // Linux can report a trailing NUL beyond a full-length sun_path.
+  // The caller may only have room for the path itself.
+  if (bytes > capacity + 1) return std::nullopt;
+  const auto length =
+      ::strnlen(native->sun_path, bytes > capacity ? capacity : bytes);
+  if (bytes > capacity && length != capacity) return std::nullopt;
+#else
+  if (bytes > capacity) return std::nullopt;
+  const auto length = ::strnlen(native->sun_path, bytes);
+  // Darwin's sun_noname carries an all-zero path for unnamed peers.
+  if (length == 0) return local::endpoint();
+#endif
   return local::endpoint(std::string_view(native->sun_path, length));
 }
 
-}  // namespace bnio::async_io::bsd_native
+}  // namespace bnio::async_io

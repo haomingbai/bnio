@@ -181,8 +181,9 @@ class send_to_request : public byte_result {
     sqe.prep_sendmsg(descriptor_, &message_, static_cast<unsigned>(flags_));
   }
 
-  /** Tries sendto with MSG_DONTWAIT when eager. */
+  /** Checks the explicit destination before either sendto or submission. */
   [[nodiscard]] int start_io(bool eager) noexcept {
+    if (!remote_address_.valid()) return -EINVAL;
     if (!eager) return -EAGAIN;
     return immediate_socket_result(
         ::sendto(descriptor_, data_, size_, flags_ | MSG_DONTWAIT,
@@ -244,6 +245,11 @@ class connect_request {
   /** Encodes a local socket destination. */
   connect_request(int descriptor, const local::endpoint& endpoint) noexcept
       : descriptor_(descriptor), address_(endpoint) {}
+
+  /** Validates the destination before handing the connect to the ring. */
+  [[nodiscard]] int start_io(bool) const noexcept {
+    return address_.valid() ? -EAGAIN : -EINVAL;
+  }
 
   /** Prepares connect against the stored address. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
