@@ -87,10 +87,10 @@ class BNIO_EXPORT datagram_socket_view {
     return socket_.valid();
   }
 
-  /** Binds the socket to an IP endpoint. */
+  /** Binds to an IPv4 or IPv6 endpoint. An unspecified address gives EINVAL. */
   [[nodiscard]] std::error_code bind(const ip::endpoint& endpoint) noexcept;
 
-  /** Sets the default peer used by subsequent send and receive calls. */
+  /** Sets the default peer. An unspecified address gives EINVAL. */
   [[nodiscard]] std::error_code connect(const ip::endpoint& endpoint) noexcept;
 
   /** Shuts down socket send and/or receive operations. */
@@ -159,13 +159,13 @@ class BNIO_EXPORT stream_socket_view {
     return socket_.valid();
   }
 
-  /** Binds the socket to an IP endpoint. */
+  /** Binds to an IPv4 or IPv6 endpoint. An unspecified address gives EINVAL. */
   [[nodiscard]] std::error_code bind(const ip::endpoint& endpoint) noexcept;
 
   /** Marks the bound stream socket as listening. */
   [[nodiscard]] std::error_code listen(int backlog) noexcept;
 
-  /** Connects the socket to an IP endpoint. */
+  /** Connects to an IP endpoint. An unspecified address gives EINVAL. */
   [[nodiscard]] std::error_code connect(const ip::endpoint& endpoint) noexcept;
 
   /** Shuts down socket send and/or receive operations. */

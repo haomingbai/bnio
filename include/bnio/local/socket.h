@@ -353,8 +353,8 @@ class BNIO_EXPORT datagram_socket {
                                    int flags = 0);
 
   /**
-   * Sends one datagram from @p buffer to @p endpoint without a connected
-   * socket.
+   * Sends one datagram to @p endpoint. With io_context an invalid
+   * destination reports invalid_argument even if a default peer is set.
    */
   template <class Scheduler, class Buffer>
   [[nodiscard]] auto async_send_to(Scheduler scheduler, Buffer&& buffer,

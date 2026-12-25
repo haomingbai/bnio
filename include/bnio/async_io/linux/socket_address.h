@@ -77,8 +77,9 @@ class BNIO_EXPORT socket_address {
 
 /**
  * Returns the AF_UNIX endpoint encoded in @p address, or std::nullopt when it
- * is null, short for its claimed family, or not AF_UNIX. An address of exactly
- * the family field size is an unnamed socket.
+ * is null, malformed or from a different family. Zero length or a family
+ * without path bytes denotes an unnamed peer. Linux may count an extra
+ * terminator for a full-length filesystem path.
  */
 [[nodiscard]] BNIO_EXPORT std::optional<local::endpoint> make_local_endpoint(
     const sockaddr* address, socklen_t size) noexcept;

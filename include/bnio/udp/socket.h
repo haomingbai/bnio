@@ -175,8 +175,9 @@ class BNIO_EXPORT socket {
 
   /**
    * Sends exactly one datagram from @p buffer to @p endpoint without
-   * requiring a connected socket; @p buffer must stay valid until
-   * completion.
+   * requiring a connected socket. Keep @p buffer valid until completion.
+   * With io_context an invalid destination reports invalid_argument even
+   * if a default peer is set.
    *
    * Completion delivers set_value(std::error_code, bytes) or set_stopped().
    */

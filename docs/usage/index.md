@@ -482,8 +482,12 @@ streaming write on an `O_APPEND` descriptor is the kernel-atomic append.
 UDP operations always transfer exactly one datagram. `async_send_to()` and
 `async_receive_from()` preserve message boundaries and never use stream-style
 write-all retries. Call `udp::socket::connect(endpoint)` to set a default peer,
-then use `async_send()` and `async_receive()`. The endpoint passed to
-`async_receive_from()` is output storage and must remain alive until the sender
+then use `async_send()` and `async_receive()`. For both IP and local sockets,
+`bind()`, `connect()`, `async_connect()` and `async_send_to()` require a
+representable address. An unspecified destination reports
+`std::errc::invalid_argument`. Even on a connected socket, `async_send_to()`
+never substitutes the default peer for an invalid address. The endpoint
+passed to `async_receive_from()` is output storage and must remain alive until the sender
 completes. On platforms where `MSG_TRUNC` returns the full datagram length,
 the reported count can exceed the buffer capacity. Only the bytes that fit
 are available to the caller.
@@ -505,10 +509,12 @@ Endpoints are `bnio::async_io::local::endpoint` values:
   from an unnamed peer.
 - `endpoint(path)` is a filesystem path (`endpoint_kind::path_name`).
   The view must exclude the terminator. A NUL anywhere in the view leaves
-  the endpoint unspecified.
+  the endpoint unspecified. An empty string retains the `path_name` kind
+  but cannot be used as a socket address.
 - `endpoint::abstract(name)` creates an abstract-namespace endpoint and exists
   only on Linux (`BNIO_HAS_ASYNC_IO_LINUX`). The leading NUL is implicit.
-  Each byte of `name` is significant, including embedded NULs.
+  Each byte of `name` is significant, including embedded NULs. An empty
+  abstract name is valid. The implicit byte takes one byte of path capacity.
 - `max_path_length` is `sizeof(sockaddr_un::sun_path)` — 108 on Linux, 104 on
   BSD. An oversized path leaves the endpoint unspecified, and the consuming
   socket call reports `std::errc::invalid_argument` without issuing a syscall.

@@ -56,7 +56,8 @@ class BNIO_EXPORT endpoint {
 
   /**
    * Creates a path-name endpoint. An embedded NUL or excess length in
-   * @p path leaves the endpoint unspecified.
+   * @p path leaves the endpoint unspecified. An empty path retains the
+   * path_name kind but cannot be converted to a socket address.
    */
   explicit endpoint(std::string_view path) noexcept;
 
