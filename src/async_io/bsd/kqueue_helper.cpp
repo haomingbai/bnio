@@ -45,6 +45,11 @@ void kqueue_helper::reset(kqueue_task task, int descriptor,
 }
 
 void kqueue_helper::append_filter(std::int16_t filter) noexcept {
+  // Do not convert a negative fd to an unsigned kevent identifier.
+  if (descriptor_ < 0) {
+    error_ = -EBADF;
+    return;
+  }
   if (event_count_ >= events_.size()) {
     error_ = -E2BIG;
     return;
