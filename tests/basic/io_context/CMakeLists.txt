@@ -9,6 +9,7 @@ function(bnio_add_basic_io_context_test name source)
 endfunction()
 
 bnio_add_basic_io_context_test(buffer buffer_test.cpp)
+bnio_add_basic_io_context_test(transfer transfer_test.cpp)
 bnio_add_basic_io_context_test(io_context_sender_concept
                                io_context_sender_concept_test.cpp)
 bnio_add_basic_io_context_test(ssl_concept ssl_concept_test.cpp)
