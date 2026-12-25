@@ -183,12 +183,13 @@ TEST(IoContextSchedulerTest,
   check(datagram.async_send_to(scheduler, bytes, path));
 }
 
-TEST(IoContextSchedulerTest, failed_accept_never_adopts_the_error_payload) {
-  struct failed_accept {
+TEST(IoContextSchedulerTest,
+     failed_accept_and_invalid_success_return_no_owner) {
+  struct accept_result {
+    std::error_code status;
     int payload;
     auto async_accept(bnio::async_io::stream_socket_view, int) {
-      return bexec::just(std::make_error_code(std::errc::bad_file_descriptor),
-                         payload);
+      return bexec::just(status, payload);
     }
   };
   struct receiver {
@@ -200,12 +201,15 @@ TEST(IoContextSchedulerTest, failed_accept_never_adopts_the_error_payload) {
     void set_stopped() noexcept { ADD_FAILURE(); }
   };
   bnio::tcp::acceptor listener;
-  for (int payload : {-EBADF, std::numeric_limits<int>::max()}) {
-    int fd = 1;
-    auto op = bexec::connect(listener.async_accept(failed_accept{payload}),
-                             receiver{fd});
-    bexec::start(op);
-    EXPECT_EQ(fd, -1);
+  const auto error = std::make_error_code(std::errc::bad_file_descriptor);
+  for (auto status : {error, std::error_code{}}) {
+    for (int payload : {-EBADF, std::numeric_limits<int>::max()}) {
+      int fd = 1;
+      auto op = bexec::connect(
+          listener.async_accept(accept_result{status, payload}), receiver{fd});
+      bexec::start(op);
+      EXPECT_EQ(fd, -1);
+    }
   }
 }
 

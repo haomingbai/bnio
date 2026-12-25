@@ -1,5 +1,7 @@
 #include <bnio/io_context.h>
+#include <bnio/local.h>
 #include <bnio/tcp.h>
+#include <bnio/udp.h>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <netinet/in.h>
@@ -7,6 +9,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <limits>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -60,14 +63,68 @@ TEST(TcpTest, tcp_type_namespace) {
 }
 
 TEST(TcpTest, tcp_owner_aliases) {
-  bnio::ip::tcp::socket socket(3);
-  EXPECT_EQ(socket.native_handle(), 3);
-  EXPECT_EQ(socket.release(), 3);
-
-  bnio::ip::tcp::acceptor acceptor(4);
-  EXPECT_EQ(acceptor.native_handle(), 4);
-  EXPECT_EQ(acceptor.release(), 4);
+  bnio::ip::tcp::socket socket;
+  ASSERT_FALSE(socket.open());
+  const int fd = socket.release();
+  bnio::ip::tcp::acceptor acceptor(fd);
+  EXPECT_EQ(acceptor.native_handle(), fd);
+  EXPECT_FALSE(acceptor.close());
 }
+
+template <class Owner, class... Args>
+void check_socket_flags(int family, int type, Args... args) {
+  Owner owner;
+  ASSERT_FALSE(owner.open(args...));
+  const int opened = owner.native_handle();
+  assert_close_on_exec(opened);
+  const int status = ::fcntl(opened, F_GETFL);
+  ASSERT_GE(status, 0);
+  EXPECT_NE(status & O_NONBLOCK, 0);
+
+  const int fd = ::socket(family, type, 0);
+  ASSERT_GE(fd, 0);
+  owner.assign(fd);
+  assert_descriptor_closed(opened);
+  ASSERT_EQ(owner.native_handle(), fd);
+  const int adopted = ::fcntl(fd, F_GETFL);
+  ASSERT_GE(adopted, 0);
+  EXPECT_NE(adopted & O_NONBLOCK, 0);
+  ASSERT_EQ(::fcntl(fd, F_SETFL, adopted & ~O_NONBLOCK), 0);
+  owner.assign(fd);
+  EXPECT_EQ(::fcntl(fd, F_GETFL), adopted);
+
+  constexpr int invalid = std::numeric_limits<int>::max();
+  owner.assign(invalid);
+  assert_descriptor_closed(fd);
+  EXPECT_EQ(owner.release(), -1);
+  Owner broken(invalid);
+  EXPECT_EQ(broken.release(), -1);
+}
+
+TEST(SocketOwnerTest, open_and_adopt_require_nonblocking_descriptors) {
+  check_socket_flags<bnio::tcp::socket>(AF_INET, SOCK_STREAM);
+  check_socket_flags<bnio::tcp::acceptor>(AF_INET, SOCK_STREAM);
+  check_socket_flags<bnio::udp::socket>(AF_INET, SOCK_DGRAM);
+  check_socket_flags<bnio::local::stream_socket>(
+      AF_UNIX, SOCK_STREAM, bnio::async_io::local::stream_protocol{});
+  check_socket_flags<bnio::local::stream_acceptor>(
+      AF_UNIX, SOCK_STREAM, bnio::async_io::local::stream_protocol{});
+  check_socket_flags<bnio::local::datagram_socket>(
+      AF_UNIX, SOCK_DGRAM, bnio::async_io::local::datagram_protocol{});
+}
+
+#if defined(O_PATH)
+TEST(SocketOwnerTest, failed_flag_change_releases_the_transferred_descriptor) {
+  // O_PATH permits F_GETFL but refuses F_SETFL. The owner must not keep
+  // a live descriptor that failed the second step of adoption.
+  const int fd = ::open(".", O_PATH);
+  ASSERT_GE(fd, 0);
+  ASSERT_GE(::fcntl(fd, F_GETFL), 0);
+  bnio::tcp::socket owner(fd);
+  EXPECT_FALSE(owner.is_open());
+  assert_descriptor_closed(fd);
+}
+#endif
 
 TEST(TcpTest, open_protocol_rejects_unspecified_tcp) {
   bnio::ip::tcp::socket socket;

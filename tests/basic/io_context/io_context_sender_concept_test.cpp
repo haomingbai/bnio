@@ -88,7 +88,7 @@ TEST(IoContextSenderConceptTest, native_completion_values_and_flags) {
 TEST(IoContextSenderConceptTest, sender_concepts) {
   bnio::io_context context;
   auto scheduler = context.get_post_scheduler();
-  bnio::tcp_socket socket(3);
+  bnio::tcp_socket socket;
   std::array<char, 8> bytes{};
   constexpr std::string_view text = "abc";
 
@@ -176,8 +176,6 @@ TEST(IoContextSenderConceptTest, sender_concepts) {
   auto sender = socket.async_read(scheduler, bnio::buffer(bytes));
   auto operation = bexec::connect(std::move(sender), std::move(receiver));
   static_assert(bexec::operation_state<decltype(operation)>);
-
-  (void)socket.release();
 }
 
 }  // namespace
