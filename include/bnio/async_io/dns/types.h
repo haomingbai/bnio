@@ -129,7 +129,7 @@ struct dns_query_view {
   dns_query_flags flags = dns_query_flags::none;
 
   /**
-   * Whether the owning query fit inside its fixed buffers.
+   * Whether both fields fit inline and contain no embedded NUL.
    */
   bool valid = true;
 };

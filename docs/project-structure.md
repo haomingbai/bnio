@@ -248,10 +248,11 @@ High-level async runtime, stream owners, and buffer types.
 - `src/base/bsd/` — base-layer BSD method implementations:
   - `kqueue.cpp`, `event.cpp`, `event_list_view.cpp`, `wake_channel.cpp`.
 - `src/async_io/posix/` — POSIX-shared async_io implementations:
-  - `address.cpp`, `tcp_endpoint.cpp`, `local_endpoint.cpp`.
+  - `address.cpp` — IP values and bounded parsing for both backends.
+  - `tcp_endpoint.cpp`, `local_endpoint.cpp` — IP and local endpoint values.
   - `socket.h` — private descriptor setup, adoption and close helpers for socket owners.
 - `src/async_io/linux/` — Linux-specific async_io implementations:
-  - `address.cpp`, `dns.cpp`, `socket_address.cpp`, `socket_view.cpp` — Linux-native address, DNS, and socket adapters.
+  - `dns.cpp`, `socket_address.cpp`, `socket_view.cpp` — Linux-native address, DNS, and socket adapters.
   - `io_uring_context.cpp` — lifecycle and queue init/exit.
   - `io_uring_context_cqe.cpp` — CQE dispatch.
   - `io_uring_context_run_loop.cpp` — main run loop.
@@ -259,7 +260,7 @@ High-level async runtime, stream owners, and buffer types.
   - `io_uring_context_task_queue.cpp` — shared CPU/I/O publication, worker suspend-list registry, and wake channel I/O.
   - `io_uring_context_internal.h` — internal context state.
 - `src/async_io/bsd/` — BSD-specific async_io implementations:
-  - `address.cpp`, `dns.cpp`, `socket_address.cpp`, `socket_view.cpp` — BSD-native address, DNS, and socket adapters.
+  - `dns.cpp`, `socket_address.cpp`, `socket_view.cpp` — BSD-native address, DNS, and socket adapters.
   - `kqueue_context.cpp` — lifecycle and queue init/exit.
   - `kqueue_context_events.cpp` — readiness collection and completion dispatch.
   - `kqueue_context_io_tasks.cpp` — run-loop-only passive I/O preparation and registration.

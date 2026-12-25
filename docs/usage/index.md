@@ -504,10 +504,11 @@ Endpoints are `bnio::async_io::local::endpoint` values:
 - `endpoint()` is `endpoint_kind::unspecified`; it is also the form decoded
   from an unnamed peer.
 - `endpoint(path)` is a filesystem path (`endpoint_kind::path_name`).
-  `path()` returns the stored path without a leading NUL and without a
-  terminator byte.
+  The view must exclude the terminator. A NUL anywhere in the view leaves
+  the endpoint unspecified.
 - `endpoint::abstract(name)` creates an abstract-namespace endpoint and exists
-  only on Linux (`BNIO_HAS_ASYNC_IO_LINUX`); the leading NUL is implicit.
+  only on Linux (`BNIO_HAS_ASYNC_IO_LINUX`). The leading NUL is implicit.
+  Each byte of `name` is significant, including embedded NULs.
 - `max_path_length` is `sizeof(sockaddr_un::sun_path)` — 108 on Linux, 104 on
   BSD. An oversized path leaves the endpoint unspecified, and the consuming
   socket call reports `std::errc::invalid_argument` without issuing a syscall.
@@ -747,15 +748,19 @@ auto c = bnio::ip::make_v4_address("10.0.0.1"); // IPv4 only
 auto d = bnio::ip::make_v6_address("fe80::1");  // IPv6 only
 ```
 
-Each returns `std::optional<address>` and yields `std::nullopt` for malformed
-input.
+Each parser consumes the entire view using fixed-size local storage. The
+view needs no terminator. Malformed input, including a NUL anywhere inside
+the view, returns `std::nullopt`.
 
 The resolver API uses three public types:
 
 - `bnio::dns_query` — fixed-capacity owned query (`host`, service name or
-  decimal port string, address-version filter, transport filter, flags). An
-  over-capacity input makes `valid()` false and resolution reports
-  `std::errc::invalid_argument`.
+  decimal port string, address-version filter, transport filter, flags).
+  Setters can take a view or substring of the current field. Excess length
+  or a NUL in the input clears the affected field and makes `valid()` false.
+  Resolution reports `std::errc::invalid_argument` until every invalid field
+  is successfully reassigned. An empty field is valid and passes a null
+  pointer to the platform resolver.
 - `bnio::dns_result_view` — non-owning view over caller-owned
   `bnio::ip::endpoint` storage. The view reports capacity through `size()`;
   the number of endpoints actually written is reported separately by the

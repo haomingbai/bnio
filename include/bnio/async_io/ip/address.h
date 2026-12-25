@@ -117,19 +117,22 @@ class BNIO_EXPORT address {
 };
 
 #if defined(BNIO_HAS_ASYNC_IO_IP_ADDRESS_PARSER)
-/** Parses an IPv4 or IPv6 address string. */
+/**
+ * Parses the complete view using a fixed-size local buffer. An embedded
+ * NUL or malformed address returns std::nullopt.
+ */
 [[nodiscard]] BNIO_EXPORT std::optional<address> make_address(
     std::string_view text);
 
-/** Parses an IPv4 or IPv6 address string. */
+/** Alias of make_address() with the same input checks. */
 [[nodiscard]] BNIO_EXPORT std::optional<address> make_addr(
     std::string_view text);
 
-/** Parses an IPv4 address string. */
+/** Parses the complete view as IPv4 with the checks of make_address(). */
 [[nodiscard]] BNIO_EXPORT std::optional<address> make_v4_address(
     std::string_view text);
 
-/** Parses an IPv6 address string. */
+/** Parses the complete view as IPv6 with the checks of make_address(). */
 [[nodiscard]] BNIO_EXPORT std::optional<address> make_v6_address(
     std::string_view text);
 #endif

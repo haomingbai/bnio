@@ -55,14 +55,16 @@ class BNIO_EXPORT endpoint {
   endpoint() noexcept;
 
   /**
-   * Creates a path-name endpoint; unspecified if @p path does not fit.
+   * Creates a path-name endpoint. An embedded NUL or excess length in
+   * @p path leaves the endpoint unspecified.
    */
   explicit endpoint(std::string_view path) noexcept;
 
 #if defined(BNIO_HAS_ASYNC_IO_LINUX)
   /**
-   * Creates an abstract-namespace endpoint; Linux-only. The leading NUL is not
-   * part of @p name, and an oversized name leaves the endpoint unspecified.
+   * Creates a Linux abstract endpoint. The leading NUL is implicit.
+   * All bytes of @p name are significant, including NULs. An oversized
+   * name leaves the endpoint unspecified.
    */
   static endpoint abstract(std::string_view name) noexcept;
 #endif

@@ -22,8 +22,10 @@ namespace bnio::async_io {
 /**
  * Fixed-capacity owned DNS query.
  *
- * Host and service data is stored inline, nul-terminated; an over-capacity
- * input makes valid() false and resolution reports invalid_argument.
+ * Host and service are stored inline with a trailing NUL. Setters accept
+ * views into the query itself. An embedded NUL or excess length clears
+ * that field and makes resolution report invalid_argument until the
+ * field is set successfully.
  */
 template <std::size_t HostCapacity = default_dns_host_capacity,
           std::size_t ServiceCapacity = default_dns_service_capacity>
@@ -85,7 +87,7 @@ class basic_dns_query {
   [[nodiscard]] dns_query_flags flags() const noexcept { return flags_; }
 
   /**
-   * Whether the assigned host and service both fit inline.
+   * Whether both fields fit inline and contain no embedded NUL.
    */
   [[nodiscard]] bool valid() const noexcept {
     return host_valid_ && service_valid_;
