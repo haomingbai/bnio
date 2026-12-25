@@ -11,6 +11,7 @@
 #include <bnio/udp.h>
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <array>
@@ -273,6 +274,41 @@ TEST(UdpTest, socket_destructor_and_invalid_descriptor_errors) {
   EXPECT_EQ(closed.remote_endpoint(endpoint),
             std::error_code(EBADF, std::generic_category()));
   EXPECT_EQ(endpoint.version(), bnio::ip::address::version::unspecified);
+}
+
+TEST(UdpTest, invalid_destination_does_not_send_to_connected_peer) {
+  for (bool eager : {true, false}) {
+    SCOPED_TRACE(eager);
+    bnio::io_context context(
+        bnio::io_context_options{.enable_immediate_io = eager});
+    if (!context_available(context)) {
+      GTEST_SKIP() << "native I/O context is unavailable";
+    }
+    bnio::udp::socket peer;
+    bnio::udp::socket sender;
+    ASSERT_FALSE(peer.open(bnio::ip::udp::v4()));
+    ASSERT_FALSE(sender.open(bnio::ip::udp::v4()));
+    ASSERT_FALSE(peer.bind(bnio::ip::endpoint::loopback_v4(0)));
+    bnio::ip::endpoint destination;
+    ASSERT_FALSE(peer.local_endpoint(destination));
+    ASSERT_FALSE(sender.connect(destination));
+    byte_receiver receiver;
+    receiver.context = &context;
+    auto state = receiver.state;
+    auto op = bexec::connect(
+        sender.async_send_to(context.get_post_scheduler(),
+                             std::string_view("x"), bnio::ip::endpoint{}),
+        std::move(receiver));
+    bexec::start(op);
+    context.run();
+    EXPECT_EQ(state->signal, signal_kind::error);
+    EXPECT_EQ(state->error, std::errc::invalid_argument);
+    char byte;
+    const auto n = ::recv(peer.native_handle(), &byte, 1, MSG_DONTWAIT);
+    const int error = errno;
+    EXPECT_EQ(n, -1);
+    EXPECT_TRUE(error == EAGAIN || error == EWOULDBLOCK);
+  }
 }
 
 TEST(UdpTest, async_send_to_receive_from) {

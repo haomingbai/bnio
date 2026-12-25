@@ -9,8 +9,11 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "../../support/io_context/io_context_runtime_test_support.h"
 
@@ -100,6 +103,56 @@ TEST(LocalErrorTest, bind_over_existing_socket_file_reports_eaddrinuse) {
   EXPECT_EQ(error, std::error_code(EADDRINUSE, std::generic_category()));
 
   (void)::unlink(socket_path);
+}
+
+TEST(LocalErrorTest, unrepresentable_destination_never_uses_connected_peer) {
+  using namespace std::string_view_literals;
+  for (bool eager : {true, false}) {
+    SCOPED_TRACE(eager);
+    bnio::io_context context(
+        bnio::io_context_options{.enable_immediate_io = eager});
+    if (!context_available(context)) {
+      GTEST_SKIP() << "native I/O context is unavailable";
+    }
+    int pair[2];
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_DGRAM, 0, pair), 0);
+    datagram_socket sender(pair[0]);
+    datagram_socket peer(pair[1]);
+    byte_receiver receiver;
+    receiver.context = &context;
+    auto state = receiver.state;
+    auto op = bexec::connect(
+        sender.async_send_to(context.get_post_scheduler(), bnio::buffer("x"sv),
+                             endpoint("invalid\0path"sv)),
+        std::move(receiver));
+    bexec::start(op);
+    context.run();
+    EXPECT_EQ(state->signal, signal_kind::error);
+    EXPECT_EQ(state->error, std::errc::invalid_argument);
+    char byte;
+    const auto n = ::recv(peer.native_handle(), &byte, 1, MSG_DONTWAIT);
+    const int error = errno;
+    EXPECT_EQ(n, -1);
+    EXPECT_TRUE(error == EAGAIN || error == EWOULDBLOCK);
+  }
+}
+
+TEST(LocalErrorTest, async_connect_rejects_unspecified_destination_before_fd) {
+  bnio::io_context context;
+  if (!context_available(context)) {
+    GTEST_SKIP() << "native I/O context is unavailable";
+  }
+  stream_socket closed;
+  void_receiver receiver;
+  receiver.context = &context;
+  auto state = receiver.state;
+  auto op = bexec::connect(
+      closed.async_connect(context.get_post_scheduler(), endpoint{}),
+      std::move(receiver));
+  bexec::start(op);
+  context.run();
+  EXPECT_EQ(state->signal, signal_kind::error);
+  EXPECT_EQ(state->error, std::errc::invalid_argument);
 }
 
 TEST(LocalErrorTest, oversized_path_reports_invalid_argument) {

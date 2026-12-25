@@ -14,6 +14,7 @@
 #include <cstring>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include "../../support/async_io/io_uring_context_test_support.h"
 
@@ -55,6 +56,36 @@ struct transfer_receiver {
     }
   }
 };
+
+TEST(UdpIoUringTest, rejects_unspecified_destination_before_submission) {
+  for (bool send : {true, false}) {
+    SCOPED_TRACE(send);
+    io_uring_context context;
+    if (!queue_init_or_skip(context)) {
+      GTEST_SKIP() << "io_uring is unavailable";
+    }
+    receiver result;
+    result.context = &context;
+    result.stop_on_completion = true;
+    const auto state = result.state;
+    bnio::async_io::ip::endpoint unspecified;
+    if (send) {
+      io_uring_send_to_operation op(context, datagram_socket_view{},
+                                    buffer_view{}, unspecified, 0,
+                                    std::move(result));
+      bexec::start(op);
+      context.run();
+    } else {
+      io_uring_connect_operation op(context, stream_socket_view{}, unspecified,
+                                    std::move(result));
+      bexec::start(op);
+      context.run();
+    }
+    EXPECT_EQ(state->signal, signal_kind::error);
+    EXPECT_EQ(state->error, std::errc::invalid_argument);
+    EXPECT_TRUE(state->in_context);
+  }
+}
 
 TEST(UdpIoUringTest, send_to_receive_from_operations) {
   io_uring_context context;

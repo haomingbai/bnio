@@ -7,6 +7,7 @@
 
 #include <cstring>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -17,6 +18,37 @@ using bnio::async_io::local::endpoint_kind;
 
 constexpr socklen_t path_offset =
     static_cast<socklen_t>(offsetof(sockaddr_un, sun_path));
+
+TEST(LinuxLocalSocketAddressTest, path_must_have_a_name) {
+  EXPECT_FALSE(socket_address(endpoint("")).valid());
+}
+
+TEST(LinuxLocalSocketAddressTest, decode_rejects_truncated_or_excess_data) {
+  sockaddr_storage storage{};
+  auto* raw = reinterpret_cast<sockaddr_un*>(&storage);
+  raw->sun_family = AF_UNIX;
+  const auto* address = reinterpret_cast<const sockaddr*>(&storage);
+  EXPECT_FALSE(make_local_endpoint(address, path_offset - 1));
+  EXPECT_FALSE(make_local_endpoint(address, sizeof(storage)));
+}
+
+TEST(LinuxLocalSocketAddressTest, decode_full_path_with_kernel_terminator) {
+  sockaddr_storage storage{};
+  auto* raw = reinterpret_cast<sockaddr_un*>(&storage);
+  raw->sun_family = AF_UNIX;
+  std::memset(raw->sun_path, 'a', sizeof(raw->sun_path));
+  const auto* address = reinterpret_cast<const sockaddr*>(&storage);
+  auto decoded =
+      make_local_endpoint(address, path_offset + sizeof(raw->sun_path) + 1);
+  ASSERT_TRUE(decoded);
+  EXPECT_EQ(decoded->path(), std::string(endpoint::max_path_length, 'a'));
+  EXPECT_TRUE(socket_address(endpoint::abstract("")).valid());
+  const std::string_view name("a\0b", 3);
+  const socket_address encoded(endpoint::abstract(name));
+  decoded = make_local_endpoint(encoded.data(), encoded.size());
+  ASSERT_TRUE(decoded);
+  EXPECT_EQ(decoded->path(), name);
+}
 
 TEST(LinuxLocalSocketAddressTest, path_name_encode) {
   const socket_address native(endpoint("/tmp/bnio-echo.sock"));
@@ -91,8 +123,7 @@ TEST(LinuxLocalSocketAddressTest, decode_unnamed_reports_unspecified) {
   sockaddr_un raw{};
   raw.sun_family = AF_UNIX;
   const auto decoded =
-      make_local_endpoint(reinterpret_cast<const sockaddr*>(&raw),
-                          static_cast<socklen_t>(sizeof(sa_family_t)));
+      make_local_endpoint(reinterpret_cast<const sockaddr*>(&raw), path_offset);
 
   ASSERT_TRUE(decoded.has_value());
   EXPECT_EQ(decoded->kind(), endpoint_kind::unspecified);

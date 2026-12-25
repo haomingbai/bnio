@@ -112,6 +112,16 @@ TEST(SocketViewTest, invalid_socket) {
   EXPECT_EQ(stale.version(), bnio::async_io::ip::address::version::unspecified);
 }
 
+TEST(SocketViewTest, rejects_unspecified_destination_before_fd) {
+  const bnio::async_io::ip::endpoint unspecified;
+  bnio::async_io::stream_socket_view stream;
+  bnio::async_io::datagram_socket_view datagram;
+  check_error(stream.bind(unspecified), EINVAL);
+  check_error(stream.connect(unspecified), EINVAL);
+  check_error(datagram.bind(unspecified), EINVAL);
+  check_error(datagram.connect(unspecified), EINVAL);
+}
+
 TEST(SocketViewTest, datagram_lifecycle) {
   unique_fd receiver_fd(
       ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP));
