@@ -69,15 +69,37 @@ TEST(SslErrorQueueHygieneTest,
 // produced two different error codes depending on thread-local history.
 TEST(SslErrorQueueHygieneTest,
      same_ssl_failure_reports_same_ec_on_fresh_threads) {
-  std::latch started(2);
-  auto run_failure = [&](bool seed, std::error_code* out) {
+  // Isolate OpenSSL's process-wide first use from the two error queues.
+  // Each fresh worker still creates its own stream and runs the handshake.
+  bnio::ssl::context first(bnio::ssl::context_method::tls_client);
+  bnio::ssl::context second(bnio::ssl::context_method::tls_client);
+  ASSERT_TRUE(first.valid());
+  ASSERT_TRUE(second.valid());
+  std::latch delivered(2);
+  struct result_receiver {
+    bnio::io_context& context;
+    std::latch& delivered;
+    std::error_code& result;
+    unsigned& calls;
+    void set_value(std::error_code ec) noexcept {
+      result = ec;
+      if (++calls == 1) delivered.arrive_and_wait();
+      context.stop();
+    }
+    void set_stopped() noexcept {
+      ADD_FAILURE() << "unexpected stop";
+      set_value({});
+    }
+  };
+  auto run_failure = [&](bnio::ssl::context ssl_context, bool seed,
+                         std::error_code* out) {
     bnio::io_context context;
-    started.arrive_and_wait();
-    ASSERT_TRUE(context.is_open());
+    if (!context.is_open()) {
+      delivered.count_down();
+      FAIL() << "io_context unavailable";
+    }
     auto scheduler = context.get_post_scheduler();
 
-    bnio::ssl::context ssl_context(bnio::ssl::context_method::tls_client);
-    test_require(ssl_context.valid());
     bnio::ssl::tcp::stream source{bnio::tcp_socket(-1), ssl_context};
     bnio::ssl::tcp::stream owner{std::move(source)};
 
@@ -88,25 +110,28 @@ TEST(SslErrorQueueHygieneTest,
     }
 
     const auto original = ERR_peek_error();
-    ASSERT_EQ(original != 0, seed);
-    auto state = std::make_shared<handshake_state>();
+    EXPECT_EQ(original != 0, seed);
+    unsigned calls = 0;
     auto sender =
         source.async_handshake(scheduler, bnio::ssl::handshake_type::client);
-    auto operation =
-        bexec::connect(std::move(sender), handshake_receiver{state, &context});
+    auto operation = bexec::connect(
+        std::move(sender), result_receiver{context, delivered, *out, calls});
     bexec::start(operation);
-    context.run();
-    EXPECT_EQ(state->errors, 1u);
-    EXPECT_EQ(state->values + state->stopped, 0u);
+    // Exercise both thread-local queues while both workers are still live.
+    // A failed native open must also drain its queued completion.
+    if (const auto ec = context.run()) {
+      context.stop();
+      ADD_FAILURE() << ec.message();
+    }
+    EXPECT_EQ(calls, 1u);
     EXPECT_EQ(ERR_peek_error(), original);
     ERR_clear_error();
-    *out = state->error;
   };
 
   std::error_code error_a;
   std::error_code error_b;
-  std::thread thread_a(run_failure, true, &error_a);
-  std::thread thread_b(run_failure, false, &error_b);
+  std::thread thread_a(run_failure, std::move(first), true, &error_a);
+  std::thread thread_b(run_failure, std::move(second), false, &error_b);
   thread_a.join();
   thread_b.join();
 
