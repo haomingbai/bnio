@@ -81,6 +81,12 @@ struct fake_read_sender {
   }
 };
 
+struct write_stats {
+  std::size_t calls = 0;
+  std::size_t depth = 0;
+  std::size_t peak = 0;
+};
+
 // Transport write completing synchronously. chunk limits how many bytes one
 // completion accepts, which drives the write-BIO drain through several rounds;
 // reported_extra breaks the transport contract on purpose.
@@ -92,7 +98,7 @@ struct fake_write_sender {
   std::string* captured = nullptr;
   std::size_t chunk = 0;
   std::size_t reported_extra = 0;
-  std::size_t* calls = nullptr;
+  write_stats* stats = nullptr;
 
   template <class Receiver>
   struct operation {
@@ -101,10 +107,13 @@ struct fake_write_sender {
     std::string* captured = nullptr;
     std::size_t chunk = 0;
     std::size_t reported_extra = 0;
-    std::size_t* calls = nullptr;
+    write_stats* stats = nullptr;
 
     void start() noexcept {
-      ++*calls;
+      // Only this external counter remains safe to access after delivery.
+      auto& counts = *stats;
+      ++counts.calls;
+      if (++counts.depth > counts.peak) counts.peak = counts.depth;
       std::size_t accepted = buffer.size();
       if (chunk != 0 && chunk < accepted) {
         accepted = chunk;
@@ -114,13 +123,14 @@ struct fake_write_sender {
       }
       bexec::set_value(std::move(receiver), std::error_code{},
                        accepted + reported_extra);
+      --counts.depth;
     }
   };
 
   template <class Receiver>
   operation<Receiver> connect(Receiver receiver) && {
     return operation<Receiver>{std::move(receiver), buffer, captured, chunk,
-                               reported_extra,      calls};
+                               reported_extra,      stats};
   }
 };
 
@@ -135,7 +145,7 @@ struct sync_transport {
   std::size_t read_reported_extra = 0;
   std::size_t write_reported_extra = 0;
   std::size_t read_calls = 0;
-  std::size_t write_calls = 0;
+  write_stats writes;
   BIO* fill_read_bio = nullptr;
   bool throw_on_read_connect = false;
   bool throw_on_write_factory = false;
@@ -157,7 +167,7 @@ struct sync_transport {
       fill_read_bio_once();
     }
     return fake_write_sender{buffer, &captured, write_chunk,
-                             write_reported_extra, &write_calls};
+                             write_reported_extra, &writes};
   }
 
  private:
@@ -284,9 +294,7 @@ TEST(SslHandshakeRetryTransportTest,
   ssl_context.set_verify_mode(SSL_VERIFY_NONE);
 
   sync_transport transport;
-  // Accept one byte per synchronous completion: the flush must drain the
-  // remaining rounds through re-entrant child replacement without stranding
-  // output or corrupting the BIO.
+  // Each one-byte completion must return before the next write starts.
   transport.write_chunk = 1;
   stream_type stream{std::move(transport), ssl_context};
   ASSERT_TRUE(stream.valid());
@@ -301,7 +309,8 @@ TEST(SslHandshakeRetryTransportTest,
   // The ClientHello was drained and the internal read then observed EOF.
   EXPECT_EQ(observed.error, std::make_error_code(std::errc::connection_reset));
   EXPECT_GT(used.captured.size(), std::size_t{1});
-  EXPECT_EQ(used.write_calls, used.captured.size());
+  EXPECT_EQ(used.writes.calls, used.captured.size());
+  EXPECT_EQ(used.writes.peak, 1u);
   EXPECT_EQ(BIO_ctrl_pending(stream.native_write_bio()), std::size_t{0});
 }
 
@@ -336,7 +345,7 @@ TEST(SslHandshakeRetryTransportTest,
   EXPECT_EQ(observed.error, std::make_error_code(std::errc::connection_reset));
   // The want_write flush drained the pre-filled output, and the retried
   // attempt then queued the ClientHello.
-  EXPECT_GT(used.write_calls, std::size_t{0});
+  EXPECT_GT(used.writes.calls, std::size_t{0});
   EXPECT_GT(used.captured.size(), filler.size());
   EXPECT_EQ(BIO_ctrl_pending(stream.native_write_bio()), std::size_t{0});
 }
@@ -403,7 +412,7 @@ TEST(SslHandshakeRetryTransportTest,
   EXPECT_EQ(observed.errors, 1u);
   EXPECT_EQ(observed.stopped, 0u);
   EXPECT_EQ(observed.error, bnio::ssl::make_no_ssl_error());
-  EXPECT_GT(stream.next_layer().write_calls, std::size_t{0});
+  EXPECT_GT(stream.next_layer().writes.calls, std::size_t{0});
   EXPECT_EQ(stream.next_layer().read_calls, 0u);
   EXPECT_EQ(BIO_ctrl_pending(stream.native_write_bio()), std::size_t{0});
 }
