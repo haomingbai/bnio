@@ -8,11 +8,11 @@
 #define BNIO_DETAIL_SOCKET_SENDER_H_
 
 #include <bnio/buffer/holders.h>
-#include <bnio/detail/status_value.h>
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
+#include <cerrno>
 #include <cstddef>
 #include <system_error>
 #include <type_traits>
@@ -45,8 +45,9 @@ struct socket_sender {
       }
       void set_value(std::error_code ec,
                      typename Request::result_type result) noexcept {
-        bnio::detail::set_status_value(std::move(owner->receiver_), ec,
-                                       owner->request_.finish(ec, result));
+        auto value = owner->request_.finish(ec, result);
+        bexec::set_value(std::move(owner->receiver_), std::move(ec),
+                         std::move(value));
       }
       void set_stopped() noexcept {
         owner->request_.cancel();
@@ -92,10 +93,17 @@ struct socket_accept {
       noexcept(scheduler.async_accept(socket, flags))) {
     return scheduler.async_accept(socket, flags);
   }
-  Socket finish(std::error_code ec, int fd) noexcept {
+  Socket finish(std::error_code& ec, int fd) noexcept {
     // Native failures can carry a negative errno. A foreign scheduler may
     // even use zero for its error payload. Neither transfers ownership.
-    return ec ? Socket{} : Socket(fd);
+    Socket accepted;
+    if (!ec) {
+      accepted.assign(fd);
+      if (!accepted.is_open()) {
+        ec = {fd < 0 ? EBADF : errno, std::generic_category()};
+      }
+    }
+    return accepted;
   }
   void cancel() noexcept {}
 };

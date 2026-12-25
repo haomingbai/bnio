@@ -7,7 +7,7 @@
 #ifndef BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_DETAIL_NATIVE_IO_H_
 #define BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_DETAIL_NATIVE_IO_H_
 
-#include <bnio/base/bsd/detail/descriptor.h>
+#include <bnio/base/detail/descriptor.h>
 
 #include <algorithm>
 #include <climits>

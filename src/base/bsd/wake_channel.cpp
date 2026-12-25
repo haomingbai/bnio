@@ -3,8 +3,8 @@
  * @brief BSD pipe-backed wake channel implementation.
  */
 
-#include <bnio/base/bsd/detail/descriptor.h>
 #include <bnio/base/bsd/wake_channel.h>
+#include <bnio/base/detail/descriptor.h>
 #include <fcntl.h>
 #include <unistd.h>
 

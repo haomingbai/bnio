@@ -11,7 +11,6 @@
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/buffer.h>
 #include <bnio/export.h>
-#include <fcntl.h>
 #include <sys/socket.h>
 
 #include <system_error>
@@ -41,14 +40,7 @@ class BNIO_EXPORT stream_socket {
    * Takes ownership of @p fd and sets it non-blocking, so the kqueue backend
    * can skip per-operation fcntl calls.
    */
-  explicit stream_socket(native_handle_type fd) noexcept : fd_(fd) {
-    if (fd_ >= 0) {
-      const int flags = ::fcntl(fd_, F_GETFL, 0);
-      if (flags >= 0 && (flags & O_NONBLOCK) == 0) {
-        (void)::fcntl(fd_, F_SETFL, flags | O_NONBLOCK);
-      }
-    }
-  }
+  explicit stream_socket(native_handle_type fd) noexcept { assign(fd); }
 
   /**
    * Closes the owned descriptor, if any.
@@ -238,14 +230,7 @@ class BNIO_EXPORT datagram_socket {
    * Takes ownership of @p fd and sets it non-blocking, so the kqueue backend
    * can skip per-operation fcntl calls.
    */
-  explicit datagram_socket(native_handle_type fd) noexcept : fd_(fd) {
-    if (fd_ >= 0) {
-      const int flags = ::fcntl(fd_, F_GETFL, 0);
-      if (flags >= 0 && (flags & O_NONBLOCK) == 0) {
-        (void)::fcntl(fd_, F_SETFL, flags | O_NONBLOCK);
-      }
-    }
-  }
+  explicit datagram_socket(native_handle_type fd) noexcept { assign(fd); }
 
   /**
    * Closes the owned descriptor, if any.

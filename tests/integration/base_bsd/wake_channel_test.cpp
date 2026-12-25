@@ -1,5 +1,5 @@
-#include <bnio/base/bsd/detail/descriptor.h>
 #include <bnio/base/bsd/wake_channel.h>
+#include <bnio/base/detail/descriptor.h>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
