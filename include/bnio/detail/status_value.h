@@ -15,8 +15,7 @@ namespace bnio::detail {
 
 /**
  * Delivers the declared value types as rvalues. Copy scalar results out
- * of the operation before the receiver can destroy it. A newly accepted
- * socket is constructed directly in its by-value argument.
+ * of the operation before the receiver can destroy it.
  */
 template <class Receiver, class... Payload>
 void set_status_value(Receiver&& receiver, std::error_code ec,

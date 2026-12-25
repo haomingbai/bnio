@@ -29,7 +29,7 @@ graph TB
     subgraph SYS["System"]
         S1["Linux: liburing / io_uring"]
         S2["BSD: kqueue / kevent"]
-        S3["Linux socket API"]
+        S3["POSIX socket API"]
         S4["OpenSSL"]
     end
 
@@ -56,13 +56,13 @@ are **non-owning references**:
 | Layer | Non-owning Views | RAII Owners |
 |-------|-----------------|-------------|
 | Layer 1 (`base`) | `submission_queue_entry`, `completion_queue_entry`, `event`, `event_list_view` | `ring`, `probe`, `kqueue` |
-| Layer 2 (`async_io`) | `buffer_view`, `descriptor_view`, `stream_socket_view`, `datagram_socket_view` | `linux_native::io_uring_context` |
+| Layer 2 (`async_io`) | `buffer_view`, `descriptor_view`, `stream_socket_view`, `datagram_socket_view` | `linux_native::io_uring_context`, `bsd_native::kqueue_context` |
 | Layer 3 (`io_context`) | `mutable_buffer`, `const_buffer`, `dynamic_string_buffer` | `tcp::socket`, `tcp::acceptor`, `udp::socket`, `ssl::context`, `ssl::tcp::stream`, `io_context` |
 
-**Key invariant:** Layer 2 (`bnio::async_io`) vocabulary types are deliberately
-non-owning views or pure value types. The `linux_native::io_uring_context` is
-the exception — it is the platform-level RAII event-loop owner, one per run-loop
-thread. It lives directly inside an `io_context` native worker.
+Layer 2 provides non-owning views and value types. Each native worker of
+`io_context` owns a layer-2 event loop for its platform. Layer 3 socket
+owners delegate descriptor setup and cleanup to the shared POSIX helpers
+in layer 2.
 
 ## Layer Dependency Graph
 
@@ -80,10 +80,12 @@ graph LR
 
 The primary implementation is Linux with `io_uring`. The library uses a
 **one-thread-one-uring** model: each thread calling `io_context::run()` owns its
-own lazily created `io_uring_context` instance. `concurrency_hint` is advisory
-only; workers register at a head-linked list when `run()` begins. Workers share
-separate CPU and I/O task queues; the worker that passively removes I/O owns
-SQE preparation, submission, and CQ collection for its ring.
+own lazily created `io_uring_context` instance. `concurrency_hint` is advisory.
+Workers share separate CPU and I/O task queues. The worker that dequeues I/O
+owns SQE preparation, submission, and CQ collection for its ring.
+
+On both platforms `begin_wait()` links the worker into the suspend list
+so a publisher can wake it. `end_wait()` removes it when it resumes.
 
 BSD kqueue base wrappers (`base::kqueue`, `base::event`,
 `base::event_list_view`), the passive `kqueue_context`, and high-level

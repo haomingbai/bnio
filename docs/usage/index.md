@@ -630,8 +630,10 @@ test identities; see [`../examples.md`](../examples.md#ssl_dynamic_cert).
 
 The sender model is the same across all operation levels. For example,
 `tcp_acceptor::async_accept(scheduler, flags)` completes with a `tcp_socket`,
-which owns the underlying file descriptor so users do not need to manage raw
-native handles.
+which owns the accepted descriptor on success. An error delivers a closed
+socket. Only a successful scheduler completion transfers the descriptor.
+If the owner cannot enable non-blocking mode, it closes the transferred
+socket and reports the setup error.
 
 ## 3. Buffers, addresses, and context control
 
@@ -708,11 +710,18 @@ operation that was waiting on that descriptor may therefore never complete on
 its own. Do not call `close()` while operations are in flight on kqueue: wait
 for them, or stop the context and wait with `join()`.
 
-`release()` transfers descriptor ownership to the caller and does not cancel
-in-flight operations. `assign()` adopts a descriptor; when the object already
-owns one, it closes the old descriptor first. Neither cancels outstanding
-work. `shutdown(how)` only disables one or both directions of a connected
-stream socket; it neither closes the descriptor nor cancels operations.
+`open()` creates a non-blocking socket with close-on-exec set. Passing a
+valid socket descriptor to an owning constructor or `assign()` transfers
+ownership and leaves `FD_CLOEXEC` unchanged. `assign()` closes a different
+old descriptor first. Even assigning the same descriptor restores
+`O_NONBLOCK`, which also affects duplicates of the same open file
+description. If setup fails, the transferred socket is closed. Check
+`is_open()` before use. A negative descriptor clears the owner.
+
+`release()` transfers descriptor ownership to the caller. Neither `release()`
+nor `assign()` cancels outstanding work. `shutdown(how)` only disables one
+or both directions of a connected stream socket. It leaves the descriptor
+open and does not cancel operations.
 
 TLS is two-layered: `ssl::tcp::stream::async_shutdown()` sends the TLS
 close_notify and leaves the transport open; close the transport afterwards

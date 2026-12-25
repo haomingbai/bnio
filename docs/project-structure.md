@@ -249,6 +249,7 @@ High-level async runtime, stream owners, and buffer types.
   - `kqueue.cpp`, `event.cpp`, `event_list_view.cpp`, `wake_channel.cpp`.
 - `src/async_io/posix/` — POSIX-shared async_io implementations:
   - `address.cpp`, `tcp_endpoint.cpp`, `local_endpoint.cpp`.
+  - `socket.h` — private descriptor setup, adoption and close helpers for socket owners.
 - `src/async_io/linux/` — Linux-specific async_io implementations:
   - `address.cpp`, `dns.cpp`, `socket_address.cpp`, `socket_view.cpp` — Linux-native address, DNS, and socket adapters.
   - `io_uring_context.cpp` — lifecycle and queue init/exit.

@@ -35,8 +35,7 @@ class BNIO_EXPORT socket {
   socket() noexcept = default;
 
   /**
-   * Takes ownership of @p fd and sets it non-blocking, so the kqueue backend
-   * needs no per-operation fcntl.
+   * Adopts @p fd as in assign(). Check is_open() before use.
    */
   explicit socket(native_handle_type fd) noexcept { assign(fd); }
 
@@ -159,7 +158,10 @@ class BNIO_EXPORT socket {
   [[nodiscard]] native_handle_type release() noexcept;
 
   /**
-   * Replaces the owned descriptor, closing the old descriptor if needed.
+   * Adopts a valid socket, closing any different descriptor already owned.
+   * Enables non-blocking mode even on reassignment of the same descriptor.
+   * Leaves FD_CLOEXEC unchanged. On setup failure the transferred socket is
+   * closed and is_open() returns false. A negative @p fd clears the owner.
    */
   void assign(native_handle_type fd) noexcept;
 
