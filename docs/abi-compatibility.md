@@ -10,17 +10,16 @@ targets and are outside the packaged ABI baseline described here.
 ## Policy
 
 **Same-version builds are ABI compatible by default.** Two artifacts built from
-the same bnio source version are ABI compatible when they use the same
-dependency ABI set:
+the same bnio source version are ABI compatible when their dependencies
+meet the following requirements.
 
-- the same bexec version — bexec is header-only, so its code is compiled into
-  every consumer translation unit;
-- the same OpenSSL ABI — `libssl.so.3` / `OPENSSL_3.0.0` and `libssl.so.4` /
-  `OPENSSL_4.0.0` are different ABI units;
-- the same liburing ABI — the library must export `io_uring_enable_rings`
-  (liburing 2.5 and newer; see the dependency table);
-- a compatible C++ runtime and glibc floor, as recorded by the artifact's
-  `readelf --version-info` output.
+- Compile each translation unit with the same header-only bexec version.
+- Match the OpenSSL ABI. `libssl.so.3` and `libssl.so.4` use different
+  symbol versions.
+- Use a liburing runtime exporting the symbol versions required by the
+  particular build.
+- Check the C++ runtime and glibc versions required by the artifact with
+  `readelf --version-info`.
 
 ABI compatibility is therefore primarily a property of the dependency set, not
 of the bnio version number alone. The dependency floors in this document were
@@ -85,9 +84,9 @@ consumers must install bexec from source first.
 |---|---|---|
 | bexec | Exact version pinned by `cmake/bexec.cmake`; any change is an ABI change | Header-only; compiled into every consumer |
 | OpenSSL | Release packages use the OpenSSL 3 ABI: `libssl.so.3`, `OPENSSL_3.0.0` symbols | OpenSSL 4 (`libssl.so.4`) is a separate ABI unit. Build against the oldest OpenSSL ABI you intend to support. Fedora 45 provides OpenSSL 3 compatibility libraries as `openssl3-libs`. |
-| liburing | A build that exports `io_uring_enable_rings` (2.5 or newer; RPMs require `liburing.so.2(LIBURING_2.4)`) | liburing 2.1 and 2.3 declare the header but do not export the symbol. Debian 12's stock liburing 2.3 and the liburing 2.1 shipped by Ubuntu 22.04/openSUSE Leap 15.6 cannot run the library without an upgrade. The current CMake lower bound (`liburing>=2.1`) is weaker than this effective requirement. |
+| liburing | 2.1 or newer for source builds. Inspect `LIBURING_*` requirements for prebuilt packages. | Builds with 2.1–2.3 enable rings through `io_uring_register`. Builds with 2.4 or newer link `io_uring_enable_rings` and require the corresponding export at runtime. Synchronous cancellation uses a liburing helper from 2.3 onward. |
 | glibc / libstdc++ | `GLIBC_2.34`, `GLIBCXX_3.4.21` runtime floor for the reference build | These are floors recorded from the artifact, not guarantees for older runtimes. |
-| Compiler (consumer) | C++20; GCC 12 or newer recommended | GCC 11.5 (the default on EL9, Amazon Linux 2023, and Ubuntu 22.04) cannot compile the pinned bexec headers; use gcc-toolset. openSUSE Leap 15.6's default GCC 7.5 is too old and needs gcc13. clang 18 and newer build the library and examples; one integration test currently requires `-Wno-c++11-narrowing`. |
+| Compiler (consumer) | C++20; GCC 12 or newer recommended | GCC 11.5 (the default on EL9, Amazon Linux 2023, and Ubuntu 22.04) cannot compile the pinned bexec headers; use gcc-toolset. openSUSE Leap 15.6's default GCC 7.5 is too old and needs gcc13. Clang 18 and newer build the library and examples. |
 | libc | glibc only | Alpine/musl is not covered by the DEB/RPM artifacts; build from source with the musl toolchain. |
 
 ## Inspecting a build
@@ -150,9 +149,9 @@ and TCP loopback consumers on every supported target.
 
 Known limits, all dependency-driven rather than bnio-version-specific:
 
-- Debian 12 (stock liburing 2.3), openSUSE Leap 15.6, and Ubuntu 22.04 (liburing
-  2.1) lack the required `io_uring_enable_rings` export. The library cannot load
-  there without upgrading liburing.
+- Debian 12 (stock liburing 2.3), openSUSE Leap 15.6 and Ubuntu 22.04
+  (liburing 2.1) lack `io_uring_enable_rings`. Rebuild against the installed
+  liburing or upgrade it when a prebuilt package requires `LIBURING_2.4`.
 - EL9 and Amazon Linux 2023 satisfy the glibc floor and can run the library, but
   their default GCC 11.5 cannot compile the pinned bexec headers; use
   gcc-toolset-14 or newer for consumers. openSUSE Leap 15.6 also needs gcc13.
