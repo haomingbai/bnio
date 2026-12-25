@@ -473,8 +473,8 @@ class BNIO_EXPORT kqueue_context {
   [[nodiscard]] int append_node(kqueue_registration_state& node) noexcept;
   kqueue_registration_state* unlink_node(
       kqueue_registration_state& node) noexcept;
-  /** Tears down an operation whose arming failed: unlinks its nodes without
-   *  rearming, removes it from inflight, and completes it with `result`. */
+  /** Completes a failed promotion with `result` and iteratively restores
+   *  both filter heads, including any further promotion failures. */
   void fail_operation(kqueue_io_operation_base& operation, int result) noexcept;
 
   /** Run-loop lifecycle and run flags. */

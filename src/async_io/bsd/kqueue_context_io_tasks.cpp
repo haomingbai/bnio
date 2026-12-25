@@ -10,12 +10,21 @@
 
 #include <cassert>
 #include <cerrno>
+#include <utility>
 
 #include "../io_batch.h"
 #include "kqueue_context_internal.h"
 
 namespace bnio::async_io::bsd_native {
 namespace {
+
+void disarm_filter(bnio::base::kqueue& queue,
+                   const kqueue_registration_state& node) noexcept {
+  if (!node.armed) return;
+  bnio::base::event deletion(node.ident, node.filter, EV_DELETE, 0, 0,
+                             node.operation);
+  (void)queue.control(&deletion, 1, nullptr, 0, nullptr);
+}
 
 // MPSC publication is LIFO; restore producer order before registering events.
 [[nodiscard]] kqueue_io_operation_base* reverse_io_tasks(
@@ -224,18 +233,9 @@ int kqueue_context::register_operation(
 
 void kqueue_context::arm_queue_head(
     kqueue_registration_state* candidate) noexcept {
-  while (candidate != nullptr) {
-    const int result = arm_registration(*candidate);
-    if (result >= 0) {
-      return;
-    }
-    // Arming failed: capture the successor, then tear the operation down
-    // without re-arming. An operation contributes at most one node per
-    // (ident, filter) queue, so the successor survives as the new queue head.
-    kqueue_registration_state* after = candidate->wait_next;
-    fail_operation(*candidate->operation, result);
-    candidate = after;
-  }
+  if (!candidate) return;
+  const int result = arm_registration(*candidate);
+  if (result < 0) fail_operation(*candidate->operation, result);
 }
 
 void kqueue_context::unregister_operation(
@@ -246,11 +246,7 @@ void kqueue_context::unregister_operation(
       continue;  // already reset
     }
     const bool was_armed = node.armed;
-    if (was_armed) {
-      bnio::base::event deletion(node.ident, node.filter, EV_DELETE, 0, 0,
-                                 &operation);
-      (void)queue_.control(&deletion, 1, nullptr, 0, nullptr);
-    }
+    disarm_filter(queue_, node);
     kqueue_registration_state* new_head = unlink_node(node);
     node = kqueue_registration_state{};
     // If the removed node was the armed head, arm its successor.
@@ -263,26 +259,38 @@ void kqueue_context::unregister_operation(
 
 void kqueue_context::fail_operation(kqueue_io_operation_base& operation,
                                     int result) noexcept {
-  // Detach all nodes without re-arming: each failure completes exactly one
-  // operation, so this cannot recurse.
-  for (std::uint8_t index = 0; index < operation.registration_count; ++index) {
-    kqueue_registration_state& node = operation.registrations[index];
-    if (node.operation == nullptr) {
-      continue;
+  // All affected queues belong to this descriptor. A failed dual poll
+  // may own the other filter too, or be next in both queues. Advance
+  // both heads before attempting either registration again.
+  kqueue_registration_state* heads[2]{};
+  auto* failed = &operation;
+  do {
+    for (std::uint8_t index = 0; index < failed->registration_count; ++index) {
+      auto& node = failed->registrations[index];
+      if (!node.wait_prev) {
+        heads[node.filter == EVFILT_WRITE] = node.wait_next;
+        disarm_filter(queue_, node);
+      }
+      (void)unlink_node(node);
+      node = {};
     }
-    if (node.armed) {
-      bnio::base::event deletion(node.ident, node.filter, EV_DELETE, 0, 0,
-                                 &operation);
-      (void)queue_.control(&deletion, 1, nullptr, 0, nullptr);
+    failed->registration_count = 0;
+    remove_inflight(*failed);
+    failed->result = result;
+    failed->complete_submit_error(result);
+    local_state_.push_cpu(*failed);
+
+    failed = nullptr;
+    for (auto& head : heads) {
+      if (!head) continue;
+      auto* next = std::exchange(head, nullptr);
+      result = arm_registration(*next);
+      if (result < 0) {
+        failed = next->operation;
+        break;
+      }
     }
-    (void)unlink_node(node);
-    node = kqueue_registration_state{};
-  }
-  operation.registration_count = 0;
-  remove_inflight(operation);
-  operation.result = result;
-  operation.complete_submit_error(result);
-  local_state_.push_cpu(operation);
+  } while (failed);
 }
 
 void kqueue_context::add_inflight(
@@ -330,14 +338,7 @@ void kqueue_context::abort_inflight_io() noexcept {
 
     for (std::uint8_t index = 0; index < op->registration_count; ++index) {
       kqueue_registration_state& node = op->registrations[index];
-      if (node.operation == nullptr) {
-        continue;
-      }
-      if (node.armed) {
-        bnio::base::event deletion(node.ident, node.filter, EV_DELETE, 0, 0,
-                                   op);
-        (void)queue_.control(&deletion, 1, nullptr, 0, nullptr);
-      }
+      disarm_filter(queue_, node);
       node = kqueue_registration_state{};
     }
     op->registration_count = 0;
