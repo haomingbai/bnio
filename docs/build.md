@@ -33,6 +33,12 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+The cross-platform workflow runs ordinary tests first, then repeats each
+stress test 20 times or until it fails. On failure, GitHub annotations
+identify the failed cases and link to the first GoogleTest assertion when
+available. For full output, see the failed step or rerun the case locally
+with `ctest --test-dir build -R '<case name>' --output-on-failure`.
+
 ## Build options
 
 | Option                         | Default      | Description                                  |
