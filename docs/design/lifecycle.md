@@ -372,12 +372,16 @@ the active read, write or completion post. The step starts the operation
 returned by emplacement directly. Handshake retry has a single child type
 and uses `manual_lifetime`. Both paths store the child in the operation.
 
-A handshake has at most one outstanding child. A single atomic slot holds
-the driver state or its next action. A child publishes its action with an
-exchange. If the driver was idle, that child takes over. Otherwise the
-active driver picks up the action after the current `start()` returns.
-Synchronous retries therefore run iteratively. A driver releases ownership
-only if the slot still says running. A failed compare-exchange acquires
+Handshake and shutdown each have at most one outstanding child. The
+shared driver stores its state or next action in one atomic slot. A child
+publishes its action with an exchange. If the driver was idle, that child
+takes over. Otherwise the active driver picks up the action after the
+current `start()` returns. This bounds the stack even when an inline
+transport accepts one byte per write. A short write advances the BIO
+and queues the next flush. A hard SSL error stays staged until its alert
+has drained, unless a transport failure takes precedence.
+
+The driver releases ownership only if the slot still says running. A failed compare-exchange acquires
 the published action and a successful release is the driver's final
 access to the operation. The terminal post can invoke a receiver that
 immediately destroys the operation, including on another thread.
