@@ -49,10 +49,8 @@ TEST(IoContextPollTest, poll_observes_pipe_readiness) {
   EXPECT_EQ(::close(descriptors[1]), 0);
 }
 
-// An invalid descriptor never reaches a kqueue wait: registration fails with
-// EV_RECEIPT -> EBADF, which routes through complete_submit_error into the
-// value_with_ec branch. ec carries EBADF; the mask must be 0, not
-// static_cast<unsigned>(-EBADF).
+// A bad descriptor is an error, never a signed errno reinterpreted as
+// a ready mask. Both backends must preserve EBADF.
 TEST(IoContextPollTest, poll_error_reports_zero_mask) {
   bnio::io_context context;
   if (!context_available(context)) {
@@ -71,7 +69,7 @@ TEST(IoContextPollTest, poll_error_reports_zero_mask) {
   context.run();
 
   EXPECT_EQ(state->signal, signal_kind::error);
-  EXPECT_NE(state->error, std::error_code{});
+  EXPECT_EQ(state->error, std::errc::bad_file_descriptor);
   EXPECT_EQ(state->poll_events, 0u);
 }
 

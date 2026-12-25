@@ -1,6 +1,7 @@
 #include <bnio/async_io/bsd/kqueue_helper.h>
 #include <gtest/gtest.h>
 
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 
@@ -51,6 +52,24 @@ TEST(KqueueHelperTest, poll_can_prepare_both_filters_and_udata) {
   helper.set_udata(&value);
   EXPECT_EQ(helper.event(0).udata(), &value);
   EXPECT_EQ(helper.event(1).udata(), &value);
+}
+
+TEST(KqueueHelperTest, negative_descriptors_never_become_unsigned_idents) {
+  kqueue_helper helper;
+  helper.prep_read(-1);
+  EXPECT_EQ(helper.error(), -EBADF);
+  EXPECT_EQ(helper.event_count(), 0u);
+  helper.prep_write(-2);
+  EXPECT_EQ(helper.error(), -EBADF);
+  EXPECT_EQ(helper.event_count(), 0u);
+  helper.prep_poll_add(-1, POLLIN | POLLOUT);
+  EXPECT_EQ(helper.error(), -EBADF);
+  EXPECT_EQ(helper.event_count(), 0u);
+
+  helper.prep_read(0);
+  EXPECT_EQ(helper.error(), 0);
+  ASSERT_EQ(helper.event_count(), 1u);
+  EXPECT_EQ(helper.event().ident(), 0u);
 }
 
 TEST(KqueueHelperTest, poll_rejects_an_empty_readiness_mask) {
