@@ -58,6 +58,7 @@ struct startup_failure {
   bool injected = false;
   int filter = EVFILT_READ;
   std::uintptr_t ident = 0;
+  startup_failure* next = nullptr;
 };
 
 thread_local bnio::io_context* fail_wait = nullptr;
@@ -100,7 +101,7 @@ extern "C" int __wrap_kevent(int fd, const struct kevent* changes, int count,
       changes->filter == fault->filter && (changes->flags & EV_ADD) &&
       --fault->registration == 0) {
     fault->ident = changes->ident;
-    std::exchange(fault, nullptr)->injected = true;
+    std::exchange(fault, fault->next)->injected = true;
     errno = ENOMEM;
     return -1;
   }
@@ -117,7 +118,7 @@ extern "C" int __wrap_kevent(int fd, const struct kevent* changes, int count,
 
 namespace {
 
-TEST(KqueueStartupTest, failed_write_promotion_preserves_next_reader) {
+void check_failed_promotion(bool consecutive) {
   struct failed_poll {
     bnio::detail::native_task_queue_state& tasks;
     int peer;
@@ -144,28 +145,42 @@ TEST(KqueueStartupTest, failed_write_promotion_preserves_next_reader) {
   ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, pair), 0);
   const bnio::async_io::descriptor_view fd(pair[0]);
   poll_receiver writer, reader;
-  int calls = 0;
+  int calls = 0, next_calls = 0;
   auto first = worker.async_poll(fd, POLLOUT).connect(writer);
   auto both = worker.async_poll(fd, POLLIN | POLLOUT)
                   .connect(failed_poll{tasks, pair[1], calls});
+  auto next = worker.async_poll(fd, POLLIN | POLLOUT)
+                  .connect(failed_poll{tasks, pair[1], next_calls});
   auto last = worker.async_poll(fd, POLLIN).connect(reader);
   first.start();
   both.start();
+  if (consecutive) next.start();
   last.start();
   // Only the first writer is ready. The dual poll owns the read filter
   // when its queued write filter is promoted and fails to register.
-  startup_failure failure{2};
-  failure.filter = EVFILT_WRITE;
+  startup_failure failure{2}, second{1};
+  failure.filter = second.filter = EVFILT_WRITE;
+  if (consecutive) failure.next = &second;
   fault = &failure;
   worker.run();
   fault = nullptr;
   EXPECT_TRUE(failure.injected);
+  EXPECT_EQ(second.injected, consecutive);
   EXPECT_EQ(calls, 1);
+  EXPECT_EQ(next_calls, consecutive ? 1 : 0);
   EXPECT_EQ(writer.state->poll_events, static_cast<unsigned>(POLLOUT));
   EXPECT_EQ(reader.state->poll_events, static_cast<unsigned>(POLLIN));
   EXPECT_FALSE(reader.state->error);
   EXPECT_EQ(::close(pair[0]), 0);
   EXPECT_EQ(::close(pair[1]), 0);
+}
+
+TEST(KqueueStartupTest, failed_write_promotion_preserves_next_reader) {
+  check_failed_promotion(false);
+}
+
+TEST(KqueueStartupTest, repeated_failures_advance_both_poll_queues) {
+  check_failed_promotion(true);
 }
 
 #if defined(LIBKQUEUE)
