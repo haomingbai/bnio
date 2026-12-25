@@ -9,14 +9,9 @@
 #include <utility>
 #include <vector>
 
-namespace {
+#include "../../support/io_context/io_context_runtime_test_support.h"
 
-enum class signal_kind {
-  none,
-  value,
-  error,
-  stopped,
-};
+namespace {
 
 struct resolve_state {
   unsigned calls = 0;
@@ -56,10 +51,6 @@ struct resolve_receiver {
   }
 };
 
-[[nodiscard]] bool context_available(const bnio::io_context& context) {
-  return context.is_open();
-}
-
 struct cancelable_receiver : resolve_receiver {
   std::stop_token token;
   auto get_env() const noexcept { return *this; }
@@ -76,6 +67,9 @@ struct cancelable_receiver : resolve_receiver {
 
 void check_queued_cancellation(bool run_worker) {
   bnio::io_context ctx;
+  if (run_worker && !context_available(ctx)) {
+    GTEST_SKIP() << "native I/O context is unavailable";
+  }
   std::stop_source source;
   resolve_state result;
   std::array<bnio::ip::endpoint, 4> endpoints;

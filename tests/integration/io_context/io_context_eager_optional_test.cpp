@@ -617,7 +617,7 @@ void file_write_read() {
     bnio::io_context context(eager_options<Eager>());
     if (!context_available(context)) {
       EXPECT_EQ(::close(fd), 0);
-      return;
+      GTEST_SKIP() << "native I/O context is unavailable";
     }
     auto scheduler = context.get_post_scheduler();
 
@@ -652,7 +652,7 @@ void file_write_read() {
     bnio::io_context context(eager_options<Eager>());
     if (!context_available(context)) {
       EXPECT_EQ(::close(fd), 0);
-      return;
+      GTEST_SKIP() << "native I/O context is unavailable";
     }
     auto scheduler = context.get_post_scheduler();
     std::array<char, 16> bytes{};

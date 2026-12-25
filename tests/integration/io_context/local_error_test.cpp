@@ -111,9 +111,6 @@ TEST(LocalErrorTest, unrepresentable_destination_never_uses_connected_peer) {
     SCOPED_TRACE(eager);
     bnio::io_context context(
         bnio::io_context_options{.enable_immediate_io = eager});
-    if (!context_available(context)) {
-      GTEST_SKIP() << "native I/O context is unavailable";
-    }
     int pair[2];
     ASSERT_EQ(::socketpair(AF_UNIX, SOCK_DGRAM, 0, pair), 0);
     datagram_socket sender(pair[0]);
@@ -126,7 +123,7 @@ TEST(LocalErrorTest, unrepresentable_destination_never_uses_connected_peer) {
                              endpoint("invalid\0path"sv)),
         std::move(receiver));
     bexec::start(op);
-    context.run();
+    run_or_drain_validation(context);
     EXPECT_EQ(state->signal, signal_kind::error);
     EXPECT_EQ(state->error, std::errc::invalid_argument);
     char byte;
@@ -139,9 +136,6 @@ TEST(LocalErrorTest, unrepresentable_destination_never_uses_connected_peer) {
 
 TEST(LocalErrorTest, async_connect_rejects_unspecified_destination_before_fd) {
   bnio::io_context context;
-  if (!context_available(context)) {
-    GTEST_SKIP() << "native I/O context is unavailable";
-  }
   stream_socket closed;
   void_receiver receiver;
   receiver.context = &context;
@@ -150,7 +144,7 @@ TEST(LocalErrorTest, async_connect_rejects_unspecified_destination_before_fd) {
       closed.async_connect(context.get_post_scheduler(), endpoint{}),
       std::move(receiver));
   bexec::start(op);
-  context.run();
+  run_or_drain_validation(context);
   EXPECT_EQ(state->signal, signal_kind::error);
   EXPECT_EQ(state->error, std::errc::invalid_argument);
 }

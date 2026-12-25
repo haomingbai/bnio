@@ -27,6 +27,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "../ring_error.h"
+
 namespace bnio_async_io_io_uring_test {
 
 using bnio::async_io::buffer_view;
@@ -310,9 +312,7 @@ struct concurrent_batch_receiver {
   }
 };
 
-inline bool is_unsupported_ring_error(int result) {
-  return result == -ENOSYS || result == -EPERM || result == -EACCES;
-}
+using bnio_test::is_unsupported_ring_error;
 
 // Not thread-safe: callers only use this before publishing the state.
 inline void reset_task_queue_state(

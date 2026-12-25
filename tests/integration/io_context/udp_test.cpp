@@ -281,9 +281,6 @@ TEST(UdpTest, invalid_destination_does_not_send_to_connected_peer) {
     SCOPED_TRACE(eager);
     bnio::io_context context(
         bnio::io_context_options{.enable_immediate_io = eager});
-    if (!context_available(context)) {
-      GTEST_SKIP() << "native I/O context is unavailable";
-    }
     bnio::udp::socket peer;
     bnio::udp::socket sender;
     ASSERT_FALSE(peer.open(bnio::ip::udp::v4()));
@@ -300,7 +297,7 @@ TEST(UdpTest, invalid_destination_does_not_send_to_connected_peer) {
                              std::string_view("x"), bnio::ip::endpoint{}),
         std::move(receiver));
     bexec::start(op);
-    context.run();
+    run_or_drain_validation(context);
     EXPECT_EQ(state->signal, signal_kind::error);
     EXPECT_EQ(state->error, std::errc::invalid_argument);
     char byte;

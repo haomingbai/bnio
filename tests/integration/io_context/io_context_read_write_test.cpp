@@ -599,7 +599,7 @@ TEST(IoContextReadWriteTest, socketpair_70kb_write_all) {
   while (sent < payload_size || received_size < payload_size) {
     bnio::io_context context;
     if (!context_available(context)) {
-      return;
+      GTEST_SKIP() << "native I/O context is unavailable";
     }
     auto scheduler = context.get_post_scheduler();
     unsigned completions = 0;

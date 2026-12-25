@@ -5,13 +5,7 @@
 #include <cerrno>
 #include <utility>
 
-namespace {
-
-bool is_unsupported_ring_error(int result) {
-  return result == -ENOSYS || result == -EPERM || result == -EACCES;
-}
-
-}  // namespace
+#include "../../support/ring_error.h"
 
 TEST(ProbeTest, behavior) {
   bnio::base::probe empty_probe;
@@ -31,7 +25,7 @@ TEST(ProbeTest, behavior) {
   bnio::base::ring ring;
   const int init_result = ring.queue_init(8);
   if (init_result < 0) {
-    ASSERT_TRUE(is_unsupported_ring_error(init_result));
+    ASSERT_TRUE(bnio_test::is_unsupported_ring_error(init_result));
     GTEST_SKIP() << "io_uring is unavailable";
   }
 

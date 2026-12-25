@@ -11,13 +11,13 @@
 #include <thread>
 #include <utility>
 
+#include "../../support/ring_error.h"
+
 namespace {
 
 constexpr std::uint64_t k_user_data = 0x62757070ULL;
 
-bool is_unsupported_ring_error(int result) {
-  return result == -ENOSYS || result == -EPERM || result == -EACCES;
-}
+using bnio_test::is_unsupported_ring_error;
 
 TEST(RingTest, move_closed_ring) {
   bnio::base::ring first;
