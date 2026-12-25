@@ -559,14 +559,17 @@ OpenSSL error was recorded"). Real OpenSSL error codes are non-negative —
 collide with a genuine error code, and a different category makes the
 value unequal to every `std::errc` code.
 
-Clearing the queue introduces no concurrency hazard. The queue is
-thread-local and reflects only the calling thread's own OpenSSL activity,
-so cross-thread observations are impossible by construction; and each
-clear/read pair brackets exactly one OpenSSL call, which the state machine
-executes synchronously on one worker between suspensions. A suspension
-point (WANT_READ/WANT_WRITE) releases no unreported queue entries: those
-calls enqueue nothing, and an earlier failure's entries were already read
-and cleared at that failure's attribution site.
+A worker clears the queue, makes the OpenSSL call and reads any failure
+on the same thread before it suspends. A continuation can run on another
+worker, whose queue belongs to that worker. The operation carries the
+captured error code across that boundary. In particular, an invalid stream
+must leave the calling thread's existing queue intact.
+
+`SslErrorQueueHygieneTest` checks the same invalid handshake on two fresh
+workers, one with a seeded queue and one with an empty queue. It creates
+both SSL contexts before starting the workers to isolate process-wide
+initialization. Each worker owns a separate stream and I/O context and
+waits for both completions before stopping its context.
 
 ### Operation Flow Through Layers
 
