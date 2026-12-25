@@ -17,6 +17,12 @@ An empty transfer succeeds with zero bytes unless the token already requested
 stop. A zero-byte read ends at EOF. A zero-byte write with bytes remaining
 reports `broken_pipe`. An error returns the count transferred so far.
 
+The same socket flags apply to every step. A stream read-all requires
+each successful step to consume the bytes it stores. Peeking can read the
+same prefix twice and discarding can report bytes the buffer never received.
+Use a single receive for `MSG_PEEK`. `MSG_TRUNC` is also outside the
+stream read-all contract. Datagram receives never enter this loop.
+
 ## Admission and delivery
 
 The [shared sender](../../../include/bnio/detail/posix/io_context/native_io_sender.h)

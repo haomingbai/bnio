@@ -435,7 +435,7 @@ failure.
 
 Read and write names are intentionally precise:
 
-`async_read()` is read-all for TCP streams and file descriptors. It repeats
+`async_read()` is read-all for TCP and local streams and file descriptors. It repeats
 bounded native reads until the supplied buffer is full or EOF is observed. EOF
 (a native read returning 0) completes successfully with `ec={}` and the number
 of bytes read so far; a size of `0` means EOF arrived before any data. A
@@ -445,6 +445,14 @@ first-step error propagates its `ec` directly.
 with the byte count of one bounded native read, which may be fewer than the
 buffer size, including `0` for EOF on plain descriptors or TCP sockets. Use it
 when the caller wants manual framing or single-read behavior.
+
+For a TCP or local stream, use only flags that consume each reported byte
+and copy it to the supplied buffer with `async_read()`. In particular,
+`MSG_PEEK` can repeat the same prefix after a short read and `MSG_TRUNC`
+can discard data. Both are outside the read-all contract. Use
+`async_read_some(scheduler, buffer, MSG_PEEK)` to inspect one prefix
+without consuming it. A single socket receive follows the platform's
+flag semantics. TLS stream operations ignore the socket flags parameter.
 
 `async_write()` is write-all for TCP streams, TLS streams, and file
 descriptors. It repeats bounded native writes until the entire buffer is
@@ -476,7 +484,9 @@ UDP operations always transfer exactly one datagram. `async_send_to()` and
 write-all retries. Call `udp::socket::connect(endpoint)` to set a default peer,
 then use `async_send()` and `async_receive()`. The endpoint passed to
 `async_receive_from()` is output storage and must remain alive until the sender
-completes.
+completes. On platforms where `MSG_TRUNC` returns the full datagram length,
+the reported count can exceed the buffer capacity. Only the bytes that fit
+are available to the caller.
 
 Use `udp::make_resolve_query(host, service, protocol)` to create a
 `dns_query` with the UDP transport and address-family filters already set, then

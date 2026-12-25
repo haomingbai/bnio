@@ -114,8 +114,9 @@ class BNIO_EXPORT socket {
   [[nodiscard]] const socket& lowest_layer() const noexcept { return *this; }
 
   /**
-   * Read-all sender: repeats until the buffer is full; completes short only
-   * on EOF/error.
+   * Reads until the buffer is full, EOF or an error.
+   * @pre Flags must consume and store the reported bytes. Use
+   * async_read_some() for MSG_PEEK. MSG_TRUNC is unsupported here.
    */
   template <class Scheduler, class Buffer>
   [[nodiscard]] auto async_read(Scheduler scheduler, Buffer&& buffer,
