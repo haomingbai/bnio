@@ -18,6 +18,28 @@
 
 namespace {
 
+TEST(IoContextSchedulerTest, runtime_check_matches_worker_startup) {
+  bnio::io_context context;
+  ASSERT_TRUE(context.is_open());
+  const bool available = context_available(context);
+  void_receiver receiver;
+  receiver.context = &context;
+  auto state = receiver.state;
+  auto op = bexec::connect(context.get_post_scheduler().schedule(),
+                           std::move(receiver));
+  bexec::start(op);
+  const auto error = context.run();
+  EXPECT_EQ(available, !error) << error.message();
+  if (error) {
+    // A failed open leaves the queued operation for a retry or stop.
+    EXPECT_EQ(state->signal, signal_kind::none);
+    context.stop();
+    EXPECT_EQ(state->error, std::errc::operation_canceled);
+  } else {
+    EXPECT_EQ(state->signal, signal_kind::value);
+  }
+}
+
 struct scheduled_result {
   bnio::io_context& caller;
   int& deliveries;
