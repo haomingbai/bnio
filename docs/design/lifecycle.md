@@ -331,13 +331,13 @@ Composite senders such as write-all operations own additional nested state:
 - Each loop iteration constructs one child `async_write_some*` operation for the
   current buffer slice.
 
-The parent operation must outlive all of these nested objects. This is why the
-write-all operation stores the state beside the `repeat_until` operation rather
-than on the stack inside `start()`.
+The parent operation stores the state beside the `repeat_until` operation.
+The state outlives every child, including children started after `start()`
+returns.
 
 ```mermaid
 graph TB
-    UserOp["write_all_operation"] --> State["write_all_state<br/>buffer + transferred + done"]
+    UserOp["transfer_operation"] --> State["transfer_state<br/>buffer + transferred + done"]
     UserOp --> Repeat["bexec::repeat_until operation"]
     Repeat --> Child["current async_write_some operation"]
     Child --> Ctx["io_context / io_uring"]

@@ -297,7 +297,7 @@ operation; the abort machinery itself is untouched.
   `value(operation_canceled)` now mark the stopped channel, so the same
   `execute()` arbitration delivers `set_stopped()` — at that point the
   token necessarily wins. Write-all does this inline
-  (`detail/posix/io_context/write_all.h:247`).
+  (`detail/posix/io_context/transfer_all.h`).
 - **Schedule observes once, in order.** The schedule sender's completion
   arbitrates token → `context_->is_stopped()` → `set_value({})` at its
   single observation point (`detail/posix/io_context/class.h:176`), so
@@ -311,21 +311,11 @@ operation; the abort machinery itself is untouched.
   maps stopped → `set_stopped()` and canceled →
   `set_value(operation_canceled)`. Timer aborts do not re-check the token:
   the kind is fixed when staged by the stop requester.
-- **Composite layers simplified.** Under the new contract a `set_stopped()`
-  arriving at a composed receiver can only originate from a token, so
-  write-all's repeat receiver forwards it unconditionally
-  (`detail/posix/io_context/write_all.h:216`) and the old
-  token-vs-context double branch and `complete_canceled` are gone; the SSL
-  read/write handlers do the same
-  (`detail/ssl/async_operations/read_write/operation.h:58`,
-  `step.h:97`). The SSL state machine's post receiver was also fixed to
-  override a stale staged completion with `complete_stopped()` before
-  delivering the terminal call
-  (`detail/ssl/async_operations/state_machine.h:131`) — otherwise a token
-  stop delivered by the schedule could be swallowed by an older pending
-  value; the `set_value(ec)` overwrite for context-stop
-  `value(operation_canceled)` delivery is retained
-  (`detail/ssl/async_operations/state_machine.h:118`).
+- **Composite operations.** The [transfer loop](../../../include/bnio/detail/posix/io_context/transfer_all.h)
+  and TLS read/write handlers forward a child's `set_stopped()` directly.
+  During a TLS handshake or shutdown, the final post's `set_stopped()`
+  takes precedence over the staged result. A post reporting a status
+  through `set_value` leaves the staged result intact.
 - **DNS resolution.** Both backends use the same
   [POSIX operation](../../../include/bnio/detail/posix/io_context/resolve.h).
   It remembers cancellation at `start()`. If that check passed, the worker or
@@ -357,7 +347,7 @@ implementation:
 | `detail/posix/io_context/options.h` | `io_context_options` and the selected native context options. |
 | `detail/posix/io_context/{timer_types,steady_timer}.h` | Timer slots, queues, state, and public `steady_timer`. |
 | `detail/posix/io_context/native_io.h` | Shared scheduler/context forwarding functions; selects backend request factories. |
-| `detail/posix/io_context/{timer_wait,write_all}.h` | Shared timer wait and composed full-write sender templates. |
+| `detail/posix/io_context/{timer_wait,transfer_all}.h` | Shared timer wait and whole-buffer transfer senders. |
 | `detail/posix/io_context/native_io_sender.h` | Shared admission, queue routing and terminal delivery. |
 | `detail/{linux,bsd}/io_context_native_io/` | High-level adapters to native request objects. |
 | `src/posix/io_context{,_queue,_timer,_timer_state}.cpp` | Shared lifecycle, queue, timer, and timer-state implementations. |
@@ -432,7 +422,9 @@ Read-all and write-all use the same loop. The operation owns the transfer
 state and a directly initialized `repeat_until` operation. Each iteration
 creates a child for the next buffer slice. A `then` step updates the state
 and returns only the status. The final receiver takes the byte count from
-the state, preserving partial progress on failure. A zero-byte success
+the state. A step reporting both progress and an error contributes its
+bytes before delivery. An out-of-range count reports `protocol_error`
+and leaves the previous total intact. A zero-byte success
 ends a read at EOF and reports a broken pipe for a nonempty write.
 
 The write path follows this sequence.
@@ -459,7 +451,7 @@ The state contains:
 | Field | Purpose |
 |-------|---------|
 | scheduler/context pointer | Creates each next child sender against the same provider. |
-| sink handle | `stream_socket_view`, `descriptor_view`, or `random_access_file`. |
+| sink handle | IP or local stream socket view, `descriptor_view`, or `random_access_file`. |
 | buffer | Original non-owning `const_buffer`; caller storage must outlive the composed operation. |
 | flags or offset | Socket flags, or the `random_access_file` starting offset (streaming descriptor state tracks no offset). |
 | transferred | Number of bytes successfully written so far. |

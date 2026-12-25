@@ -4,8 +4,10 @@
 
 `async_read_some` and `async_write_some` issue a single request.
 `async_read` and `async_write` compose these steps with `bexec::repeat_until`.
-The operation owns the transfer state and active child. The caller owns the
-buffer and descriptor.
+The [shared operation](../../../include/bnio/detail/posix/io_context/transfer_all.h)
+owns the state and active child. The caller owns the buffer and descriptor.
+The buffer type selects the direction. The handle and factory select the
+request, including socket flags or the starting file offset.
 
 Each step requests the remaining bytes. A full step finishes the transfer.
 A positive short step advances the buffer and, for positioned files, the

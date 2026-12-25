@@ -400,32 +400,12 @@ The split point is the `detail` factory functions
 them, overload resolution on distinct view types carries the family; below
 them, models need only a descriptor.
 
-Before the split, Linux socket models stored a view
-(`include/bnio/async_io/linux/detail/socket_request.h`)
-solely to extract `native_handle()`. Changing those members to a plain
-`int descriptor` lets one model body serve both families, with factories
-overloading on view type:
-
-```cpp
-// include/bnio/detail/linux/io_context_native_io/factories.h (after split)
-auto make_stream_write_request(async_io::stream_socket_view socket,
-                               const_buffer buffer, int flags,
-                               bool use_zc);          // TCP path only
-auto make_local_stream_write_request(async_io::local::stream_socket_view socket,
-                                     const_buffer buffer, int flags);
-                                                     // plain send model, never ZC
-```
-
-`posix/io_context/native_io.h` adds the local overloads (each a two-line
-forward to `make_io_sender<Kind>` with the local model, mirroring
-`native_io.h:37-115`), and `io_context::basic_scheduler` gains matching
-pass-throughs.
-
-The `io_context` write path (in `detail/posix/io_context/class.h` /
-`write_all.h`) calls the TCP factory for `stream_socket_view` arguments and
-the local factory for `local::stream_socket_view` arguments — overload
-resolution, no runtime branch. **This is the fix for the §1.3 incident: the
-SEND_ZC probe result can only be consulted from the TCP-stream factory.**
+The shared [transfer loop](../../../include/bnio/detail/posix/io_context/transfer_all.h)
+selects a request factory at compile time. IP and local stream views use
+separate overloads in `native_io.h`. The selected factory passes the
+descriptor, buffer and flags to the backend. Both families can share
+the same native read or write request. Endpoint-dependent operations
+still use their family's address type.
 
 ### 4.2 Linux / BSD symmetry
 
@@ -527,11 +507,11 @@ proposal; they are listed to show the split is what unblocks them.
   unchanged from the kernel: `ECONNREFUSED` (connect to a bound-but-not-
   listening or stale path), `EADDRINUSE` (bind over an existing socket
   file), `EAFNOSUPPORT`, `EPIPE` (peer closed on send), `ENOTCONN`.
-  - Sole exception: write-all reports `EPIPE` for a stream send that fails
-    with `ENOTCONN` after some bytes were already transferred — the
-    XNU/FreeBSD `uipc_send` peer-close race, where `SS_ISCONNECTED` is
-    checked before `SS_CANTSENDMORE`. At zero progress `ENOTCONN` still
-    passes through unchanged.
+  - A local stream write-all that has already transferred bytes reports
+    `EPIPE` on peer loss. The next send can return `ENOTCONN` on XNU or
+    FreeBSD. A readiness event can instead carry `ECONNRESET` through
+    `SO_ERROR`. At zero progress both errors pass through unchanged.
+    This rule affects neither reads nor single-attempt writes.
 - **Endpoint decode failures** reuse the established pattern:
   `make_local_endpoint` returns `nullopt`, and receive-from-style
   completions report `std::errc::address_family_not_supported` with the

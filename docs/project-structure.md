@@ -133,11 +133,10 @@ High-level async runtime, stream owners, and buffer types.
 - `detail/posix/io_context/native_io.h` — shared context/scheduler forwarding
   functions; selects backend request factories after the complete class
   definition.
-- `detail/posix/io_context/timer_wait.h`, `read_all.h`, and `write_all.h` —
-  shared timer wait and composed full-read/full-write sender templates; the
-  read/write-all operation states are split by access kind into
-  `stream_file_read_all.h`, `stream_file_write_all.h`, `random_access_read_all.h`,
-  and `random_access_write_all.h`.
+- `detail/posix/io_context/timer_wait.h` implements timer waits.
+- `detail/posix/io_context/transfer_all.h` owns whole-buffer progress and
+  composes one-step operations for IP and local sockets, streaming
+  descriptors and positioned files.
 - `detail/posix/io_context/stream_file_io.h` and `random_access_file_io.h` —
   context/scheduler file I/O forwarding definitions, split by access kind.
 - `detail/posix/io_context/native_io_sender.h` — shared stop checks, queue

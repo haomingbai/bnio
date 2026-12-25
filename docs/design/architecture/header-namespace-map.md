@@ -22,12 +22,7 @@ bnio/bnio.h  (umbrella)
 │   └── detail/posix/io_context/native_io.h
 │       ├── detail/posix/io_context/{timer_wait, stream_file_io,
 │       │                            random_access_file_io}.h
-│       ├── detail/posix/io_context/read_all.h
-│       │   └── detail/posix/io_context/{stream_file_read_all,
-│       │                                random_access_read_all}.h
-│       ├── detail/posix/io_context/write_all.h
-│       │   └── detail/posix/io_context/{stream_file_write_all,
-│       │                                random_access_write_all}.h
+│       ├── detail/posix/io_context/transfer_all.h
 │       ├── detail/posix/io_context/{native_io_sender, schedule_policy}.h
 │       ├── detail/linux/io_context_native_io/{factories, file_factories}.h
 │       │   └── async_io/linux/detail/{io_uring_request_operation,
