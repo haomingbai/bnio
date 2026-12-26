@@ -36,7 +36,10 @@ set(CPACK_DEBIAN_RUNTIME_PACKAGE_SECTION "libs")
 set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_NAME "libbnio-dev")
 set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_SECTION "libdevel")
 set(CPACK_DEBIAN_DEVELOPMENT_PACKAGE_DEPENDS
-  "libbnio0 (= ${CPACK_PACKAGE_VERSION}), bexec (>= ${BNIO_BEXEC_MIN_VERSION}), libssl-dev, liburing-dev, pkg-config")
+  "libbnio0 (= ${CPACK_PACKAGE_VERSION}), bexec (>= ${BNIO_BEXEC_MIN_VERSION}), liburing-dev, pkg-config")
+if(BNIO_ENABLE_SSL)
+  string(APPEND CPACK_DEBIAN_DEVELOPMENT_PACKAGE_DEPENDS ", libssl-dev")
+endif()
 
 # ---- RPM generator ----
 set(CPACK_RPM_PACKAGE_LICENSE "MIT")
@@ -51,6 +54,9 @@ set(CPACK_RPM_RUNTIME_PACKAGE_NAME "bnio")
 # RPM: development component -> bnio-devel
 set(CPACK_RPM_DEVELOPMENT_PACKAGE_NAME "bnio-devel")
 set(CPACK_RPM_DEVELOPMENT_PACKAGE_REQUIRES
-  "bnio = ${CPACK_PACKAGE_VERSION}, bexec >= ${BNIO_BEXEC_MIN_VERSION}, openssl-devel, liburing-devel, pkgconfig")
+  "bnio = ${CPACK_PACKAGE_VERSION}, bexec >= ${BNIO_BEXEC_MIN_VERSION}, liburing-devel, pkgconfig")
+if(BNIO_ENABLE_SSL)
+  string(APPEND CPACK_RPM_DEVELOPMENT_PACKAGE_REQUIRES ", openssl-devel")
+endif()
 
 include(CPack)

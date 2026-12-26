@@ -86,7 +86,7 @@ TEST(KqueueOperationTraitsTest, last_awake_worker_hands_off_timer_checks) {
   kqueue_local_task_queue_state peer;
   ASSERT_EQ(tasks.wake_channel_.open(), 0);
   ASSERT_EQ(peer.wake_channel_.open(), 0);
-  kqueue_link_local_state(tasks.workers, &peer);
+  tasks.workers.link(&peer);
   pollfd wake{peer.wake_channel_.read_fd(), POLLIN, 0};
   tasks.timeout_heap = &tasks;
 
@@ -103,7 +103,7 @@ TEST(KqueueOperationTraitsTest, last_awake_worker_hands_off_timer_checks) {
     EXPECT_EQ(tasks.awake_workers.load(), others);
     EXPECT_EQ(::poll(&wake, 1, 0), others == 0 ? 1 : 0);
   }
-  kqueue_unlink_local_state(tasks.workers, &peer);
+  tasks.workers.unlink(&peer);
 }
 
 TEST(KqueueOperationTraitsTest, early_standalone_stop_leaves_a_readable_pipe) {
@@ -192,6 +192,32 @@ TEST(KqueueOperationTraitsTest, shared_task_queue_separates_cpu_and_io) {
   EXPECT_EQ(
       queue.life_state.load(std::memory_order_acquire),
       static_cast<int>(bnio::async_io::bsd_native::stop_transition::none));
+}
+
+TEST(KqueueOperationTraitsTest, unlink_advances_directed_wake_cursor) {
+  using namespace bnio::async_io::bsd_native;
+  kqueue_task_queue_state state;
+  kqueue_local_task_queue_state first;
+  kqueue_local_task_queue_state second;
+  ASSERT_EQ(first.wake_channel_.open(), 0);
+  ASSERT_EQ(second.wake_channel_.open(), 0);
+  state.workers.link(&second);
+  state.workers.link(&first);
+  state.workers.cursor = &first;
+
+  {
+    std::lock_guard guard(state.workers.lock);
+    state.workers.unlink(&first);
+  }
+  EXPECT_EQ(state.workers.cursor, &second);
+  EXPECT_TRUE(state.wake_one_sleeping());
+  ASSERT_EQ(second.wake_channel_.drain(), 0);
+  {
+    std::lock_guard guard(state.workers.lock);
+    state.workers.unlink(&second);
+  }
+  EXPECT_EQ(state.workers.head, nullptr);
+  EXPECT_EQ(state.workers.cursor, nullptr);
 }
 
 TEST(KqueueOperationTraitsTest, operation_state_concepts) {

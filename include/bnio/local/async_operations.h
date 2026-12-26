@@ -16,28 +16,28 @@
 
 namespace bnio::local {
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto stream_socket::async_read(Scheduler scheduler, Buffer&& buffer,
                                int flags) {
   return detail::socket_read(std::move(scheduler), view(),
                              std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto stream_socket::async_read_some(Scheduler scheduler, Buffer&& buffer,
                                     int flags) {
   return detail::socket_read_some(std::move(scheduler), view(),
                                   std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto stream_socket::async_write(Scheduler scheduler, Buffer&& buffer,
                                 int flags) {
   return detail::socket_write(std::move(scheduler), view(),
                               std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto stream_socket::async_write_some(Scheduler scheduler, Buffer&& buffer,
                                      int flags) {
   return detail::socket_write_some(std::move(scheduler), view(),
@@ -57,21 +57,21 @@ auto stream_acceptor::async_accept(Scheduler scheduler, int flags) {
           std::move(scheduler), view(), flags}};
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto datagram_socket::async_send(Scheduler scheduler, Buffer&& buffer,
                                  int flags) {
   return detail::socket_send(std::move(scheduler), view(),
                              std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto datagram_socket::async_receive(Scheduler scheduler, Buffer&& buffer,
                                     int flags) {
   return detail::socket_receive(std::move(scheduler), view(),
                                 std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto datagram_socket::async_send_to(Scheduler scheduler, Buffer&& buffer,
                                     const async_io::local::endpoint& endpoint,
                                     int flags) {
@@ -79,7 +79,7 @@ auto datagram_socket::async_send_to(Scheduler scheduler, Buffer&& buffer,
                                 std::forward<Buffer>(buffer), endpoint, flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto datagram_socket::async_receive_from(Scheduler scheduler, Buffer&& buffer,
                                          async_io::local::endpoint& endpoint,
                                          int flags) {

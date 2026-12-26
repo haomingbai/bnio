@@ -9,6 +9,7 @@
 
 #include <bnio/io_context_cpo/concepts.h>
 #include <bnio/io_context_cpo/connection.h>
+#include <bnio/io_context_cpo/datagram.h>
 #include <bnio/io_context_cpo/instances.h>
 #include <bnio/io_context_cpo/poll.h>
 #include <bnio/io_context_cpo/read.h>

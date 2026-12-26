@@ -7,8 +7,6 @@
 #ifndef BNIO_BNIO_H_
 #define BNIO_BNIO_H_
 
-#include <bnio/async_io.h>
-#include <bnio/base.h>
 #include <bnio/buffer.h>
 #include <bnio/export.h>
 #include <bnio/io_context/config.h>
@@ -17,7 +15,9 @@
 #if defined(BNIO_HAS_IO_CONTEXT)
 #include <bnio/io_context.h>
 #include <bnio/local.h>
+#if defined(BNIO_HAS_SSL)
 #include <bnio/ssl.h>
+#endif
 #include <bnio/tcp.h>
 #include <bnio/udp.h>
 #endif

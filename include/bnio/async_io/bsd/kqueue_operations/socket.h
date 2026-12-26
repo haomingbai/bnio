@@ -15,7 +15,7 @@
 #include <bnio/async_io/local/endpoint.h>
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/async_io/socket_view.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/status_value.h>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>

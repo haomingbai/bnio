@@ -8,8 +8,6 @@
 #define BNIO_BUFFER_HOLDERS_H_
 
 #include <bnio/buffer/basic.h>
-#include <bnio/buffer/dynamic_byte_vector.h>
-#include <bnio/buffer/dynamic_string.h>
 
 #include <concepts>
 #include <cstddef>
@@ -28,6 +26,29 @@ concept dynamic_buffer_like = requires(T buffer, std::size_t size) {
   { buffer.data() } -> std::same_as<const_buffer>;
   { buffer.size() } -> std::convertible_to<std::size_t>;
 };
+
+// Preserve the value category all the way from the socket to buffer().
+// A named forwarding reference alone would let a temporary owner escape.
+template <class Buffer>
+concept mutable_buffer_argument =
+    std::same_as<std::remove_cvref_t<Buffer>, mutable_buffer> ||
+    (dynamic_buffer_like<std::remove_cvref_t<Buffer>> &&
+     std::constructible_from<std::remove_cvref_t<Buffer>, Buffer>) ||
+    requires(Buffer&& value) {
+      {
+        bnio::buffer(std::forward<Buffer>(value))
+      } -> std::same_as<mutable_buffer>;
+    };
+
+template <class Buffer>
+concept const_buffer_argument =
+    std::same_as<std::remove_cvref_t<Buffer>, const_buffer> ||
+    std::same_as<std::remove_cvref_t<Buffer>, mutable_buffer> ||
+    (dynamic_buffer_like<std::remove_cvref_t<Buffer>> &&
+     requires(Buffer& value) {
+       { value.data() } -> std::same_as<const_buffer>;
+     }) ||
+    requires(Buffer&& value) { bnio::buffer(std::forward<Buffer>(value)); };
 
 class mutable_buffer_holder {
  public:
@@ -94,39 +115,29 @@ class dynamic_buffer_holder {
   mutable_buffer prepared_;
 };
 
-template <class Buffer>
+template <mutable_buffer_argument Buffer>
 [[nodiscard]] auto make_mutable_buffer_holder(Buffer&& value) {
   using buffer_type = std::remove_cvref_t<Buffer>;
   if constexpr (std::same_as<buffer_type, mutable_buffer>) {
     return mutable_buffer_holder(value);
-  } else if constexpr (std::same_as<buffer_type, async_io::buffer_view>) {
-    return mutable_buffer_holder(buffer(value));
   } else if constexpr (dynamic_buffer_like<buffer_type>) {
-    return dynamic_buffer_holder<buffer_type>(value);
+    return dynamic_buffer_holder<buffer_type>(std::forward<Buffer>(value));
   } else {
-    return mutable_buffer_holder(buffer(value));
+    return mutable_buffer_holder(bnio::buffer(std::forward<Buffer>(value)));
   }
 }
 
-template <class Buffer>
+template <const_buffer_argument Buffer>
 [[nodiscard]] auto make_const_buffer_holder(Buffer&& value) {
   using buffer_type = std::remove_cvref_t<Buffer>;
-  if constexpr (std::same_as<buffer_type, const_buffer>) {
-    return const_buffer_holder(value);
-  } else if constexpr (std::same_as<buffer_type, mutable_buffer>) {
+  if constexpr (std::same_as<buffer_type, const_buffer> ||
+                std::same_as<buffer_type, mutable_buffer>) {
     return const_buffer_holder({value.data(), value.size()});
-  } else if constexpr (std::same_as<buffer_type, async_io::buffer_view>) {
-    return const_buffer_holder({value.data, value.size});
   } else if constexpr (dynamic_buffer_like<buffer_type>) {
-    const_buffer data = value.data();
-    return const_buffer_holder(data);
+    return const_buffer_holder(value.data());
   } else {
-    auto data = buffer(value);
-    if constexpr (std::same_as<decltype(data), mutable_buffer>) {
-      return const_buffer_holder(const_buffer(data.data(), data.size()));
-    } else {
-      return const_buffer_holder(data);
-    }
+    auto data = bnio::buffer(std::forward<Buffer>(value));
+    return const_buffer_holder({data.data(), data.size()});
   }
 }
 

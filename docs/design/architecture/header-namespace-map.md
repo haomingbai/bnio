@@ -2,21 +2,11 @@
 
 ```
 bnio/bnio.h  (umbrella)
-├── bnio/base.h
-│   ├── base/linux/{ring, submission_queue_entry, completion_queue_entry,
-│   │               params, probe, liburing}.h
-│   └── base/bsd/{kqueue, event, event_list_view}.h
-├── bnio/async_io.h
-│   ├── async_io/{buffer_view, descriptor_view, random_access_file,
-│   │             socket_view, time, address, tcp_endpoint, config}.h
-│   ├── async_io/ip/{address, endpoint, tcp, udp}.h
-│   ├── async_io/local/{endpoint, protocol, socket_view}.h
-│   └── async_io/dns/{query, result, resolve, types}.h
 ├── bnio/io_context.h
 │   ├── detail/posix/io_context/class.h
 │   ├── detail/posix/io_context/native_context.h
-│   │   ├── async_io/linux/io_uring_context.h
-│   │   └── async_io/bsd/kqueue_context.h
+│   │   ├── async_io/linux/io_uring_context_base.h
+│   │   └── async_io/bsd/kqueue_context_base.h
 │   ├── detail/posix/io_context/{options,
 │   │                      timer_types, steady_timer}.h
 │   └── detail/posix/io_context/native_io.h
@@ -29,48 +19,30 @@ bnio/bnio.h  (umbrella)
 │       │                              socket_request, file_request}.h
 │       └── detail/bsd/io_context_native_io/{factories, file_factories}.h
 │           └── async_io/bsd/kqueue_operations/detail/io_request.h
-├── bnio/async_io/linux/io_uring_context.h
-│   ├── async_io/linux/io_uring_context_base.h
-│   │   ├── async_io/linux/io_uring_context_base/context.h
-│   │   ├── async_io/linux/io_uring_context_base/operation_base.h
-│   │   └── async_io/linux/io_uring_context_base/options.h
-│   └── async_io/linux/io_uring_operations.h
-│       ├── async_io/linux/io_uring_operations/{core, helpers, poll,
-│       │     resolve, socket, views}.h
-│       └── async_io/linux/io_uring_operations/file.h
-│           └── async_io/linux/io_uring_operations/{stream_file,
-│               random_access_file}.h
-├── bnio/async_io/bsd/kqueue_context.h
-│   ├── async_io/bsd/kqueue_context_base.h
-│   ├── async_io/bsd/kqueue_helper.h
-│   ├── async_io/bsd/kqueue_operations/{core, poll, resolve,
-│   │   socket}.h
-│   └── async_io/bsd/kqueue_operations/file.h
-│       └── async_io/bsd/kqueue_operations/{file_common,
-│           stream_file, random_access_file}.h
 ├── bnio/ip.h
 ├── bnio/buffer.h
-│   └── buffer/{basic, dynamic_string, dynamic_byte_vector, holders}.h
+│   └── buffer/{basic, dynamic, dynamic_string, dynamic_byte_vector, holders}.h
 ├── bnio/tcp.h
 │   └── tcp/{socket, acceptor, async_operations, layers}.h
 ├── bnio/udp.h
-│   └── udp/{socket, async_operations}.h
+│   └── udp/{socket, resolve, async_operations}.h
 ├── bnio/local.h
-│   └── local/{socket, acceptor, async_operations}.h
-├── bnio/ssl.h
+│   └── local/{protocol, socket, acceptor, async_operations}.h
+├── bnio/ssl.h (when TLS is enabled)
 │   └── ssl/{base, callback, context, context_view, cpo, handshake_pause,
 │           stream}.h
-│       ├── ssl/base/{alpn, bio_pair, context_base, context_view, errors}.h
+│       ├── ssl/base/{bio_pair, context_base, context_view, errors}.h
 │       ├── ssl/detail/{callback_slot, owned_callback}.h
 │       └── ssl/tcp/{stream_class, stream_operations}.h
 ├── bnio/io_context_cpo.h
-│   └── io_context_cpo/{instances, concepts, read, write,
+│   └── io_context_cpo/{instances, concepts, operation, datagram, read, write,
 │                       connection, poll, resolve}.h
 └── bnio/export.h
 ```
 
-For smaller translation units, include individual sub-headers (e.g.
-`bnio/base.h`) instead of `bnio/bnio.h`.
+The public umbrella uses selected native types. The low-level aggregates
+`bnio/base.h` and `bnio/async_io.h` are independent entry points for internal
+code. The Linux aggregate includes the raw io_uring operations.
 
 ## Namespace Map
 
@@ -171,7 +143,6 @@ bnio
 │   └── base                              OpenSSL-domain base layer
 │       ├── context_base                  native SSL_CTX owner base (forwards to context_view)
 │       ├── context_view                  non-owning native SSL_CTX view
-│       ├── alpn_arg_base                 heap callback argument destruction interface
 │       └── bio_pair                      memory BIO pair assembly
 ├── mutable_buffer                        non-owning mutable byte view
 ├── const_buffer                          non-owning const byte view

@@ -7,11 +7,10 @@
 #ifndef BNIO_SSL_DETAIL_READ_WRITE_STEP_H_
 #define BNIO_SSL_DETAIL_READ_WRITE_STEP_H_
 
-#include <bnio/detail/status_value.h>
+#include <bnio/common/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/read_write/state.h>
 
-#include <atomic>
 #include <bexec/completion_signatures.hpp>
 #include <bexec/detail/manual_variant.hpp>
 #include <bexec/operation_state.hpp>
@@ -63,9 +62,9 @@ class done_predicate {
  public:
   explicit done_predicate(State* state) noexcept : state_(state) {}
 
+  // repeat_until invokes this only after acquiring the step completion.
   [[nodiscard]] bool operator()() const noexcept {
-    std::atomic_thread_fence(std::memory_order_acquire);
-    return state_->done;
+    return state_->phase == io_phase::done;
   }
 
  private:
@@ -77,6 +76,7 @@ class step_operation {
  public:
   using receiver_type = std::remove_cvref_t<Receiver>;
 
+  template <bool Read>
   class child_receiver {
    public:
     // Named explicitly so get_env's return type is available while the
@@ -91,7 +91,7 @@ class step_operation {
     }
 
     void set_value(std::error_code ec, std::size_t bytes) noexcept {
-      operation_->handle_transport_complete(ec, bytes);
+      operation_->template handle_transport_complete<Read>(ec, bytes);
     }
 
     void set_stopped() noexcept { operation_->complete_stopped(); }
@@ -109,9 +109,10 @@ class step_operation {
       std::declval<tcp::stream<typename State::next_layer_type>&>(),
       static_cast<const void*>(nullptr), std::size_t{}));
   using read_operation_type = decltype(bexec::connect(
-      std::declval<read_sender_type>(), std::declval<child_receiver>()));
-  using write_operation_type = decltype(bexec::connect(
-      std::declval<write_sender_type>(), std::declval<child_receiver>()));
+      std::declval<read_sender_type>(), std::declval<child_receiver<true>>()));
+  using write_operation_type =
+      decltype(bexec::connect(std::declval<write_sender_type>(),
+                              std::declval<child_receiver<false>>()));
   using child_operations_type = bexec::detail::manual_variant<
       bexec::type_list<read_operation_type, write_operation_type>>;
 
@@ -127,30 +128,14 @@ class step_operation {
       return;
     }
 
-    run_step();
-  }
-
- private:
-  void run_step() noexcept {
-    switch (state_->phase) {
-      case io_phase::application:
-        run_application();
-        return;
-      case io_phase::flush_output:
-        flush_output();
-        return;
-      case io_phase::transport_read:
-        submit_transport_read();
-        return;
-      case io_phase::transport_write:
-        submit_transport_write();
-        return;
-      case io_phase::done:
-        complete_value(base::empty_error_code, state_->bytes);
-        return;
+    if (state_->phase == io_phase::application) {
+      run_application();
+    } else {
+      flush_output();
     }
   }
 
+ private:
   void run_application() noexcept {
     base::clear_errors();
     if constexpr (State::application == application_io::read) {
@@ -170,96 +155,71 @@ class step_operation {
 
   void handle_application_result(int result) noexcept {
     if (result > 0) {
-      const std::size_t transferred = static_cast<std::size_t>(result);
-      if constexpr (State::application == application_io::read) {
-        state_->bytes = transferred;
-      } else {
-        if (transferred > state_->buffer.size() - state_->bytes) {
-          complete_error(std::make_error_code(std::errc::protocol_error));
-          return;
-        }
-        state_->bytes += transferred;
-      }
-      state_->after_flush = resume_action::finish;
+      // SSL_read and SSL_write never exceed the supplied window. A read
+      // completes after the first positive result, even for async_read.
+      state_->bytes += static_cast<std::size_t>(result);
       if constexpr (State::application == application_io::write &&
                     State::complete_buffer) {
         if (state_->bytes < state_->buffer.size()) {
-          state_->after_flush = State::application_action;
+          flush_then(flush_action::application);
+          return;
         }
       }
-      state_->phase = io_phase::flush_output;
-      complete_value(base::empty_error_code, 0);
+      flush_then(flush_action::finish);
       return;
     }
 
-    handle_ssl_error(result);
-  }
-
-  void handle_ssl_error(int ssl_result) noexcept {
-    const int error = SSL_get_error(native_ssl(*state_->stream), ssl_result);
-    switch (error) {
+    switch (SSL_get_error(native_ssl(*state_->stream), result)) {
       case SSL_ERROR_WANT_READ:
-        state_->after_flush = resume_action::transport_read;
-        state_->phase = io_phase::flush_output;
-        complete_value(base::empty_error_code, 0);
+        flush_then(flush_action::transport_read);
         return;
       case SSL_ERROR_WANT_WRITE:
-        state_->after_flush = State::application_action;
-        state_->phase = io_phase::flush_output;
-        complete_value(base::empty_error_code, 0);
+        flush_then(flush_action::application);
         return;
       case SSL_ERROR_ZERO_RETURN:
-        state_->done = true;
+        // close_notify is EOF for a reader, but cannot finish a pending write.
         if constexpr (State::application == application_io::read) {
-          // Orderly TLS close (close_notify): complete the read with the bytes
-          // so far, the same EOF encoding as a plain socket read.
-          complete_value(base::empty_error_code, state_->bytes);
+          finish(base::empty_error_code);
         } else {
-          // An orderly close mid-write: report broken_pipe with the bytes so
-          // far, never an empty ec, which would mask a short write-all.
-          complete_value(std::make_error_code(std::errc::broken_pipe),
-                         state_->bytes);
+          finish(std::make_error_code(std::errc::broken_pipe));
         }
         return;
       default:
-        state_->done = true;
-        complete_value(base::last_error(), state_->bytes);
+        finish(base::last_error());
         return;
     }
+  }
+
+  void flush_then(flush_action action) noexcept {
+    state_->after_flush = action;
+    resume(io_phase::flush_output);
   }
 
   void flush_output() noexcept {
     char* data = nullptr;
     const int available = BIO_nread0(write_bio(*state_->stream), &data);
     if (available > 0) {
-      state_->transport_data = data;
-      state_->transport_size = static_cast<std::size_t>(available);
-      state_->phase = io_phase::transport_write;
-      submit_transport_write();
+      transport_size_ = static_cast<std::size_t>(available);
+      if (!try_start_child(child_operation_, [this, data] {
+            return bexec::connect(
+                make_transport_write_sender(state_->scheduler, *state_->stream,
+                                            data, transport_size_),
+                child_receiver<false>(*this));
+          })) {
+        finish(std::make_error_code(std::errc::protocol_error));
+      }
       return;
     }
 
-    resume_after_flush();
-  }
-
-  void resume_after_flush() noexcept {
     switch (state_->after_flush) {
-      case resume_action::transport_read:
-        state_->phase = io_phase::transport_read;
+      case flush_action::transport_read:
         submit_transport_read();
         return;
-      case resume_action::finish:
-        state_->phase = io_phase::done;
-        state_->done = true;
-        std::atomic_thread_fence(std::memory_order_release);
-        complete_value(base::empty_error_code, state_->bytes);
+      case flush_action::finish:
+        finish(base::empty_error_code);
         return;
-      case resume_action::application_read:
-      case resume_action::application_write:
-        state_->phase = io_phase::application;
-        complete_value(base::empty_error_code, 0);
-        return;
-      default:
+      case flush_action::application:
+        resume(io_phase::application);
         return;
     }
   }
@@ -269,111 +229,65 @@ class step_operation {
     base::clear_errors();
     const int available = BIO_nwrite0(read_bio(*state_->stream), &data);
     if (available <= 0) {
-      state_->done = true;
-      complete_value(base::last_error(), state_->bytes);
+      finish(base::last_error());
       return;
     }
 
-    state_->transport_data = data;
-    state_->transport_size = static_cast<std::size_t>(available);
-    if (!try_start_child(child_operation_, [this] {
+    transport_size_ = static_cast<std::size_t>(available);
+    if (!try_start_child(child_operation_, [this, data] {
           return bexec::connect(
               make_transport_read_sender(state_->scheduler, *state_->stream,
-                                         state_->transport_data,
-                                         state_->transport_size),
-              child_receiver(*this));
+                                         data, transport_size_),
+              child_receiver<true>(*this));
         })) {
-      complete_error(std::make_error_code(std::errc::protocol_error));
+      finish(std::make_error_code(std::errc::protocol_error));
     }
   }
 
-  void submit_transport_write() noexcept {
-    if (!try_start_child(child_operation_, [this] {
-          return bexec::connect(
-              make_transport_write_sender(state_->scheduler, *state_->stream,
-                                          state_->transport_data,
-                                          state_->transport_size),
-              child_receiver(*this));
-        })) {
-      complete_error(std::make_error_code(std::errc::protocol_error));
-    }
-  }
-
+  template <bool Read>
   void handle_transport_complete(std::error_code ec,
                                  std::size_t bytes) noexcept {
     if (ec) {
-      state_->done = true;
-      complete_value(ec, state_->bytes);
+      finish(ec);
       return;
     }
     if (bytes == 0) {
-      // EOF: stop the loop (SSL_read keeps returning WANT_READ and the
-      // transport keeps returning 0), otherwise repeat_until never exits.
-      state_->done = true;
-      if (state_->phase == io_phase::transport_write) {
-        // 0-byte transport write mid-write-all: broken_pipe, as for TCP.
-        complete_value(std::make_error_code(std::errc::broken_pipe),
-                       state_->bytes);
-        return;
-      }
-      // 0-byte transport read: peer closed without close_notify, a truncated
-      // stream reported as connection_reset.
-      complete_value(std::make_error_code(std::errc::connection_reset),
-                     state_->bytes);
+      // A read without close_notify is truncated. A zero-byte write cannot
+      // drain the BIO. Retrying either would spin forever.
+      finish(std::make_error_code(Read ? std::errc::connection_reset
+                                       : std::errc::broken_pipe));
       return;
     }
-    switch (state_->phase) {
-      case io_phase::transport_read:
-        handle_transport_read_complete(bytes);
-        return;
-      case io_phase::transport_write:
-        handle_transport_write_complete(bytes);
-        return;
-      case io_phase::application:
-      case io_phase::flush_output:
-      case io_phase::done:
-        complete_error(std::make_error_code(std::errc::protocol_error));
-        return;
+    if constexpr (Read) {
+      ec = advance_bio<BIO_nwrite>(read_bio(*state_->stream), transport_size_,
+                                   bytes);
+    } else {
+      ec = advance_bio<BIO_nread>(write_bio(*state_->stream), transport_size_,
+                                  bytes);
     }
-  }
-
-  void handle_transport_read_complete(std::size_t result) noexcept {
-    if (const auto ec = advance_bio<BIO_nwrite>(
-            read_bio(*state_->stream), state_->transport_size, result)) {
-      complete_error(ec);
+    if (ec) {
+      finish(ec);
       return;
     }
-
-    state_->phase = io_phase::application;
-    complete_value(base::empty_error_code, 0);
+    resume(Read ? io_phase::application : io_phase::flush_output);
   }
 
-  void handle_transport_write_complete(std::size_t result) noexcept {
-    if (const auto ec = advance_bio<BIO_nread>(
-            write_bio(*state_->stream), state_->transport_size, result)) {
-      complete_error(ec);
-      return;
-    }
-
-    state_->phase = io_phase::flush_output;
-    complete_value(base::empty_error_code, 0);
+  void resume(io_phase phase) noexcept {
+    state_->phase = phase;
+    bnio::detail::set_status_value(std::move(receiver_), base::empty_error_code,
+                                   std::size_t{0});
   }
 
-  void complete_value(std::error_code ec, std::size_t bytes) noexcept {
-    bnio::detail::set_status_value(std::move(receiver_), ec, bytes);
-  }
-
-  void complete_error(std::error_code error) noexcept {
-    // Passed through set_value(ec, bytes) so repeat_receiver takes the
-    // complete_value path; done=true ensures repeat_until exits.
-    state_->done = true;
-    bnio::detail::set_status_value(std::move(receiver_), error, state_->bytes);
+  void finish(std::error_code ec) noexcept {
+    state_->phase = io_phase::done;
+    bnio::detail::set_status_value(std::move(receiver_), ec, state_->bytes);
   }
 
   void complete_stopped() noexcept { bexec::set_stopped(std::move(receiver_)); }
 
   State* state_;
   receiver_type receiver_;
+  std::size_t transport_size_ = 0;
   child_operations_type child_operation_;
 };
 

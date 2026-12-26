@@ -97,10 +97,6 @@ TEST(LocalProtocolTest, stream_protocol_triple) {
   EXPECT_EQ(protocol.protocol(), 0);
   EXPECT_EQ(protocol.family(), AF_UNIX);
   static_assert(std::is_same_v<stream_protocol::endpoint, endpoint>);
-  static_assert(
-      std::is_same_v<stream_protocol::socket, bnio::local::stream_socket>);
-  static_assert(
-      std::is_same_v<stream_protocol::acceptor, bnio::local::stream_acceptor>);
 }
 
 TEST(LocalProtocolTest, datagram_protocol_triple) {
@@ -109,8 +105,6 @@ TEST(LocalProtocolTest, datagram_protocol_triple) {
   EXPECT_EQ(protocol.protocol(), 0);
   EXPECT_EQ(protocol.family(), AF_UNIX);
   static_assert(std::is_same_v<datagram_protocol::endpoint, endpoint>);
-  static_assert(
-      std::is_same_v<datagram_protocol::socket, bnio::local::datagram_socket>);
 }
 
 TEST(LocalSocketViewTest, view_is_trivial_descriptor_wrapper) {

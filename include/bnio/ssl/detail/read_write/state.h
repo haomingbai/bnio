@@ -26,9 +26,15 @@ enum class application_io {
 enum class io_phase {
   application,
   flush_output,
-  transport_read,
-  transport_write,
   done,
+};
+
+// Transport direction belongs to the child receiver. The next iteration
+// either runs the application or drains the pending output.
+enum class flush_action {
+  application,
+  transport_read,
+  finish,
 };
 
 template <class State, class Receiver>
@@ -41,9 +47,6 @@ struct io_state {
   using next_layer_type = NextLayer;
   static constexpr application_io application = Application;
   static constexpr bool complete_buffer = CompleteBuffer;
-  static constexpr resume_action application_action =
-      Application == application_io::read ? resume_action::application_read
-                                          : resume_action::application_write;
 
   static constexpr bool nothrow_move =
       std::is_nothrow_move_constructible_v<scheduler_type> &&
@@ -57,12 +60,9 @@ struct io_state {
   scheduler_type scheduler;
   tcp::stream<NextLayer>* stream;
   Holder buffer;
-  char* transport_data = nullptr;
-  std::size_t transport_size = 0;
   std::size_t bytes = 0;
   io_phase phase = io_phase::application;
-  resume_action after_flush = application_action;
-  bool done = false;
+  flush_action after_flush = flush_action::application;
 };
 
 }  // namespace detail

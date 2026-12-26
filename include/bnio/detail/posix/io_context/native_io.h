@@ -3,13 +3,12 @@
  * @brief Native I/O operation sender factories.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_H_
 
-#if defined(BNIO_HAS_IO_CONTEXT_POSIX)
+#include <bnio/detail/posix/io_context/class.h>
+
 #if defined(BNIO_HAS_IO_CONTEXT_LINUX)
 #include <bnio/detail/linux/io_context_native_io/factories.h>
 #elif defined(BNIO_HAS_IO_CONTEXT_BSD)
@@ -17,12 +16,11 @@
 #else
 #error "bnio::detail::native_io: POSIX platform requires Linux or BSD backend."
 #endif
-#else
-#error "bnio::detail::native_io requires a POSIX platform."
-#endif
 
 #include <bnio/detail/posix/io_context/native_io_sender.h>
+#include <bnio/detail/posix/io_context/random_access_file_io.h>
 #include <bnio/detail/posix/io_context/resolve.h>
+#include <bnio/detail/posix/io_context/stream_file_io.h>
 #include <bnio/detail/posix/io_context/timer_wait.h>
 #include <bnio/detail/posix/io_context/transfer_all.h>
 
@@ -158,13 +156,6 @@ inline auto io_context::async_send_to(
       *this, detail::make_local_datagram_send_to_request(socket, buffer,
                                                          endpoint, flags));
 }
-
-}  // namespace bnio
-
-#include <bnio/detail/posix/io_context/random_access_file_io.h>
-#include <bnio/detail/posix/io_context/stream_file_io.h>
-
-namespace bnio {
 
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_accept(async_io::stream_socket_view socket,
@@ -378,5 +369,4 @@ auto io_context::basic_scheduler<Kind>::async_resolve(
 
 }  // namespace bnio
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_H_

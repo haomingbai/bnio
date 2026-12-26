@@ -7,9 +7,9 @@
 #ifndef BNIO_LOCAL_ACCEPTOR_H_
 #define BNIO_LOCAL_ACCEPTOR_H_
 
-#include <bnio/async_io/local/protocol.h>
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/export.h>
+#include <bnio/local/protocol.h>
 #include <sys/socket.h>
 
 #include <system_error>

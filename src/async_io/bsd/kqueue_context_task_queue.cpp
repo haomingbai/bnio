@@ -66,8 +66,8 @@ void kqueue_context::unregister_local_state() noexcept {
   // already unlinked in end_wait().
   kqueue_worker_state_list& suspend = global_state_->workers;
   std::lock_guard<std::mutex> guard(suspend.lock);
-  if (kqueue_local_state_in_list(suspend, &local_state_)) {
-    kqueue_unlink_local_state(suspend, &local_state_);
+  if (suspend.contains(&local_state_)) {
+    suspend.unlink(&local_state_);
   }
 }
 
@@ -90,7 +90,7 @@ void kqueue_context::begin_wait() noexcept {
   {
     kqueue_worker_state_list& suspend = global_state_->workers;
     std::lock_guard<std::mutex> guard(suspend.lock);
-    kqueue_link_local_state(suspend, &local_state_);
+    suspend.link(&local_state_);
   }
   [[maybe_unused]] const std::size_t previous =
       global_state_->awake_workers.fetch_sub(1, std::memory_order_acq_rel);
@@ -103,7 +103,7 @@ void kqueue_context::end_wait() noexcept {
     {
       kqueue_worker_state_list& suspend = global_state_->workers;
       std::lock_guard<std::mutex> guard(suspend.lock);
-      kqueue_unlink_local_state(suspend, &local_state_);
+      suspend.unlink(&local_state_);
     }
     global_state_->awake_workers.fetch_add(1, std::memory_order_acq_rel);
   }

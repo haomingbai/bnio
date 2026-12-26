@@ -503,7 +503,7 @@ and UDP surface. All local owners are move-only RAII types whose `open()`,
 `bind()`, `connect()`, `listen()`, `close()`, and `shutdown()` calls return
 `std::error_code` rather than throwing.
 
-Endpoints are `bnio::async_io::local::endpoint` values:
+Endpoints are `bnio::local::endpoint` values:
 
 - `endpoint()` is `endpoint_kind::unspecified`; it is also the form decoded
   from an unnamed peer.
@@ -528,11 +528,11 @@ passed to `open()`. Stream sockets and acceptors use
 bnio::io_context ctx;
 auto scheduler = ctx.get_post_scheduler();
 
-const bnio::async_io::local::endpoint path("/tmp/bnio-demo.sock");
+const bnio::local::endpoint path("/tmp/bnio-demo.sock");
 
 bnio::local::stream_acceptor acceptor;
 // Error codes omitted here for brevity; every call returns std::error_code.
-acceptor.open(bnio::async_io::local::stream_protocol{});
+acceptor.open(bnio::local::stream_protocol{});
 acceptor.bind(path);
 acceptor.listen(16);
 
@@ -540,7 +540,7 @@ acceptor.listen(16);
 auto accept_sender = acceptor.async_accept(scheduler);
 
 bnio::local::stream_socket client;
-client.open(bnio::async_io::local::stream_protocol{});
+client.open(bnio::local::stream_protocol{});
 auto connect_sender = client.async_connect(scheduler, path);
 ```
 
@@ -653,6 +653,30 @@ from a pointer plus size, `std::span`, `std::array`, `std::vector`,
 `async_io::buffer_view` is the layer-2 aggregate `{void* data; std::size_t
 size;}` and is accepted anywhere a buffer is expected.
 
+A random-access range can also supply `data()` and `size()`. The pointer must
+cover `size()` contiguous, trivially copyable elements in range order. The
+element width is converted to bytes and const pointee types produce a
+`const_buffer`. The range must be an lvalue or a `std::ranges::borrowed_range` so a temporary cannot leave
+an asynchronous operation with a dangling view. `bnio::basic_dynamic_buffer<S>`
+adapts writable, single-byte elements when `S` also supports `resize(size)`.
+All lengths, including partial commit counts, are measured in bytes.
+`dynamic_string_buffer` and `dynamic_byte_vector_buffer` are aliases for the
+standard string and byte-vector cases.
+
+```cpp
+std::vector<unsigned char> bytes(128);
+auto fixed = bnio::buffer(bytes);
+auto dynamic = bnio::dynamic_buffer(bytes);
+auto tail = dynamic.prepare(32);  // may invalidate fixed
+// After writing 12 bytes into tail, keep only those bytes.
+dynamic.commit(12);
+```
+
+The datagram operations `bnio::async_send`, `bnio::async_receive`,
+`bnio::async_send_to` and `bnio::async_receive_from` take a scheduler first,
+then a UDP or local socket owner or view. Pass the endpoint after the buffer
+for the last two operations. Optional flags come last.
+
 Every async operation takes an internal holder that keeps the *view* or
 *dynamic-buffer adapter* alive for the operation's lifetime. It does not own
 the underlying bytes:
@@ -667,9 +691,9 @@ the underlying bytes:
   unchanged until the completion or destruction of unstarted work.
   If `prepare(n)` would exceed the container's `max_size()`, including
   by integer overflow, the built-in adapters throw `std::length_error`
-  and preserve the previous prepared region. With a custom allocator,
-  the vector's `size_type` must have a larger maximum value than its
-  `difference_type` so that `resize` can reject an overflowing request.
+  and preserve the previous prepared region. Custom storage must preserve
+  the existing prefix on growth, leave storage unchanged on failure, and
+  support shrinking without throwing.
   `consume(n)` is available for caller-side framing.
 
 `async_read` / `async_write` are read-all / write-all; use

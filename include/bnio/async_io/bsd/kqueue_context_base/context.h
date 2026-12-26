@@ -263,7 +263,6 @@ class BNIO_EXPORT kqueue_context {
     run_ready_tasks,
     wait_for_work,
     finish_drain,
-    finished,
   };
 
   /** Applies configuration from options to context member variables. */
@@ -358,8 +357,6 @@ class BNIO_EXPORT kqueue_context {
   [[nodiscard]] run_phase handle_run_ready_tasks() noexcept;
   /** Waits for work when no tasks are immediately ready. */
   [[nodiscard]] run_phase handle_wait_for_work() noexcept;
-  /** Drains remaining work during shutdown. */
-  [[nodiscard]] run_phase handle_finish_drain() noexcept;
   /** Spins briefly for readiness events or posted tasks before blocking. */
   [[nodiscard]] run_phase spin_for_work() noexcept;
   /** Waits for readiness events from the kqueue. */

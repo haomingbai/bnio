@@ -54,6 +54,7 @@ struct fake_read_sender {
   std::size_t size = 0;
   std::size_t reported_extra = 0;
   bool throw_on_connect = false;
+  bool stopped = false;
 
   template <class Receiver>
   struct operation {
@@ -63,7 +64,13 @@ struct fake_read_sender {
     std::size_t size = 0;
     std::size_t reported_extra = 0;
 
+    bool stopped = false;
+
     void start() noexcept {
+      if (stopped) {
+        bexec::set_stopped(std::move(receiver));
+        return;
+      }
       const std::size_t copied = size < buffer.size() ? size : buffer.size();
       if (copied != 0) {
         std::memcpy(buffer.data(), data, copied);
@@ -77,7 +84,7 @@ struct fake_read_sender {
   operation<Receiver> connect(Receiver receiver) && {
     if (throw_on_connect) throw std::runtime_error("read connect");
     return operation<Receiver>{std::move(receiver), buffer, data, size,
-                               reported_extra};
+                               reported_extra,      stopped};
   }
 };
 
@@ -85,6 +92,7 @@ struct write_stats {
   std::size_t calls = 0;
   std::size_t depth = 0;
   std::size_t peak = 0;
+  bool zero_progress = false;
 };
 
 // Transport write completing synchronously. chunk limits how many bytes one
@@ -114,7 +122,7 @@ struct fake_write_sender {
       auto& counts = *stats;
       ++counts.calls;
       if (++counts.depth > counts.peak) counts.peak = counts.depth;
-      std::size_t accepted = buffer.size();
+      std::size_t accepted = counts.zero_progress ? 0 : buffer.size();
       if (chunk != 0 && chunk < accepted) {
         accepted = chunk;
       }
@@ -148,6 +156,7 @@ struct sync_transport {
   write_stats writes;
   BIO* fill_read_bio = nullptr;
   bool throw_on_read_connect = false;
+  bool stop_read = false;
   bool throw_on_write_factory = false;
 
   sync_transport& lowest_layer() noexcept { return *this; }
@@ -156,8 +165,12 @@ struct sync_transport {
   template <class Scheduler>
   auto async_read_some(Scheduler&, bnio::mutable_buffer buffer) {
     ++read_calls;
-    return fake_read_sender{buffer, inbound.data(), inbound.size(),
-                            read_reported_extra, throw_on_read_connect};
+    return fake_read_sender{buffer,
+                            inbound.data(),
+                            inbound.size(),
+                            read_reported_extra,
+                            throw_on_read_connect,
+                            stop_read};
   }
 
   template <class Scheduler>
@@ -443,6 +456,146 @@ TEST(SslHandshakeRetryTransportTest,
   EXPECT_EQ(
       BIO_ctrl_pending(SSL_get_rbio(stream.native_handle().native_handle())),
       0u);
+}
+
+struct layered_transport : sync_transport {
+  sync_transport raw;
+  sync_transport& lowest_layer() noexcept { return raw; }
+};
+
+TEST(SslHandshakeRetryTransportTest, encrypted_transport_uses_the_next_layer) {
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  bnio::ssl::tcp::stream<layered_transport> stream{layered_transport{}, ssl};
+  ASSERT_TRUE(stream.valid());
+  observation observed;
+  auto op = bexec::connect(
+      stream.async_handshake(inline_scheduler{}, handshake_type::client),
+      sync_receiver{&observed});
+  bexec::start(op);
+  EXPECT_EQ(observed.error, std::errc::connection_reset);
+  EXPECT_GT(stream.next_layer().writes.calls, 0u);
+  EXPECT_EQ(stream.next_layer().read_calls, 1u);
+  EXPECT_EQ(stream.lowest_layer().writes.calls, 0u);
+  EXPECT_EQ(stream.lowest_layer().read_calls, 0u);
+}
+
+// A plaintext operation does not post its terminal completion. This scheduler
+// deliberately has no schedule() member.
+struct transport_only_scheduler {};
+
+struct transfer_receiver {
+  observation* out;
+
+  void set_value(std::error_code ec, std::size_t n) noexcept {
+    EXPECT_EQ(n, 0u);
+    sync_receiver{out}.set_value(ec);
+  }
+  void set_stopped() noexcept { ++out->stopped; }
+};
+
+TEST(SslTransferTransportTest,
+     failed_or_stopped_read_releases_the_reservation) {
+  enum class outcome { stopped, connect_failure, eof, invalid_count, full_bio };
+  bnio::ssl::context context(bnio::ssl::context_method::tls_client);
+  for (auto test : {outcome::stopped, outcome::connect_failure, outcome::eof,
+                    outcome::invalid_count, outcome::full_bio}) {
+    SCOPED_TRACE(static_cast<int>(test));
+    stream_type stream{sync_transport{}, context};
+    ASSERT_TRUE(stream.valid());
+    SSL_set_connect_state(stream.native_handle().native_handle());
+    auto& transport = stream.next_layer();
+    transport.stop_read = test == outcome::stopped;
+    transport.throw_on_read_connect = test == outcome::connect_failure;
+    if (test == outcome::invalid_count) {
+      transport.read_reported_extra = bnio::ssl::base::bio_buffer_capacity + 1;
+    }
+    if (test == outcome::full_bio) {
+      transport.fill_read_bio = stream.native_read_bio();
+    }
+    std::string bytes("prefix");
+    observation observed;
+    auto op =
+        bexec::connect(stream.async_read_some(transport_only_scheduler{},
+                                              bnio::dynamic_buffer(bytes)),
+                       transfer_receiver{&observed});
+    EXPECT_GT(bytes.size(), 6u);
+    bexec::start(op);
+    EXPECT_EQ(bytes, "prefix");
+    EXPECT_EQ(observed.values, 0u);
+    EXPECT_EQ(observed.errors + observed.stopped, 1u);
+    EXPECT_EQ(transport.read_calls, test == outcome::full_bio ? 0u : 1u);
+    if (test == outcome::stopped) {
+      EXPECT_EQ(observed.stopped, 1u);
+    } else if (test == outcome::connect_failure) {
+      EXPECT_EQ(observed.error, std::errc::protocol_error);
+    } else if (test == outcome::eof) {
+      EXPECT_EQ(observed.error, std::errc::connection_reset);
+    } else {
+      EXPECT_EQ(observed.error, bnio::ssl::make_no_ssl_error());
+    }
+  }
+}
+
+TEST(SslTransferTransportTest, invalid_or_zero_write_does_not_advance_the_bio) {
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  for (bool zero : {true, false}) {
+    stream_type stream{sync_transport{}, ssl};
+    ASSERT_TRUE(stream.valid());
+    SSL_set_connect_state(stream.native_handle().native_handle());
+    auto& transport = stream.next_layer();
+    transport.writes.zero_progress = zero;
+    transport.write_reported_extra = zero ? 0u : 1u;
+    const std::string_view payload("a");
+    observation observed;
+    auto op =
+        bexec::connect(stream.async_write(transport_only_scheduler{}, payload),
+                       transfer_receiver{&observed});
+    bexec::start(op);
+    EXPECT_EQ(transport.writes.calls, 1u);
+    EXPECT_GT(BIO_ctrl_pending(stream.native_write_bio()), 0u);
+    EXPECT_EQ(observed.errors, 1u);
+    EXPECT_EQ(observed.error, zero
+                                  ? std::make_error_code(std::errc::broken_pipe)
+                                  : bnio::ssl::make_no_ssl_error());
+  }
+}
+
+TEST(SslTransferTransportTest,
+     full_output_is_flushed_before_retrying_the_read) {
+  bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
+  bnio::ssl::tcp::stream<layered_transport> stream{layered_transport{}, ssl};
+  ASSERT_TRUE(stream.valid());
+  SSL* const handle = stream.native_handle().native_handle();
+  SSL_set_connect_state(handle);
+  const std::string fill(bnio::ssl::base::bio_buffer_capacity, 'z');
+  ASSERT_EQ(BIO_write(SSL_get_wbio(handle), fill.data(),
+                      static_cast<int>(fill.size())),
+            static_cast<int>(fill.size()));
+  auto& transport = stream.next_layer();
+  transport.write_chunk = 13;
+  observation observed;
+  std::array<char, 2> bytes{};
+  auto op = bexec::connect(stream.async_read(transport_only_scheduler{}, bytes),
+                           transfer_receiver{&observed});
+  bexec::start(op);
+  EXPECT_EQ(observed.error, std::errc::connection_reset);
+  EXPECT_EQ(observed.errors, 1u);
+  EXPECT_EQ(transport.writes.peak, 1u);
+  EXPECT_EQ(transport.read_calls, 1u);
+  EXPECT_GT(transport.captured.size(), fill.size());
+  EXPECT_EQ(stream.lowest_layer().writes.calls, 0u);
+  EXPECT_EQ(stream.lowest_layer().read_calls, 0u);
+}
+
+TEST(SslHandshakeRetryTransportTest, throwing_write_factory_posts_one_error) {
+  bnio::ssl::context context(bnio::ssl::context_method::tls_client);
+  stream_type stream{sync_transport{}, context};
+  stream.next_layer().throw_on_write_factory = true;
+  observation observed;
+  run_client_handshake(stream, observed);
+  EXPECT_EQ(observed.error, std::errc::protocol_error);
+  EXPECT_EQ(observed.errors, 1u);
+  EXPECT_EQ(observed.stopped, 0u);
 }
 
 }  // namespace

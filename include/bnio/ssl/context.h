@@ -194,6 +194,10 @@ concept cert_callback_invocable =
  * frees the SSL_CTX. ALPN/SNI/client_hello may be cleared on outliving
  * streams; cert callbacks may not (see set_cert_callback). Closures are
  * heap-owned, so moving is safe.
+ *
+ * Serialize configuration, callback replacement and destruction with every
+ * handshake that can use this context. OpenSSL can retain a callback argument
+ * after it has read the registration.
  */
 class context {
  public:
@@ -312,8 +316,7 @@ class context {
                              std::decay_t<Args>...>;
     closure_type* const closure = detail::make_closure<closure_type>(
         Allocator{}, std::forward<Fn>(f), std::forward<Args>(args)...);
-    // Replace the native registration before destroying the old closure, so a
-    // concurrently running handshake can never observe a freed closure.
+    // Replace the registration before releasing the previous closure.
     view().set_alpn_select_cb(&closure_type::trampoline, closure);
     detail::callback_base* const previous = std::exchange(slot_.alpn, closure);
     if (previous != nullptr) {
@@ -340,8 +343,8 @@ class context {
                                    std::decay_t<Args>...>;
     closure_type* const closure = detail::make_closure<closure_type>(
         Allocator{}, std::forward<Fn>(f), std::forward<Args>(args)...);
-    // Publish the argument before the callback so the new trampoline always
-    // receives a closure of its own type; destroy the old closure afterwards.
+    // OpenSSL updates the argument and function separately. The caller must
+    // exclude concurrent handshakes while changing this pair.
     view().set_tlsext_servername_arg(closure);
     view().set_tlsext_servername_callback(&closure_type::trampoline);
     detail::callback_base* const previous =
@@ -370,8 +373,7 @@ class context {
                                      std::decay_t<Args>...>;
     closure_type* const closure = detail::make_closure<closure_type>(
         Allocator{}, std::forward<Fn>(f), std::forward<Args>(args)...);
-    // Replace the native registration before destroying the old closure, so a
-    // concurrently running handshake can never observe a freed closure.
+    // Replace the registration before releasing the previous closure.
     view().set_client_hello_cb(&closure_type::trampoline, closure);
     detail::callback_base* const previous =
         std::exchange(slot_.client_hello, closure);

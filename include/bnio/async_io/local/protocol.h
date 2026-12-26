@@ -10,14 +10,6 @@
 #include <bnio/async_io/local/endpoint.h>
 #include <sys/socket.h>
 
-namespace bnio::local {
-// Owner types provided by the higher-level local API (bnio/local.h); named
-// here only so the protocol tags can carry Asio-style discovery typedefs.
-class stream_socket;
-class stream_acceptor;
-class datagram_socket;
-}  // namespace bnio::local
-
 namespace bnio::async_io::local {
 
 /**
@@ -32,16 +24,6 @@ class stream_protocol {
    * Endpoint type used by local stream sockets.
    */
   using endpoint = local::endpoint;
-
-  /**
-   * Owning local stream socket type.
-   */
-  using socket = bnio::local::stream_socket;
-
-  /**
-   * Owning local listening socket type.
-   */
-  using acceptor = bnio::local::stream_acceptor;
 
   /**
    * Returns the socket type: SOCK_STREAM.
@@ -69,11 +51,6 @@ class datagram_protocol {
    * Endpoint type used by local datagram sockets.
    */
   using endpoint = local::endpoint;
-
-  /**
-   * Owning local datagram socket type.
-   */
-  using socket = bnio::local::datagram_socket;
 
   /**
    * Returns the socket type: SOCK_DGRAM.

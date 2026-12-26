@@ -4,7 +4,7 @@
  */
 
 #include <bnio/async_io/dns.h>
-#include <bnio/detail/error_code.h>
+#include <bnio/common/error_code.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>

@@ -3,13 +3,11 @@
  * @brief Shared io_context admission, queue routing and terminal delivery.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_SENDER_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_SENDER_H_
 
-#include <bnio/detail/error_code.h>
+#include <bnio/common/error_code.h>
 #include <bnio/detail/posix/io_context/native_context.h>
 #include <bnio/detail/posix/io_context/schedule_policy.h>
 
@@ -146,5 +144,4 @@ template <schedule_kind Kind, class Request>
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_SENDER_H_

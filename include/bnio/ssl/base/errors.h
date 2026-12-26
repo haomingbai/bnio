@@ -7,6 +7,7 @@
 #ifndef BNIO_SSL_BASE_ERRORS_H_
 #define BNIO_SSL_BASE_ERRORS_H_
 
+#include <bnio/common/error_code.h>
 #include <bnio/export.h>
 #include <openssl/err.h>
 
@@ -57,7 +58,7 @@ inline void clear_errors() noexcept { ERR_clear_error(); }
  * lookup in std::error_code{}. Same category, so `ec == std::error_code{}`
  * still holds.
  */
-inline const std::error_code empty_error_code{0, std::system_category()};
+using bnio::detail::empty_error_code;
 
 }  // namespace bnio::ssl::base
 

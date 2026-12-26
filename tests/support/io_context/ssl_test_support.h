@@ -1,3 +1,4 @@
+#include <bnio/io_context.h>
 #include <bnio/ssl.h>
 #include <gtest/gtest.h>
 #include <sys/socket.h>

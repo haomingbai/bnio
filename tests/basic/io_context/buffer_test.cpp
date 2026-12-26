@@ -3,13 +3,19 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
+#include <deque>
+#include <iterator>
 #include <limits>
+#include <memory_resource>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST(BufferTest, behavior) {
@@ -397,3 +403,176 @@ TEST(BufferTest, mutable_buffer_conversion_to_buffer_view) {
   EXPECT_EQ(view.data, data);
   EXPECT_EQ(view.size, sizeof(data));
 }
+
+namespace {
+
+template <class T>
+concept viewable =
+    requires(T&& storage) { bnio::buffer(std::forward<T>(storage)); };
+
+template <class T>
+concept resizable_buffer =
+    requires(T&& storage) { bnio::dynamic_buffer(std::forward<T>(storage)); };
+
+template <class T>
+concept holder_buffer_argument = requires(T&& value) {
+  bnio::detail::make_mutable_buffer_holder(std::forward<T>(value));
+};
+
+// No erase, clear or max_size. Resizing is the only extra operation needed for
+// the dynamic adapter.
+struct packet_storage {
+  std::array<unsigned char, 12> bytes{};
+  std::size_t length = 0;
+
+  auto data() noexcept { return bytes.data(); }
+  auto data() const noexcept { return bytes.data(); }
+  // move_iterator is random access but deliberately does not advertise
+  // contiguous_iterator. The data() contract supplies the contiguous bytes.
+  template <class T>
+  static auto iterator(T* ptr) noexcept {
+    return std::make_move_iterator(ptr);
+  }
+  auto begin() noexcept { return iterator(data()); }
+  auto begin() const noexcept { return iterator(data()); }
+  auto end() noexcept { return iterator(data() + length); }
+  auto end() const noexcept { return iterator(data() + length); }
+  std::size_t size() const noexcept { return length; }
+  void resize(std::size_t n) {
+    if (n > bytes.size()) throw std::length_error("packet too long");
+    length = n;
+  }
+};
+
+static_assert(std::ranges::random_access_range<packet_storage>);
+static_assert(!std::ranges::contiguous_range<packet_storage>);
+static_assert(viewable<packet_storage&>);
+static_assert(viewable<const packet_storage&>);
+static_assert(!viewable<std::vector<bool>&>);
+static_assert(!viewable<std::vector<std::string>&>);
+static_assert(!viewable<const std::array<std::string, 2>&>);
+static_assert(!viewable<std::span<const std::string>>);
+static_assert(!viewable<std::span<volatile int>>);
+static_assert(!viewable<std::deque<char>&>);
+static_assert(!viewable<std::string>);
+static_assert(!viewable<std::vector<std::byte>>);
+static_assert(resizable_buffer<packet_storage&>);
+static_assert(resizable_buffer<std::string&>);
+static_assert(resizable_buffer<std::vector<unsigned char>&>);
+static_assert(!resizable_buffer<const packet_storage&>);
+static_assert(!resizable_buffer<std::vector<std::string>&>);
+static_assert(!resizable_buffer<std::vector<bool>&>);
+static_assert(!resizable_buffer<std::vector<std::uint32_t>&>);
+static_assert(!resizable_buffer<std::span<char>&>);
+static_assert(!resizable_buffer<std::string>);
+static_assert(holder_buffer_argument<std::vector<char>&>);
+static_assert(holder_buffer_argument<std::span<char>>);
+static_assert(!holder_buffer_argument<std::span<const char>>);
+static_assert(bnio::detail::const_buffer_argument<std::span<const char>>);
+static_assert(!holder_buffer_argument<std::vector<char>>);
+static_assert(!holder_buffer_argument<std::string>);
+static_assert(std::same_as<bnio::dynamic_string_buffer,
+                           bnio::basic_dynamic_buffer<std::string>>);
+static_assert(std::same_as<bnio::dynamic_byte_vector_buffer<>,
+                           bnio::basic_dynamic_buffer<std::vector<std::byte>>>);
+
+TEST(BufferTest, generic_views_use_element_width_and_pointee_constness) {
+  std::array<std::uint32_t, 3> words{};
+  bnio::mutable_buffer writable = bnio::buffer(std::span{words});
+  bnio::const_buffer readable = bnio::buffer(std::span{std::as_const(words)});
+  EXPECT_EQ(writable.data(), words.data());
+  EXPECT_EQ(readable.data(), words.data());
+  EXPECT_EQ(writable.size(), 3 * sizeof(std::uint32_t));
+  EXPECT_EQ(readable.size(), writable.size());
+  const std::span<std::uint32_t> borrowed = words;
+  static_assert(
+      std::same_as<decltype(bnio::buffer(borrowed)), bnio::mutable_buffer>);
+  std::vector<std::uint32_t> vec(5);
+  EXPECT_EQ(bnio::buffer(vec).size(), 5 * sizeof(std::uint32_t));
+  EXPECT_EQ(bnio::buffer(std::as_const(vec)).size(), bnio::buffer(vec).size());
+  packet_storage packet;
+  packet.resize(3);
+  bnio::mutable_buffer out = bnio::buffer(packet);
+  bnio::const_buffer in = bnio::buffer(std::as_const(packet));
+  EXPECT_EQ(out.data(), in.data());
+  EXPECT_EQ(in.size(), 3u);
+}
+
+TEST(BufferTest,
+     resize_only_storage_preserves_reservations_and_overlapping_data) {
+  packet_storage packet;
+  auto buf = bnio::dynamic_buffer(packet);
+  auto region = buf.prepare(8);
+  std::memcpy(region.data(), "abcdefgh", 8);
+  EXPECT_THROW((void)buf.prepare(5), std::length_error);
+  buf.commit(6);
+  ASSERT_EQ(buf.size(), 6u);
+  buf.consume(0);
+  buf.consume(2);
+  ASSERT_EQ(buf.size(), 4u);
+  EXPECT_EQ(std::memcmp(buf.data().data(), "cdef", 4), 0);
+
+  region = buf.prepare(5);
+  std::memcpy(region.data(), "ghijk", 5);
+  buf.commit(2);
+  buf.consume(1);
+  ASSERT_EQ(buf.size(), 5u);
+  EXPECT_EQ(std::memcmp(buf.data().data(), "defgh", 5), 0);
+  region = buf.prepare(2);
+  std::memcpy(region.data(), "ij", 2);
+  buf.commit(0);
+  EXPECT_EQ(buf.size(), 5u);
+  buf.consume(8);
+  EXPECT_EQ(buf.size(), 0u);
+}
+
+TEST(BufferTest, zero_prepare_points_at_the_end_of_storage) {
+  std::vector<char> bytes;
+  auto buf = bnio::dynamic_buffer(bytes);
+  const auto empty = buf.prepare(0);
+  EXPECT_EQ(empty.size(), 0u);
+  EXPECT_EQ(empty.data(), bytes.data());
+  const auto region = buf.prepare(3);
+  std::memcpy(region.data(), "abc", 3);
+  buf.commit(3);
+  const auto tail = buf.prepare(0);
+  EXPECT_EQ(tail.size(), 0u);
+  EXPECT_EQ(tail.data(), bytes.data() + 3);
+  buf.commit(0);
+  EXPECT_EQ(bytes.size(), 3u);
+}
+
+TEST(BufferTest, consuming_a_reserved_prefix_bounds_the_next_commit) {
+  packet_storage packet;
+  auto buf = bnio::dynamic_buffer(packet);
+  auto region = buf.prepare(6);
+  std::memcpy(region.data(), "abcdef", 6);
+  buf.consume(3);
+  buf.commit(2);
+  ASSERT_EQ(buf.size(), 2u);
+  EXPECT_EQ(std::memcmp(buf.data().data(), "de", 2), 0);
+}
+
+TEST(BufferTest, generic_dynamic_storage_follows_async_holder_ownership) {
+  std::pmr::vector<unsigned char> vec{42};
+  auto dynamic = bnio::dynamic_buffer(vec);
+  {
+    auto original = bnio::detail::make_mutable_buffer_holder(dynamic);
+    auto owner = std::move(original);
+    std::memset(owner.data(), 7, owner.size());
+    owner.commit(owner.size() + 1);
+  }
+  ASSERT_EQ(vec.size(), 4097u);
+  EXPECT_EQ(vec.front(), 42);
+  EXPECT_EQ(vec.back(), 7);
+  {
+    auto unused = bnio::detail::make_mutable_buffer_holder(dynamic);
+    EXPECT_EQ(vec.size(), 8193u);
+  }
+  EXPECT_EQ(vec.size(), 4097u);
+  auto data = bnio::detail::make_const_buffer_holder(dynamic);
+  EXPECT_EQ(data.data(), vec.data());
+  EXPECT_EQ(data.size(), vec.size());
+}
+
+}  // namespace

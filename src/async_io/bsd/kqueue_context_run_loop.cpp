@@ -87,22 +87,9 @@ void kqueue_context::run() noexcept {
     return;
   }
 
-  run_phase phase = run_phase::run_ready_tasks;
-  while (phase != run_phase::finished) {
-    switch (phase) {
-      case run_phase::run_ready_tasks:
-        phase = handle_run_ready_tasks();
-        break;
-      case run_phase::wait_for_work:
-        phase = handle_wait_for_work();
-        break;
-      case run_phase::finish_drain:
-        phase = handle_finish_drain();
-        break;
-      case run_phase::finished:
-        break;
-    }
-  }
+  async_io::detail::run_worker([this] { return handle_run_ready_tasks(); },
+                               [this] { return handle_wait_for_work(); });
+  finish();
 
   // Unregister the local state before it is destroyed, so a concurrent
   // directed wakeup can never touch a dangling local_state.
@@ -110,7 +97,7 @@ void kqueue_context::run() noexcept {
 
   current_context_ = previous_context;
   if (global_state_ != nullptr) {
-    async_io::detail::leave_awake_worker(*global_state_);
+    global_state_->leave_awake_worker();
   }
   run_state_.run_active.store(false, std::memory_order_release);
 }
@@ -198,11 +185,6 @@ kqueue_context::run_phase kqueue_context::handle_wait_for_work() noexcept {
   return wait_for_io_work();
 }
 
-kqueue_context::run_phase kqueue_context::handle_finish_drain() noexcept {
-  finish();
-  return run_phase::finished;
-}
-
 kqueue_context::run_phase kqueue_context::spin_for_work() noexcept {
   // Bounded busy-spin: check for events and CPU tasks up to wait_spin_count
   // times before falling through to a blocking kevent().
@@ -278,28 +260,12 @@ bool kqueue_context::compute_io_wait_timeout(
 }
 
 void kqueue_context::complete_pending_stop() noexcept {
-  if (global_state_ == nullptr) {
-    return;
-  }
-  if (global_state_->stop_requested.load(std::memory_order_acquire) == 0) {
-    return;
-  }
-  if (global_state_->life_state.load(std::memory_order_acquire) ==
-      static_cast<int>(stop_transition::stopping)) {
-    return;
-  }
-  // The thunk is installed by io_context and idempotently publishes
-  // stopping, so an observer that ran phase 2 already is harmless.
-  if (global_state_->complete_stop != nullptr) {
-    global_state_->complete_stop(global_state_->complete_stop_owner);
-  }
+  if (global_state_) global_state_->complete_pending_stop();
 }
 
 bool kqueue_context::closing_requested() const noexcept {
   // Only the published terminal phase ends the loop; aborting still runs.
-  return global_state_ != nullptr &&
-         global_state_->life_state.load(std::memory_order_acquire) ==
-             static_cast<int>(stop_transition::stopping);
+  return global_state_ && global_state_->closing_requested();
 }
 
 bool kqueue_context::stop_requested() const noexcept {

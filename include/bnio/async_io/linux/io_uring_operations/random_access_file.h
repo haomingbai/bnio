@@ -21,17 +21,6 @@
 
 namespace bnio::async_io::linux_native {
 
-namespace detail {
-
-/** Positioned offsets must fit the kernel's signed loff_t. */
-[[nodiscard]] inline bool valid_random_access_offset(
-    std::uint64_t offset) noexcept {
-  return offset <=
-         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-}
-
-}  // namespace detail
-
 /**
  * Positioned read: the SQE carries the explicit offset, so the kernel
  * file position is neither observed nor advanced. Offsets beyond signed

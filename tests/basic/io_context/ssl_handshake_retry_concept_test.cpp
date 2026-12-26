@@ -6,6 +6,7 @@
  * are internal classification tools, not public API.
  */
 
+#include <bnio/io_context.h>
 #include <bnio/ssl.h>
 #include <bnio/ssl/detail/common.h>
 #include <bnio/ssl/detail/handshake_concepts.h>

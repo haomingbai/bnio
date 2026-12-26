@@ -7,7 +7,7 @@
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/async_io/socket_view.h>
 #include <bnio/base/socket.h>
-#include <bnio/detail/error_code.h>
+#include <bnio/common/error_code.h>
 #include <sys/socket.h>
 
 #include <cerrno>
@@ -56,9 +56,8 @@ std::error_code get_socket_endpoint(int descriptor, bool peer,
       peer ? bnio::base::peer_address(descriptor, address, &size)
            : bnio::base::local_address(descriptor, address, &size);
   if (result != 0) {
-    const auto error = last_error();
     endpoint = Endpoint{};
-    return error;
+    return std::error_code(-result, std::generic_category());
   }
   const auto converted = decode(address, size);
   if (!converted) {

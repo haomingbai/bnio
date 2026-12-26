@@ -109,7 +109,7 @@ TEST(IoUringOperationTraitsTest, only_the_last_awake_worker_hands_off_timers) {
   io_uring_task_queue_state state;
   io_uring_local_task_queue_state sleeper;
   ASSERT_EQ(sleeper.wake_channel_.open(), 0);
-  io_uring_link_local_state(state.workers, &sleeper);
+  state.workers.link(&sleeper);
   pollfd wake{sleeper.wake_channel_.read_fd(), POLLIN, 0};
 
   state.awake_workers = 1;
@@ -132,7 +132,33 @@ TEST(IoUringOperationTraitsTest, only_the_last_awake_worker_hands_off_timers) {
   state.awake_workers = 1;
   state.leave_awake_worker();
   EXPECT_EQ(::poll(&wake, 1, 0), 0);
-  io_uring_unlink_local_state(state.workers, &sleeper);
+  state.workers.unlink(&sleeper);
+}
+
+TEST(IoUringOperationTraitsTest, unlink_advances_directed_wake_cursor) {
+  using namespace bnio::async_io::linux_native;
+  io_uring_task_queue_state state;
+  io_uring_local_task_queue_state first;
+  io_uring_local_task_queue_state second;
+  ASSERT_EQ(first.wake_channel_.open(), 0);
+  ASSERT_EQ(second.wake_channel_.open(), 0);
+  state.workers.link(&second);
+  state.workers.link(&first);
+  state.workers.cursor = &first;
+
+  {
+    std::lock_guard guard(state.workers.lock);
+    state.workers.unlink(&first);
+  }
+  EXPECT_EQ(state.workers.cursor, &second);
+  EXPECT_TRUE(state.wake_one_sleeping());
+  ASSERT_EQ(second.wake_channel_.drain(), 0);
+  {
+    std::lock_guard guard(state.workers.lock);
+    state.workers.unlink(&second);
+  }
+  EXPECT_EQ(state.workers.head, nullptr);
+  EXPECT_EQ(state.workers.cursor, nullptr);
 }
 
 TEST(IoUringOperationTraitsTest, operation_state_concepts) {
@@ -228,55 +254,120 @@ TEST(IoUringOperationTraitsTest, io_operations_accept_async_io_views) {
   buffer_sequence_view vectors(&vector, 1);
   bnio::async_io::duration timeout{};
 
-  [[maybe_unused]] io_uring_timeout_operation timeout_operation(
-      context, timeout, 0, 0, receiver{});
-  [[maybe_unused]] io_uring_timeout_operation chrono_timeout_operation(
+  constexpr std::uint64_t offset = 1ULL << 44;
+  io_uring_timeout_operation timeout_operation(context, timeout, 0, 0,
+                                               receiver{});
+  io_uring_timeout_operation chrono_timeout_operation(
       context, std::chrono::milliseconds(1), 0, 0, receiver{});
-  [[maybe_unused]] io_uring_poll_operation poll_operation(context, descriptor,
-                                                          0, receiver{});
-  [[maybe_unused]] io_uring_accept_operation accept_operation(
-      context, listener, remote_endpoint, 0, receiver{});
-  [[maybe_unused]] io_uring_accept_operation accept_without_endpoint_operation(
-      context, listener, 0, receiver{});
-  [[maybe_unused]] io_uring_connect_operation connect_operation(
-      context, stream, remote_endpoint, receiver{});
-  [[maybe_unused]] io_uring_recv_operation recv_operation(
-      context, stream, buffer, 0, receiver{});
-  [[maybe_unused]] io_uring_send_operation send_operation(
-      context, stream, buffer, 0, receiver{});
-  [[maybe_unused]] io_uring_datagram_receive_operation
-      datagram_receive_operation(context, datagram, buffer, 0, receiver{});
-  [[maybe_unused]] io_uring_datagram_send_operation datagram_send_operation(
-      context, datagram, buffer, 0, receiver{});
-  [[maybe_unused]] io_uring_receive_from_operation receive_from_operation(
+  io_uring_poll_operation poll_operation(context, descriptor, 0, receiver{});
+  io_uring_accept_operation accept_operation(context, listener, remote_endpoint,
+                                             0, receiver{});
+  io_uring_accept_operation accept_without_endpoint_operation(context, listener,
+                                                              0, receiver{});
+  io_uring_connect_operation connect_operation(context, stream, remote_endpoint,
+                                               receiver{});
+  io_uring_recv_operation recv_operation(context, stream, buffer, MSG_DONTWAIT,
+                                         receiver{});
+  io_uring_send_operation send_operation(context, stream, buffer, MSG_DONTWAIT,
+                                         receiver{});
+  io_uring_datagram_receive_operation datagram_receive_operation(
+      context, datagram, buffer, MSG_DONTWAIT, receiver{});
+  io_uring_datagram_send_operation datagram_send_operation(
+      context, datagram, buffer, MSG_DONTWAIT, receiver{});
+  io_uring_receive_from_operation receive_from_operation(
       context, datagram, buffer, remote_endpoint, 0, receiver{});
-  [[maybe_unused]] io_uring_send_to_operation send_to_operation(
-      context, datagram, buffer, remote_endpoint, 0, receiver{});
-  [[maybe_unused]] io_uring_recvmsg_operation recvmsg_operation(
-      context, stream, receive_message, 0, receiver{});
-  [[maybe_unused]] io_uring_sendmsg_operation sendmsg_operation(
-      context, stream, send_message, 0, receiver{});
-  [[maybe_unused]] io_uring_read_operation read_operation(context, descriptor,
-                                                          buffer, receiver{});
-  [[maybe_unused]] io_uring_write_operation write_operation(context, descriptor,
-                                                            buffer, receiver{});
-  [[maybe_unused]] io_uring_readv_operation readv_operation(
-      context, descriptor, vectors, receiver{});
-  [[maybe_unused]] io_uring_writev_operation writev_operation(
-      context, descriptor, vectors, receiver{});
+  io_uring_send_to_operation send_to_operation(context, datagram, buffer,
+                                               remote_endpoint, 0, receiver{});
+  io_uring_recvmsg_operation recvmsg_operation(context, stream, receive_message,
+                                               0, receiver{});
+  io_uring_sendmsg_operation sendmsg_operation(context, stream, send_message, 0,
+                                               receiver{});
+  io_uring_read_operation read_operation(context, descriptor, buffer,
+                                         receiver{});
+  io_uring_write_operation write_operation(context, descriptor, buffer,
+                                           receiver{});
+  io_uring_readv_operation readv_operation(context, descriptor, vectors,
+                                           receiver{});
+  io_uring_writev_operation writev_operation(context, descriptor, vectors,
+                                             receiver{});
   bnio::async_io::random_access_file random_access(descriptor);
-  [[maybe_unused]] bnio::async_io::linux_native::
-      io_uring_random_access_read_operation positioned_read_operation(
-          context, random_access, buffer, 0, receiver{});
-  [[maybe_unused]] bnio::async_io::linux_native::
-      io_uring_random_access_write_operation positioned_write_operation(
-          context, random_access, buffer, 0, receiver{});
-  [[maybe_unused]] bnio::async_io::linux_native::
-      io_uring_random_access_readv_operation positioned_readv_operation(
-          context, random_access, vectors, 0, receiver{});
-  [[maybe_unused]] bnio::async_io::linux_native::
-      io_uring_random_access_writev_operation positioned_writev_operation(
-          context, random_access, vectors, 0, receiver{});
+  bnio::async_io::linux_native::io_uring_random_access_read_operation
+      positioned_read_operation(context, random_access, buffer, offset,
+                                receiver{});
+  bnio::async_io::linux_native::io_uring_random_access_write_operation
+      positioned_write_operation(context, random_access, buffer, offset,
+                                 receiver{});
+  bnio::async_io::linux_native::io_uring_random_access_readv_operation
+      positioned_readv_operation(context, random_access, vectors, offset,
+                                 receiver{});
+  bnio::async_io::linux_native::io_uring_random_access_writev_operation
+      positioned_writev_operation(context, random_access, vectors, offset,
+                                  receiver{});
+  io_uring_sqe raw{};
+  const auto check = [&](auto& operation, int opcode, int fd) {
+    raw = {};
+    bnio::base::submission_queue_entry sqe(&raw);
+    operation.prepare(sqe);
+    EXPECT_EQ(raw.opcode, opcode);
+    EXPECT_EQ(raw.fd, fd);
+  };
+  check(timeout_operation, IORING_OP_TIMEOUT, -1);
+  check(chrono_timeout_operation, IORING_OP_TIMEOUT, -1);
+  check(poll_operation, IORING_OP_POLL_ADD, 4);
+  check(accept_operation, IORING_OP_ACCEPT, 3);
+  EXPECT_NE(raw.addr, 0u);
+  check(accept_without_endpoint_operation, IORING_OP_ACCEPT, 3);
+  EXPECT_EQ(raw.addr, 0u);
+  check(connect_operation, IORING_OP_CONNECT, 4);
+  EXPECT_NE(raw.addr, 0u);
+  const auto check_socket = [&](auto& op, int opcode, int fd) {
+    check(op, opcode, fd);
+    EXPECT_EQ(raw.msg_flags, static_cast<unsigned>(MSG_DONTWAIT));
+    EXPECT_EQ(raw.addr, reinterpret_cast<std::uintptr_t>(data));
+    EXPECT_EQ(raw.len, sizeof(data));
+  };
+  check_socket(recv_operation, IORING_OP_RECV, 4);
+  check_socket(send_operation, IORING_OP_SEND, 4);
+  check_socket(datagram_receive_operation, IORING_OP_RECV, 5);
+  check_socket(datagram_send_operation, IORING_OP_SEND, 5);
+  check(recvmsg_operation, IORING_OP_RECVMSG, 4);
+  EXPECT_EQ(raw.addr, reinterpret_cast<std::uintptr_t>(&message));
+  check(sendmsg_operation, IORING_OP_SENDMSG, 4);
+  EXPECT_EQ(raw.addr, reinterpret_cast<std::uintptr_t>(&message));
+  const auto check_peer = [&](auto& op, int opcode) {
+    check(op, opcode, 5);
+    const auto* msg = reinterpret_cast<const msghdr*>(raw.addr);
+    ASSERT_NE(msg, nullptr);
+    EXPECT_NE(msg->msg_name, nullptr);
+    ASSERT_EQ(msg->msg_iovlen, 1u);
+    ASSERT_NE(msg->msg_iov, nullptr);
+    EXPECT_EQ(msg->msg_iov->iov_base, data);
+    EXPECT_EQ(msg->msg_iov->iov_len, sizeof(data));
+  };
+  check_peer(send_to_operation, IORING_OP_SENDMSG);
+  check_peer(receive_from_operation, IORING_OP_RECVMSG);
+  // A zeroed source address cannot be decoded as an IP peer.
+  receive_from_operation.result = 0;
+  receive_from_operation.execute();
+  EXPECT_EQ(remote_endpoint.port(), 0);
+  const auto check_file = [&](auto& op, int opcode, std::uint64_t position) {
+    check(op, opcode, 4);
+    const bool vectored =
+        opcode == IORING_OP_READV || opcode == IORING_OP_WRITEV;
+    EXPECT_EQ(raw.off, position);
+    EXPECT_EQ(raw.addr, vectored ? reinterpret_cast<std::uintptr_t>(&vector)
+                                 : reinterpret_cast<std::uintptr_t>(data));
+    EXPECT_EQ(raw.len, vectored ? 1u : sizeof(data));
+  };
+  check_file(read_operation, IORING_OP_READ, UINT64_MAX);
+  check_file(write_operation, IORING_OP_WRITE, UINT64_MAX);
+  check_file(readv_operation, IORING_OP_READV, UINT64_MAX);
+  check_file(writev_operation, IORING_OP_WRITEV, UINT64_MAX);
+  check_file(positioned_read_operation, IORING_OP_READ, offset);
+  check_file(positioned_write_operation, IORING_OP_WRITE, offset);
+  check_file(positioned_readv_operation, IORING_OP_READV, offset);
+  check_file(positioned_writev_operation, IORING_OP_WRITEV, offset);
+
   bnio::async_io::ip::endpoint resolved_endpoints[4]{};
   [[maybe_unused]] io_uring_resolve_operation resolve_operation(
       context, bnio::async_io::dns_query("127.0.0.1", "80"),

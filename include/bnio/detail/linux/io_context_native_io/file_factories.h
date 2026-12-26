@@ -3,14 +3,13 @@
  * @brief Linux native file I/O sender factories.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FILE_FACTORIES_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FILE_FACTORIES_H_
 
 #include <bnio/async_io/linux/detail/file_request.h>
 #include <bnio/async_io/random_access_file.h>
+#include <bnio/buffer/basic.h>
 
 namespace bnio::detail {
 
@@ -42,5 +41,4 @@ namespace bnio::detail {
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #endif  // BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FILE_FACTORIES_H_

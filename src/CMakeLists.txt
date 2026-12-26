@@ -17,9 +17,7 @@ if(BNIO_PLATFORM_LINUX)
   if(LIBURING_VERSION VERSION_GREATER_EQUAL "2.3")
     target_compile_definitions(bnio PRIVATE BNIO_HAS_SYNC_CANCEL=1)
   endif()
-  target_link_libraries(bnio PUBLIC PkgConfig::LIBURING
-                                    OpenSSL::SSL
-                                    OpenSSL::Crypto)
+  target_link_libraries(bnio PUBLIC PkgConfig::LIBURING)
 else()
   target_compile_definitions(
     bnio
@@ -30,13 +28,19 @@ endif()
 
 if(BNIO_PLATFORM_BSD)
   add_subdirectory(base/bsd)
-  target_link_libraries(bnio PUBLIC OpenSSL::SSL OpenSSL::Crypto)
 else()
   target_compile_definitions(bnio PUBLIC BNIO_DISABLE_BASE_BSD=1)
 endif()
 
 if(BNIO_PLATFORM_LINUX OR BNIO_PLATFORM_BSD)
   add_subdirectory(posix)
+endif()
+
+if(BNIO_ENABLE_SSL)
+  target_sources(bnio PRIVATE posix/ssl.cpp)
+  target_link_libraries(bnio PUBLIC OpenSSL::SSL OpenSSL::Crypto)
+else()
+  target_compile_definitions(bnio PUBLIC BNIO_DISABLE_SSL=1)
 endif()
 
 target_include_directories(

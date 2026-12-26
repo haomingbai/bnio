@@ -6,7 +6,15 @@ resolution, timers, and composed writes are all built in.
 
 > **Status:** Linux runs on io_uring, macOS and BSD on kqueue. Both backends
 > share the same `io_context`, TCP, UDP, DNS, timer, and TLS APIs. TLS needs
-> OpenSSL ≥ 1.1.1.
+> OpenSSL ≥ 1.1.1. To build without TLS, set `-DBNIO_ENABLE_SSL=OFF`.
+
+## Upgrading to 0.6
+
+Rebuild the library and its consumers together. Use `bnio::buffer(storage)`
+for a fixed view and `bnio::dynamic_buffer(storage)` for a resizable byte
+container. Pass owning containers as lvalues and keep them alive through
+completion. Local protocol owner aliases now live under `bnio::local`.
+See the [buffer guide](docs/usage/index.md) for element and lifetime rules.
 
 ---
 
@@ -66,8 +74,10 @@ int main() {
 }
 ```
 
-The public API is exposed solely through `<bnio/bnio.h>`; all other headers are
-implementation details.
+Use `<bnio/bnio.h>` for the public API or a narrower header such as
+`<bnio/buffer.h>` for individual components. Public templates include some
+low-level types from `bnio::base` and `bnio::async_io`. These namespaces and
+`bnio::detail` contain implementation details.
 
 Each async factory returns a lazy sender; `bexec::connect` binds it to a
 receiver, `bexec::start` submits it, and `ctx.run()` pumps the loop until it

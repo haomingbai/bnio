@@ -4,8 +4,8 @@
  */
 
 #pragma once
-#ifndef BNIO_DETAIL_ERROR_CODE_H_
-#define BNIO_DETAIL_ERROR_CODE_H_
+#ifndef BNIO_COMMON_ERROR_CODE_H_
+#define BNIO_COMMON_ERROR_CODE_H_
 
 #include <system_error>
 
@@ -22,4 +22,4 @@ inline const std::error_code empty_error_code{0, std::system_category()};
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_ERROR_CODE_H_
+#endif  // BNIO_COMMON_ERROR_CODE_H_

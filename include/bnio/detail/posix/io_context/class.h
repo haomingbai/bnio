@@ -7,19 +7,20 @@
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 
+#include <bnio/async_io/dns/query.h>
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/async_io/random_access_file.h>
 #include <bnio/async_io/socket_view.h>
 #include <bnio/async_io/stop_transition.h>
 #include <bnio/async_io/time.h>
 #include <bnio/buffer.h>
-#include <bnio/detail/error_code.h>
+#include <bnio/common/error_code.h>
+#include <bnio/common/status_value.h>
+#include <bnio/common/stop_requested.h>
 #include <bnio/detail/posix/io_context/native_context.h>
 #include <bnio/detail/posix/io_context/options.h>
 #include <bnio/detail/posix/io_context/steady_timer.h>
 #include <bnio/detail/posix/io_context/timer_types.h>
-#include <bnio/detail/status_value.h>
-#include <bnio/detail/stop_requested.h>
 #include <bnio/export.h>
 #include <bnio/io_context_cpo.h>
 #include <bnio/ip.h>
@@ -37,8 +38,6 @@
 #include <system_error>
 #include <type_traits>
 #include <utility>
-
-#include "bnio/async_io/dns/query.h"
 
 namespace bnio {
 
@@ -956,8 +955,5 @@ class BNIO_EXPORT io_context {
 };
 
 }  // namespace bnio
-
-#include <bnio/detail/posix/io_context/native_io.h>
-#include <bnio/detail/posix/io_context/schedule_policy.h>
 
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_

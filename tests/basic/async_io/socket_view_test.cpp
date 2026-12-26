@@ -2,6 +2,7 @@
 #include <bnio/async_io/buffer_view.h>
 #include <bnio/async_io/ip/tcp.h>
 #include <bnio/async_io/socket_view.h>
+#include <bnio/base/socket.h>
 #include <bnio/config/system.h>
 #include <gtest/gtest.h>
 #include <netinet/in.h>
@@ -240,4 +241,12 @@ TEST(SocketViewTest, behavior) {
                              const sockaddr*, socklen_t>);
   static_assert(!can_listen<bnio::async_io::datagram_socket_view, int>);
   static_assert(!has_sync_datagram_io<bnio::async_io::datagram_socket_view>);
+}
+
+TEST(SocketAddressTest, base_wrappers_return_negative_errno) {
+  sockaddr_storage storage{};
+  auto* address = reinterpret_cast<sockaddr*>(&storage);
+  socklen_t size = sizeof(storage);
+  EXPECT_EQ(bnio::base::peer_address(-1, address, &size), -EBADF);
+  EXPECT_EQ(bnio::base::local_address(-1, address, &size), -EBADF);
 }

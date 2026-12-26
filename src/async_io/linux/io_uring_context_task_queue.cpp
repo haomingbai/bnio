@@ -61,8 +61,8 @@ void io_uring_context::unregister_local_state() noexcept {
   // already unlinked in end_wait().
   io_uring_worker_state_list& suspend = global_state_->workers;
   std::lock_guard<std::mutex> guard(suspend.lock);
-  if (io_uring_local_state_in_list(suspend, &local_state_)) {
-    io_uring_unlink_local_state(suspend, &local_state_);
+  if (suspend.contains(&local_state_)) {
+    suspend.unlink(&local_state_);
   }
 }
 
@@ -82,7 +82,7 @@ void io_uring_context::begin_wait() noexcept {
   {
     io_uring_worker_state_list& suspend = global_state_->workers;
     std::lock_guard<std::mutex> guard(suspend.lock);
-    io_uring_link_local_state(suspend, &local_state_);
+    suspend.link(&local_state_);
   }
   [[maybe_unused]] const std::size_t previous =
       global_state_->awake_workers.fetch_sub(1, std::memory_order_acq_rel);
@@ -94,7 +94,7 @@ void io_uring_context::end_wait() noexcept {
   {
     io_uring_worker_state_list& suspend = global_state_->workers;
     std::lock_guard<std::mutex> guard(suspend.lock);
-    io_uring_unlink_local_state(suspend, &local_state_);
+    suspend.unlink(&local_state_);
   }
   global_state_->awake_workers.fetch_add(1, std::memory_order_acq_rel);
   run_state_.waiting.store(false, std::memory_order_release);

@@ -2,7 +2,9 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 
+#include <cerrno>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <system_error>
 #include <tuple>
@@ -353,3 +355,29 @@ TEST(SslConceptTest, ssl_context_errors_and_ownership) {
 }
 
 }  // namespace
+
+TEST(SslConceptTest, session_id_context_length_cannot_wrap) {
+  bnio::ssl::context context(bnio::ssl::context_method::tls_server);
+  const unsigned char sid[] = {42};
+  EXPECT_FALSE(context.set_session_id_context(sid, sizeof(sid)));
+  if constexpr (sizeof(std::size_t) > sizeof(unsigned int)) {
+    const auto too_large =
+        static_cast<std::size_t>(std::numeric_limits<unsigned int>::max()) + 1;
+    EXPECT_EQ(context.set_session_id_context(sid, too_large),
+              std::errc::invalid_argument);
+  }
+}
+
+TEST(SslConceptTest, openssl_error_preserves_the_unsigned_code_in_messages) {
+  const auto missing = bnio::ssl::make_no_ssl_error();
+  EXPECT_EQ(missing.message(), "no OpenSSL error was recorded");
+#ifdef ERR_SYSTEM_FLAG
+  const auto code = static_cast<unsigned long>(ERR_SYSTEM_FLAG) | EACCES;
+  auto error = bnio::ssl::make_openssl_error(code);
+  ASSERT_NE(error, missing);
+  EXPECT_EQ(static_cast<unsigned int>(error.value()), code);
+  char expected[256]{};
+  ERR_error_string_n(code, expected, sizeof(expected));
+  EXPECT_EQ(error.message(), expected);
+#endif
+}

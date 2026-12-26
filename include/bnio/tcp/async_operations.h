@@ -16,25 +16,25 @@
 
 namespace bnio::tcp {
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto socket::async_read(Scheduler scheduler, Buffer&& buffer, int flags) {
   return detail::socket_read(std::move(scheduler), view(),
                              std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto socket::async_read_some(Scheduler scheduler, Buffer&& buffer, int flags) {
   return detail::socket_read_some(std::move(scheduler), view(),
                                   std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto socket::async_write(Scheduler scheduler, Buffer&& buffer, int flags) {
   return detail::socket_write(std::move(scheduler), view(),
                               std::forward<Buffer>(buffer), flags);
 }
 
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto socket::async_write_some(Scheduler scheduler, Buffer&& buffer, int flags) {
   return detail::socket_write_some(std::move(scheduler), view(),
                                    std::forward<Buffer>(buffer), flags);

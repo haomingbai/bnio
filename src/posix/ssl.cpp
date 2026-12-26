@@ -19,8 +19,8 @@ namespace bnio {
 
 namespace {
 
-// Value reported by make_no_ssl_error(). Real OpenSSL codes are non-negative
-// (ERR_get_error() returns 0 only for an empty queue), so -1 cannot collide.
+// Reserve the all-ones value for an empty error queue. OpenSSL system
+// errors set the high bit and carry a native errno in the low bits.
 constexpr int k_no_ssl_error_value = -1;
 
 class openssl_category final : public std::error_category {
@@ -32,7 +32,10 @@ class openssl_category final : public std::error_category {
       return "no OpenSSL error was recorded";
     }
     std::array<char, 256> buffer{};
-    ERR_error_string_n(static_cast<unsigned long>(value), buffer.data(),
+    // OpenSSL's ERR_SYSTEM_FLAG may set the sign bit of its 32-bit error.
+    // Convert through unsigned int to preserve the code without LP64 sign
+    // extension.
+    ERR_error_string_n(static_cast<unsigned int>(value), buffer.data(),
                        buffer.size());
     return buffer.data();
   }

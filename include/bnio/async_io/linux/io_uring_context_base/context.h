@@ -216,7 +216,6 @@ class BNIO_EXPORT io_uring_context {
     run_ready_tasks,
     wait_for_work,
     finish_drain,
-    finished,
   };
 
   /** Publishes a local queue's operations to the shared CPU queue. */
@@ -291,9 +290,6 @@ class BNIO_EXPORT io_uring_context {
 
   /** Waits for work when no tasks are immediately ready. */
   [[nodiscard]] run_phase handle_wait_for_work() noexcept;
-
-  /** Drains remaining work during shutdown. */
-  [[nodiscard]] run_phase handle_finish_drain() noexcept;
 
   /** Polls briefly for CQEs or posted tasks before blocking. */
   [[nodiscard]] run_phase spin_for_work() noexcept;

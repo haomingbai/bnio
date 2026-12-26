@@ -9,10 +9,10 @@
 
 #include <bnio/async_io/dns.h>
 #include <bnio/async_io/linux/io_uring_context_base.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/status_value.h>
+#include <bnio/common/stop_requested.h>
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <cstddef>
 #include <string_view>
@@ -74,65 +74,28 @@ class io_uring_resolve_operation : public io_uring_operation_base {
    * abort, so no other path yields a stopped completion.
    */
   void start() noexcept {
-    if (stop_requested()) {
-      completion_ = completion_kind::stopped;
-      (void)context_->post(*this);
-      return;
-    }
-
-    completion_ = completion_kind::value;
+    stopped_ = bnio::detail::stop_requested(receiver_);
     (void)context_->post(*this);
   }
 
-  /**
-   * Runs the synchronous resolver and completes the receiver.
-   *
-   * Only a stop-token cancel observed at start() reaches the stopped
-   * branch; stop tokens are monotonic, so no further arbitration is
-   * needed.
-   */
+  /** Delivers cancellation sampled at start or runs the queued lookup. */
   void execute() noexcept override {
-    switch (completion_) {
-      case completion_kind::value:
-        complete_resolve();
-        break;
-      case completion_kind::stopped:
-        bexec::set_stopped(std::move(receiver_));
-        break;
+    if (stopped_) {
+      bexec::set_stopped(std::move(receiver_));
+      return;
     }
-  }
-
- private:
-  enum class completion_kind {
-    value,
-    stopped,
-  };
-
-  /**
-   * Returns whether the receiver environment has requested cancellation.
-   */
-  [[nodiscard]] bool stop_requested() const noexcept {
-    auto env = bexec::get_env(receiver_);
-    auto token = bexec::query(env, bexec::get_stop_token);
-    return token.stop_requested();
-  }
-
-  /**
-   * Runs the async_io platform resolver helper; success and failure both
-   * exit through set_value(ec, count).
-   */
-  void complete_resolve() noexcept {
     std::size_t count = 0;
     const std::error_code ec =
         bnio::async_io::resolve_dns(query_, result_, count);
     bnio::detail::set_status_value(std::move(receiver_), ec, count);
   }
 
+ private:
   io_uring_context* context_;
   bnio::async_io::dns_query query_;
   bnio::async_io::dns_result_view result_;
   std::remove_cvref_t<Receiver> receiver_;
-  completion_kind completion_ = completion_kind::value;
+  bool stopped_ = false;
 };
 
 /**

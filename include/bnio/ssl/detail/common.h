@@ -8,7 +8,7 @@
 #define BNIO_SSL_DETAIL_COMMON_H_
 
 #include <bnio/buffer.h>
-#include <bnio/detail/stop_requested.h>
+#include <bnio/common/stop_requested.h>
 #include <bnio/ssl/base/errors.h>
 // Keep this header self-contained: clang-format sorting once processed it
 // before the ssl umbrella header and exposed the missing include below.
@@ -52,6 +52,8 @@ enum class resume_action {
   flush_output,
   // Resume another SSL attempt after an internal transport step.
   handshake,
+  // Kept for source compatibility with earlier detail state-machine users.
+  // Current read/write operations use application_io directly.
   application_read,
   application_write,
   shutdown,
@@ -101,7 +103,7 @@ decltype(auto) make_transport_read_sender(Scheduler& scheduler,
                                           tcp::stream<NextLayer>& stream,
                                           void* data, std::size_t size) {
   auto buffer = bnio::buffer(data, size);
-  return stream.lowest_layer().async_read_some(scheduler, buffer);
+  return stream.next_layer().async_read_some(scheduler, buffer);
 }
 
 template <class Scheduler, class NextLayer>
@@ -109,8 +111,7 @@ decltype(auto) make_transport_write_sender(Scheduler& scheduler,
                                            tcp::stream<NextLayer>& stream,
                                            const void* data, std::size_t size) {
   auto buffer = bnio::buffer(data, size);
-  return stream.lowest_layer().async_write_some(scheduler, buffer,
-                                                MSG_NOSIGNAL);
+  return stream.next_layer().async_write_some(scheduler, buffer, MSG_NOSIGNAL);
 }
 
 }  // namespace detail

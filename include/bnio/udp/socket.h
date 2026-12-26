@@ -159,7 +159,7 @@ class BNIO_EXPORT socket {
    *
    * Completion delivers set_value(std::error_code, bytes) or set_stopped().
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_send(Scheduler scheduler, Buffer&& buffer,
                                 int flags = 0);
 
@@ -169,7 +169,7 @@ class BNIO_EXPORT socket {
    *
    * Completion delivers set_value(std::error_code, bytes) or set_stopped().
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_receive(Scheduler scheduler, Buffer&& buffer,
                                    int flags = 0);
 
@@ -181,7 +181,7 @@ class BNIO_EXPORT socket {
    *
    * Completion delivers set_value(std::error_code, bytes) or set_stopped().
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_send_to(Scheduler scheduler, Buffer&& buffer,
                                    const ip::endpoint& endpoint, int flags = 0);
 
@@ -191,7 +191,7 @@ class BNIO_EXPORT socket {
    *
    * Completion delivers set_value(std::error_code, bytes) or set_stopped().
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_receive_from(Scheduler scheduler, Buffer&& buffer,
                                         ip::endpoint& endpoint, int flags = 0);
 

@@ -4,8 +4,8 @@
  */
 
 #pragma once
-#ifndef BNIO_DETAIL_STOP_REQUESTED_H_
-#define BNIO_DETAIL_STOP_REQUESTED_H_
+#ifndef BNIO_COMMON_STOP_REQUESTED_H_
+#define BNIO_COMMON_STOP_REQUESTED_H_
 
 #include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
@@ -20,4 +20,4 @@ template <class Receiver>
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_STOP_REQUESTED_H_
+#endif  // BNIO_COMMON_STOP_REQUESTED_H_

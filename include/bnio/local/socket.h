@@ -7,10 +7,10 @@
 #ifndef BNIO_LOCAL_SOCKET_H_
 #define BNIO_LOCAL_SOCKET_H_
 
-#include <bnio/async_io/local/protocol.h>
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/buffer.h>
 #include <bnio/export.h>
+#include <bnio/local/protocol.h>
 #include <sys/socket.h>
 
 #include <system_error>
@@ -121,12 +121,12 @@ class BNIO_EXPORT stream_socket {
    * @pre Flags must consume and store the reported bytes. Use
    * async_read_some() for MSG_PEEK. MSG_TRUNC is unsupported here.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_read(Scheduler scheduler, Buffer&& buffer,
                                 int flags = 0);
 
   /** One read attempt; short reads are returned as-is. */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_read_some(Scheduler scheduler, Buffer&& buffer,
                                      int flags = 0);
 
@@ -134,14 +134,14 @@ class BNIO_EXPORT stream_socket {
    * Creates a sender that writes the whole buffer, retrying short writes
    * until complete or an error/stopped signal occurs.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_write(Scheduler scheduler, Buffer&& buffer,
                                  int flags = 0);
 
   /**
    * Creates a sender for one write operation without retrying short writes.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_write_some(Scheduler scheduler, Buffer&& buffer,
                                       int flags = 0);
 
@@ -341,14 +341,14 @@ class BNIO_EXPORT datagram_socket {
    * Sends exactly one datagram from @p buffer to the default peer set by
    * connect().
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_send(Scheduler scheduler, Buffer&& buffer,
                                 int flags = 0);
 
   /**
    * Receives exactly one datagram into @p buffer from the default peer.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_receive(Scheduler scheduler, Buffer&& buffer,
                                    int flags = 0);
 
@@ -356,7 +356,7 @@ class BNIO_EXPORT datagram_socket {
    * Sends one datagram to @p endpoint. With io_context an invalid
    * destination reports invalid_argument even if a default peer is set.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_send_to(Scheduler scheduler, Buffer&& buffer,
                                    const async_io::local::endpoint& endpoint,
                                    int flags = 0);
@@ -365,7 +365,7 @@ class BNIO_EXPORT datagram_socket {
    * Receives one datagram into @p buffer and stores the source endpoint in
    * @p endpoint.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_receive_from(Scheduler scheduler, Buffer&& buffer,
                                         async_io::local::endpoint& endpoint,
                                         int flags = 0);

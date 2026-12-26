@@ -11,7 +11,7 @@
 #include <bnio/async_io/descriptor_view.h>
 #include <bnio/async_io/linux/detail/io_uring_request_operation.h>
 #include <bnio/async_io/linux/io_uring_context_base/context.h>
-#include <bnio/async_io/linux/io_uring_operations/random_access_file.h>
+#include <bnio/async_io/linux/io_uring_operations/helpers.h>
 #include <bnio/async_io/random_access_file.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>

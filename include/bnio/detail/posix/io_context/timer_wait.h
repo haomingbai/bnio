@@ -3,14 +3,13 @@
  * @brief Timer wait async operation.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_TIMER_WAIT_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_TIMER_WAIT_H_
 
-#include <bnio/detail/error_code.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/error_code.h>
+#include <bnio/common/status_value.h>
+#include <bnio/detail/posix/io_context/class.h>
 
 #include <system_error>
 #include <type_traits>
@@ -86,5 +85,4 @@ class timer_wait_sender {
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_TIMER_WAIT_H_

@@ -7,7 +7,7 @@
 #ifndef BNIO_SSL_DETAIL_READ_WRITE_OPERATION_H_
 #define BNIO_SSL_DETAIL_READ_WRITE_OPERATION_H_
 
-#include <bnio/detail/status_value.h>
+#include <bnio/common/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/read_write/step.h>
 

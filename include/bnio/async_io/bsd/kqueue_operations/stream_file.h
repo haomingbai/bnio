@@ -12,7 +12,7 @@
 #include <bnio/async_io/bsd/kqueue_operations/file_common.h>
 #include <bnio/async_io/buffer_view.h>
 #include <bnio/async_io/descriptor_view.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/status_value.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>

@@ -13,7 +13,7 @@ see [`usage/index.md`](usage/index.md); for runnable samples see
 | C++ compiler  | C++20           | GCC 12+ or Clang 16+                 |
 | CMake         | 3.20            |                                      |
 | liburing      | 2.1             | Linux only; `pkg-config` required    |
-| OpenSSL       | 1.1.1           | `pkg-config` required; TLS feature   |
+| OpenSSL       | 1.1.1           | Required with `BNIO_ENABLE_SSL=ON`   |
 | bexec         | 0.2.0           | Package, source tree, or FetchContent |
 
 Linux builds use the liburing version reported by `pkg-config`. With
@@ -50,6 +50,7 @@ with `ctest --test-dir build -R '<case name>' --output-on-failure`.
 | `BNIO_BUILD_ASIO_EXAMPLES`     | `OFF`        | Build Asio examples and fetch Asio           |
 | `BNIO_INSTALL`                 | top-level    | Generate installation and package files      |
 | `BNIO_PACKAGE`                 | `OFF`        | Generate CPack DEB/RPM packaging rules       |
+| `BNIO_ENABLE_SSL`              | `ON` on POSIX | Build OpenSSL support and TLS examples and tests |
 | `BNIO_ENABLE_COVERAGE`         | `OFF`        | Instrument GCC/Clang builds for coverage     |
 | `BNIO_ENABLE_TSAN`             | `OFF`        | Build bnio targets with ThreadSanitizer      |
 | `BNIO_GOOGLETEST_PROVIDER`     | `AUTO`       | `AUTO`, `FIND_PACKAGE`, `FETCH` (tests only)  |
@@ -62,6 +63,11 @@ with `ctest --test-dir build -R '<case name>' --output-on-failure`.
 When `bnio` is included with `add_subdirectory()` or `FetchContent`, tests,
 examples, and installation rules default to off so they do not modify the
 parent project's build.
+
+Set `BNIO_ENABLE_SSL=OFF` to use TCP, UDP, local sockets, DNS, timers and
+files without OpenSSL. The installed `bnio::bnio` target and `bnio.pc`
+omit OpenSSL and define `BNIO_DISABLE_SSL`. Use `#if defined(BNIO_HAS_SSL)`
+after including `<bnio/bnio.h>` to guard optional TLS code.
 
 ### Checking allocations with ThreadSanitizer
 
@@ -174,7 +180,7 @@ target_link_libraries(your_target PRIVATE bnio::bnio)
 ### pkg-config
 
 The installation provides `bnio.pc`. On Linux it carries the required
-`bexec`, OpenSSL, and liburing metadata:
+`bexec` and liburing metadata, plus OpenSSL when TLS is enabled.
 
 ```sh
 c++ -std=c++20 app.cpp $(pkg-config --cflags --libs bnio)

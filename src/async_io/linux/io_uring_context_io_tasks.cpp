@@ -178,6 +178,7 @@ int io_uring_context::enable_ring() noexcept {
 
 void io_uring_context::assert_running() const noexcept {
 #ifndef NDEBUG
+  assert(global_state_ != nullptr);
   const context_state s = run_state_.state.load(std::memory_order_acquire);
   assert(s == context_state::running || s == context_state::finishing);
 #endif

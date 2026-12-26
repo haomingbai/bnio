@@ -3,11 +3,12 @@
  * @brief Random access file I/O operation sender factories.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_RANDOM_ACCESS_FILE_IO_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_RANDOM_ACCESS_FILE_IO_H_
+
+#include <bnio/detail/posix/io_context/file_factories.h>
+#include <bnio/detail/posix/io_context/transfer_all.h>
 
 namespace bnio {
 
@@ -72,5 +73,4 @@ auto io_context::basic_scheduler<Kind>::async_write_some(
 
 }  // namespace bnio
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_RANDOM_ACCESS_FILE_IO_H_
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_RANDOM_ACCESS_FILE_IO_H_

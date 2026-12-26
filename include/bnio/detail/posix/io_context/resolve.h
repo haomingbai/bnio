@@ -3,14 +3,13 @@
  * @brief CPU-queued DNS sender shared by the POSIX schedulers.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_
 
 #include <bnio/async_io/dns/resolve.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/status_value.h>
+#include <bnio/detail/posix/io_context/schedule_policy.h>
 
 #include <system_error>
 #include <type_traits>
@@ -95,5 +94,4 @@ class resolve_sender {
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_

@@ -2,10 +2,10 @@
 
 This repository is a CMake-based C++20 async I/O library.
 
-> **Public API scope**: The public API consists only of the interfaces exposed
-> through the umbrella header `<bnio/bnio.h>`. Subdirectories `async_io/` and
-> `base/` are internal implementation details. Users should only
-> `#include <bnio/bnio.h>`.
+> **Public API scope**: The public API is grouped through the umbrella header
+> `<bnio/bnio.h>`. The `base/` and `async_io/` namespaces contain low-level
+> vocabulary and implementation details. Include narrower public headers when
+> a component needs them.
 
 ## Public Headers (`include/bnio/`)
 
@@ -120,7 +120,7 @@ This repository is a CMake-based C++20 async I/O library.
 High-level async runtime, stream owners, and buffer types.
 
 - `io_context.h` — public platform-neutral `io_context` umbrella.
-- `detail/error_code.h` — shared empty `std::error_code` sentinel for async-I/O
+- `common/error_code.h` — shared empty `std::error_code` sentinel for async-I/O
   completion hot paths (internal implementation detail).
 - `detail/posix/io_context/class.h` — the shared `io_context` class definition and
   scheduler surface.
@@ -145,9 +145,8 @@ High-level async runtime, stream owners, and buffer types.
   arguments to Layer 2 requests. Linux probes and SQE preparation live in
   `async_io/linux/detail/`. BSD readiness and retry live in
   `async_io/bsd/kqueue_operations/`.
-- `detail/posix/io_context/scheduler_operations.h` — scheduler-level I/O senders.
 - `ssl/detail/common.h` — shared SSL operation helpers.
-- `detail/stop_requested.h` — shared query for receiver cancellation.
+- `common/stop_requested.h` — shared query for receiver cancellation.
 - `ssl/detail/state_machine.h` — shared SSL operation state machine base.
 - `ssl/detail/handshake_concepts.h` — handshake resume-factory concepts.
 - `ssl/detail/handshake_pause_table.h` — mapping from OpenSSL pause returns
@@ -170,6 +169,8 @@ High-level async runtime, stream owners, and buffer types.
   the child in place, commits reads and adopts successful accepts.
 - `buffer/` — buffer types:
   - `basic.h` — `mutable_buffer` and `const_buffer`.
+  - `dynamic.h` — generic `basic_dynamic_buffer<Storage>` adapter for
+    resizable random-access byte storage.
   - `dynamic_string.h` — `dynamic_string_buffer`.
   - `dynamic_byte_vector.h` — `dynamic_byte_vector_buffer`.
   - `holders.h` — socket and TLS buffer views and dynamic read reservations.
@@ -179,9 +180,11 @@ High-level async runtime, stream owners, and buffer types.
   - `async_operations.h` — TCP async sender factories.
   - `layers.h` — TCP layer type list for SSL streams.
 - `udp/` — UDP datagram owner and sender factories:
+  - `resolve.h` — UDP resolution query factory.
   - `socket.h` — `udp::socket` lifecycle and async sender declarations.
   - `async_operations.h` — connected and endpoint-aware UDP senders.
 - `local/` — local (AF_UNIX) stream/datagram owners and sender factories:
+  - `protocol.h` — local endpoint and protocol owner aliases.
   - `socket.h` — `local::stream_socket` and `local::datagram_socket` lifecycle
     and async sender declarations.
   - `acceptor.h` — `local::stream_acceptor` lifecycle and async sender
@@ -196,8 +199,6 @@ High-level async runtime, stream owners, and buffer types.
     the non-owning `view()`; holds no callback storage).
   - `base/context_view.h` — `ssl::base::context_view` non-owning view over a
     native `SSL_CTX` with the configuration/query surface.
-  - `base/alpn.h` — destruction interface for heap-allocated callback
-    arguments.
   - `base/bio_pair.h` — memory BIO pair assembly facility.
   - `callback.h` — callback result enumerators (`client_hello_result`,
     `cert_result`) and the framework-built proxies (`alert_out`, `sni_out`,
@@ -229,6 +230,8 @@ High-level async runtime, stream owners, and buffer types.
     sender types).
 - `io_context_cpo/` — I/O CPOs and concepts:
   - `instances.h` — CPO object instances.
+  - `operation.h` — shared owner and provider forwarding.
+  - `datagram.h` — connected and endpoint-aware datagram operations.
   - `concepts.h` — `reads_bytes`, `writes_bytes`, etc.
   - `read.h` — `async_read` / `async_read_some` CPOs.
   - `write.h` — `async_write` / `async_write_some` CPOs.

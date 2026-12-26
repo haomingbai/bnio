@@ -12,10 +12,6 @@
 
 namespace bnio::async_io::linux_native {
 
-void io_uring_task_queue_state::leave_awake_worker() noexcept {
-  async_io::detail::leave_awake_worker(*this);
-}
-
 bool io_uring_context::enter_run() noexcept {
   bool expected_active = false;
   if (!run_state_.run_active.compare_exchange_strong(
@@ -71,26 +67,9 @@ void io_uring_context::run() noexcept {
     return;
   }
 
-  run_phase phase = run_phase::run_ready_tasks;
-
-  while (phase != run_phase::finished) {
-    switch (phase) {
-      case run_phase::run_ready_tasks:
-        phase = handle_run_ready_tasks();
-        break;
-
-      case run_phase::wait_for_work:
-        phase = handle_wait_for_work();
-        break;
-
-      case run_phase::finish_drain:
-        phase = handle_finish_drain();
-        break;
-
-      case run_phase::finished:
-        break;
-    }
-  }
+  async_io::detail::run_worker([this] { return handle_run_ready_tasks(); },
+                               [this] { return handle_wait_for_work(); });
+  finish();
 
   // Unregister the local state before it is destroyed, so a concurrent
   // directed wakeup can never touch a dangling local_state.
@@ -187,11 +166,6 @@ io_uring_context::run_phase io_uring_context::handle_wait_for_work() noexcept {
   return wait_for_io_work();
 }
 
-io_uring_context::run_phase io_uring_context::handle_finish_drain() noexcept {
-  finish();
-  return run_phase::finished;
-}
-
 io_uring_context::run_phase io_uring_context::spin_for_work() noexcept {
   // Bounded busy-spin: check CQEs, CPU tasks, and timers up to
   // wait_spin_count times to avoid the syscall cost of a quick completion.
@@ -227,18 +201,10 @@ io_uring_context::run_phase io_uring_context::wait_for_io_work() noexcept {
     return timeout_result;
   }
 
-  switch (rearm_wake_polls_for_wait()) {
-    case run_phase::run_ready_tasks:
-      end_wait();
-      return run_phase::run_ready_tasks;
-    case run_phase::finish_drain:
-      end_wait();
-      return run_phase::finish_drain;
-    case run_phase::wait_for_work:
-      break;
-    case run_phase::finished:
-      // Unreachable: rearm_wake_polls_for_wait() never returns finished.
-      break;
+  const run_phase rearmed = rearm_wake_polls_for_wait();
+  if (rearmed != run_phase::wait_for_work) {
+    end_wait();
+    return rearmed;
   }
 
   // Invariant: io_uring_enter below is never entered unbounded without a
@@ -315,18 +281,7 @@ io_uring_context::run_phase io_uring_context::prepare_wait_timeout(
 }
 
 void io_uring_context::complete_pending_stop() noexcept {
-  if (global_state_ == nullptr) {
-    return;
-  }
-  if (global_state_->stop_requested.load(std::memory_order_acquire) == 0) {
-    return;
-  }
-  if (global_state_->closing_requested()) {
-    return;
-  }
-  if (global_state_->complete_stop != nullptr) {
-    global_state_->complete_stop(global_state_->complete_stop_owner);
-  }
+  if (global_state_) global_state_->complete_pending_stop();
 }
 
 bool io_uring_context::stop_requested() const noexcept {

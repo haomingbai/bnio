@@ -26,6 +26,9 @@
 
 #if defined(BNIO_HAS_IO_CONTEXT_POSIX)
 #define BNIO_HAS_IO_CONTEXT 1
+#if !defined(BNIO_DISABLE_SSL)
+#define BNIO_HAS_SSL 1
+#endif
 #endif
 
 #endif  // BNIO_IO_CONTEXT_CONFIG_H_

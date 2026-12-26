@@ -13,20 +13,22 @@
 
 #include <sys/socket.h>
 
+#include <cerrno>
+
 namespace bnio::base {
 
 /** getpeername(2) wrapper; stores the peer address of a connected socket in
- *  @p address (return value/errno unchanged). */
+ *  @p address (zero on success, negative errno on failure). */
 [[nodiscard]] inline int peer_address(int descriptor, sockaddr* address,
                                       socklen_t* size) noexcept {
-  return ::getpeername(descriptor, address, size);
+  return ::getpeername(descriptor, address, size) == 0 ? 0 : -errno;
 }
 
 /** getsockname(2) wrapper; stores the locally bound address of a socket in
- *  @p address (return value/errno unchanged). */
+ *  @p address (zero on success, negative errno on failure). */
 [[nodiscard]] inline int local_address(int descriptor, sockaddr* address,
                                        socklen_t* size) noexcept {
-  return ::getsockname(descriptor, address, size);
+  return ::getsockname(descriptor, address, size) == 0 ? 0 : -errno;
 }
 
 }  // namespace bnio::base

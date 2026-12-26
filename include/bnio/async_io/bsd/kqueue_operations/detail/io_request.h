@@ -8,10 +8,10 @@
 #define BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_DETAIL_IO_REQUEST_H_
 
 #include <bnio/async_io/bsd/kqueue_context_base.h>
-#include <bnio/detail/error_code.h>
+#include <bnio/common/error_code.h>
+#include <bnio/common/stop_requested.h>
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <cerrno>
 #include <system_error>
@@ -19,14 +19,6 @@
 #include <utility>
 
 namespace bnio::async_io::bsd_native::detail {
-
-/** Returns whether the receiver's associated stop token is canceled. */
-template <class Receiver>
-[[nodiscard]] bool stop_requested(const Receiver& receiver) noexcept {
-  auto environment = bexec::get_env(receiver);
-  auto token = bexec::query(environment, bexec::get_stop_token);
-  return token.stop_requested();
-}
 
 /** Returns whether the result is a transient would-block (-EAGAIN or
  *  -EWOULDBLOCK) requiring another readiness round. */
@@ -131,7 +123,7 @@ class kqueue_ready_io_operation : public kqueue_request_operation<Request> {
   /** Starts: checks the stop token, tries an immediate nonblocking I/O step,
    *  and otherwise publishes for passive preparation. */
   void start() noexcept {
-    if (detail::stop_requested(receiver_)) {
+    if (bnio::detail::stop_requested(receiver_)) {
       stopped_ = true;
       (void)context_->post(*this);
       return;
@@ -151,7 +143,7 @@ class kqueue_ready_io_operation : public kqueue_request_operation<Request> {
    */
   void execute() noexcept override {
     if (stopped_) {
-      if (detail::stop_requested(receiver_)) {
+      if (bnio::detail::stop_requested(receiver_)) {
         bexec::set_stopped(std::move(receiver_));
       } else {
         this->request_.set_value(

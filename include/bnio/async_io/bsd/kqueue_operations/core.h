@@ -8,10 +8,10 @@
 #define BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_CORE_H_
 
 #include <bnio/async_io/bsd/detail/kqueue_receiver_operation.h>
-#include <bnio/detail/error_code.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/error_code.h>
+#include <bnio/common/status_value.h>
+#include <bnio/common/stop_requested.h>
 
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <type_traits>
 #include <utility>
@@ -44,9 +44,7 @@ class kqueue_post_operation : public kqueue_operation_base {
   /** Posts the operation, sampling the receiver's stop token now: a
    *  canceled token yields set_stopped at completion. */
   void start() noexcept {
-    auto environment = bexec::get_env(receiver_);
-    auto token = bexec::query(environment, bexec::get_stop_token);
-    stopped_ = token.stop_requested();
+    stopped_ = bnio::detail::stop_requested(receiver_);
     (void)context_->post(*this);
   }
 

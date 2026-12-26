@@ -7,7 +7,6 @@
 #ifndef BNIO_SSL_BASE_H_
 #define BNIO_SSL_BASE_H_
 
-#include <bnio/ssl/base/alpn.h>
 #include <bnio/ssl/base/bio_pair.h>
 #include <bnio/ssl/base/context_base.h>
 #include <bnio/ssl/base/context_view.h>

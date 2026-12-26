@@ -39,7 +39,7 @@ auto stream<NextLayer>::async_handshake(Scheduler scheduler,
 }
 
 template <class NextLayer>
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto stream<NextLayer>::async_read(Scheduler scheduler, Buffer&& buffer, int) {
   return detail::make_io_sender<detail::application_io::read, false>(
       std::move(scheduler), *this,
@@ -47,14 +47,14 @@ auto stream<NextLayer>::async_read(Scheduler scheduler, Buffer&& buffer, int) {
 }
 
 template <class NextLayer>
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
 auto stream<NextLayer>::async_read_some(Scheduler scheduler, Buffer&& buffer,
                                         int flags) {
   return async_read(std::move(scheduler), std::forward<Buffer>(buffer), flags);
 }
 
 template <class NextLayer>
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto stream<NextLayer>::async_write(Scheduler scheduler, Buffer&& buffer, int) {
   return detail::make_io_sender<detail::application_io::write, true>(
       std::move(scheduler), *this,
@@ -62,7 +62,7 @@ auto stream<NextLayer>::async_write(Scheduler scheduler, Buffer&& buffer, int) {
 }
 
 template <class NextLayer>
-template <class Scheduler, class Buffer>
+template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
 auto stream<NextLayer>::async_write_some(Scheduler scheduler, Buffer&& buffer,
                                          int) {
   return detail::make_io_sender<detail::application_io::write, false>(

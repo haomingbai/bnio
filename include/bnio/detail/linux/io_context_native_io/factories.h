@@ -3,14 +3,14 @@
  * @brief Linux native I/O sender factories.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FACTORIES_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FACTORIES_H_
 
 #include <bnio/async_io/linux/detail/socket_request.h>
-#include <bnio/detail/linux/io_context_native_io/file_factories.h>
+#include <bnio/async_io/local/socket_view.h>
+#include <bnio/async_io/socket_view.h>
+#include <bnio/ip.h>
 
 namespace bnio::detail {
 
@@ -129,5 +129,4 @@ namespace bnio::detail {
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #endif  // BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FACTORIES_H_

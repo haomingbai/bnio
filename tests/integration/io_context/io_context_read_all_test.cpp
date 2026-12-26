@@ -8,8 +8,11 @@
 // Callers that need single-read behavior use async_read_some (see
 // io_context_read_write_test.cpp).
 
+#include <bnio/io_context/config.h>
 #include <bnio/local.h>
+#if defined(BNIO_HAS_SSL)
 #include <bnio/ssl.h>
+#endif
 #include <bnio/tcp.h>
 #include <bnio/udp.h>
 #include <gtest/gtest.h>
@@ -66,8 +69,10 @@ TEST(IoContextReadAllTest, dynamic_reads_release_unused_bytes_before_delivery) {
   bnio::local::stream_socket local;
   bnio::udp::socket udp;
   bnio::local::datagram_socket datagram;
+#if defined(BNIO_HAS_SSL)
   bnio::ssl::context ssl(bnio::ssl::context_method::tls_client);
   bnio::ssl::tcp::stream tls{bnio::local::stream_socket{}, ssl};
+#endif
   bexec::inplace_stop_source source;
   (void)source.request_stop();
   auto check = [&](auto read, bool token) {
@@ -86,7 +91,9 @@ TEST(IoContextReadAllTest, dynamic_reads_release_unused_bytes_before_delivery) {
     check([&](auto b) { return udp.async_receive(scheduler, b); }, token);
     check([&](auto b) { return datagram.async_receive(scheduler, b); }, token);
   }
+#if defined(BNIO_HAS_SSL)
   check([&](auto b) { return tls.async_read_some(scheduler, b); }, true);
+#endif
 }
 
 struct partial_reader {

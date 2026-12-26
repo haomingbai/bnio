@@ -9,15 +9,34 @@
 
 #include <bnio/async_io/buffer_view.h>
 
-#include <array>
+#include <concepts>
 #include <cstddef>
-#include <span>
-#include <string>
-#include <string_view>
+#include <ranges>
 #include <type_traits>
-#include <vector>
+#include <utility>
 
 namespace bnio {
+
+namespace detail {
+
+template <class Storage>
+using buffer_element_t =
+    std::remove_pointer_t<decltype(std::declval<Storage&>().data())>;
+
+// data() must cover size() consecutive elements in range order. Custom
+// iterators need not advertise contiguous_iterator to make this guarantee.
+template <class Storage>
+concept buffer_container =
+    std::ranges::random_access_range<Storage> && requires(Storage& storage) {
+      { storage.size() } -> std::convertible_to<std::size_t>;
+      requires std::is_pointer_v<decltype(storage.data())>;
+      requires std::same_as<std::remove_cv_t<buffer_element_t<Storage>>,
+                            std::ranges::range_value_t<Storage>>;
+      requires(!std::is_volatile_v<buffer_element_t<Storage>>);
+      requires std::is_trivially_copyable_v<buffer_element_t<Storage>>;
+    };
+
+}  // namespace detail
 
 /**
  * Non-owning view over mutable contiguous bytes; copying or moving captures
@@ -165,83 +184,21 @@ class const_buffer {
 }
 
 /**
- * Creates a mutable buffer view over a mutable span.
+ * Borrows the bytes of contiguous, trivially copyable elements. The pointer
+ * returned by data() determines writability, including for span and
+ * string_view. An owning container must outlive the view and any asynchronous
+ * operation.
  */
-template <class T, std::size_t Extent>
-[[nodiscard]] constexpr mutable_buffer buffer(
-    std::span<T, Extent> data) noexcept
-  requires(!std::is_const_v<T>)
-{
-  return {data.data(), data.size_bytes()};
-}
-
-/**
- * Creates an immutable buffer view over a const span.
- */
-template <class T, std::size_t Extent>
-[[nodiscard]] constexpr const_buffer buffer(
-    std::span<const T, Extent> data) noexcept {
-  return {data.data(), data.size_bytes()};
-}
-
-/**
- * Creates a mutable buffer view over a mutable array.
- */
-template <class T, std::size_t Size>
-[[nodiscard]] constexpr mutable_buffer buffer(
-    std::array<T, Size>& data) noexcept
-  requires(!std::is_const_v<T>)
-{
-  return {data.data(), sizeof(T) * data.size()};
-}
-
-/**
- * Creates an immutable buffer view over an array.
- */
-template <class T, std::size_t Size>
-[[nodiscard]] constexpr const_buffer buffer(
-    const std::array<T, Size>& data) noexcept {
-  return {data.data(), sizeof(T) * data.size()};
-}
-
-/**
- * Creates a mutable buffer view over a mutable vector.
- */
-template <class T, class Allocator>
-[[nodiscard]] mutable_buffer buffer(std::vector<T, Allocator>& data) noexcept
-  requires(!std::is_const_v<T>)
-{
-  return {data.data(), sizeof(T) * data.size()};
-}
-
-/**
- * Creates an immutable buffer view over a vector.
- */
-template <class T, class Allocator>
-[[nodiscard]] const_buffer buffer(
-    const std::vector<T, Allocator>& data) noexcept {
-  return {data.data(), sizeof(T) * data.size()};
-}
-
-/**
- * Creates a mutable buffer view over a string's character storage.
- */
-[[nodiscard]] inline mutable_buffer buffer(std::string& data) noexcept {
-  return {data.data(), data.size()};
-}
-
-/**
- * Creates an immutable buffer view over a string's character storage.
- */
-[[nodiscard]] inline const_buffer buffer(const std::string& data) noexcept {
-  return {data.data(), data.size()};
-}
-
-/**
- * Creates an immutable buffer view over a string_view.
- */
-[[nodiscard]] constexpr const_buffer buffer(std::string_view data) noexcept {
-  return {data.data(), data.size()};
+template <detail::buffer_container Storage>
+  requires std::ranges::borrowed_range<Storage>
+[[nodiscard]] constexpr auto buffer(Storage&& storage) noexcept(
+    noexcept(storage.data()) &&
+    noexcept(static_cast<std::size_t>(storage.size()))) {
+  using element = detail::buffer_element_t<Storage>;
+  using view = std::conditional_t<std::is_const_v<element>, const_buffer,
+                                  mutable_buffer>;
+  return view{storage.data(),
+              sizeof(element) * static_cast<std::size_t>(storage.size())};
 }
 
 }  // namespace bnio

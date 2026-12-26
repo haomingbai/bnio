@@ -9,10 +9,10 @@
 
 #include <bnio/async_io/bsd/kqueue_context_base.h>
 #include <bnio/async_io/dns.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/status_value.h>
+#include <bnio/common/stop_requested.h>
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <cstddef>
 #include <string_view>
@@ -58,55 +58,28 @@ class kqueue_resolve_operation : public kqueue_operation_base {
    * originate from this pre-check.
    */
   void start() noexcept {
-    if (stop_requested()) {
-      completion_ = completion_kind::stopped;
-      (void)context_->post(*this);
-      return;
-    }
-
-    completion_ = completion_kind::value;
+    stopped_ = bnio::detail::stop_requested(receiver_);
     (void)context_->post(*this);
   }
 
-  /** Runs the synchronous resolver and completes the receiver. */
+  /** Delivers cancellation sampled at start or runs the queued lookup. */
   void execute() noexcept override {
-    switch (completion_) {
-      case completion_kind::value:
-        complete_resolve();
-        break;
-      case completion_kind::stopped:
-        bexec::set_stopped(std::move(receiver_));
-        break;
+    if (stopped_) {
+      bexec::set_stopped(std::move(receiver_));
+      return;
     }
-  }
-
- private:
-  enum class completion_kind {
-    value,
-    stopped,
-  };
-
-  /** Returns whether the receiver's stop token is canceled. */
-  [[nodiscard]] bool stop_requested() const noexcept {
-    auto env = bexec::get_env(receiver_);
-    auto token = bexec::query(env, bexec::get_stop_token);
-    return token.stop_requested();
-  }
-
-  /** Resolves the query; both success and failure exit through
-   *  set_value(ec, count). */
-  void complete_resolve() noexcept {
     std::size_t count = 0;
     const std::error_code ec =
         bnio::async_io::resolve_dns(query_, result_, count);
     bnio::detail::set_status_value(std::move(receiver_), ec, count);
   }
 
+ private:
   kqueue_context* context_;
   bnio::async_io::dns_query query_;
   bnio::async_io::dns_result_view result_;
   std::remove_cvref_t<Receiver> receiver_;
-  completion_kind completion_ = completion_kind::value;
+  bool stopped_ = false;
 };
 
 /** Sender returned by kqueue_context DNS resolution APIs. */

@@ -7,7 +7,8 @@
 #ifndef BNIO_SSL_TCP_STREAM_CLASS_H_
 #define BNIO_SSL_TCP_STREAM_CLASS_H_
 
-#include <bnio/io_context.h>
+#include <bnio/buffer/holders.h>
+#include <bnio/ip.h>
 #include <bnio/ssl/base/bio_pair.h>
 #include <bnio/ssl/base/context_base.h>
 #include <bnio/ssl/base/context_view.h>
@@ -16,7 +17,7 @@
 #include <bnio/ssl/context_view.h>
 #include <bnio/ssl/detail/handshake_concepts.h>
 #include <bnio/ssl/stream_view.h>
-#include <bnio/tcp.h>
+#include <bnio/tcp/layers.h>
 #include <openssl/ssl.h>
 
 #include <span>
@@ -98,12 +99,12 @@ class stream {
     return next_layer_;
   }
 
-  /** Returns the lowest layer for asynchronous socket operations. */
+  /** Returns the underlying socket for direct native access. */
   [[nodiscard]] decltype(auto) lowest_layer() noexcept {
     return bnio::get_lowest_layer(next_layer_);
   }
 
-  /** Returns the lowest layer for asynchronous socket operations. */
+  /** Returns the underlying socket for direct native access. */
   [[nodiscard]] decltype(auto) lowest_layer() const noexcept {
     return bnio::get_lowest_layer(next_layer_);
   }
@@ -202,22 +203,22 @@ class stream {
                                      Factory&& factory);
 
   /** Creates a sender for one plaintext read; may complete with fewer bytes. */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_read(Scheduler scheduler, Buffer&& buffer,
                                 int flags = 0);
 
   /** Explicit read-some spelling of async_read; same contract. */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_read_some(Scheduler scheduler, Buffer&& buffer,
                                      int flags = 0);
 
   /** Creates a sender that writes the whole plaintext buffer through SSL. */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_write(Scheduler scheduler, Buffer&& buffer,
                                  int flags = 0);
 
   /** Creates a sender for one SSL_write step without retrying short writes. */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_write_some(Scheduler scheduler, Buffer&& buffer,
                                       int flags = 0);
 

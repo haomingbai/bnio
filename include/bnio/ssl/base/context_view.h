@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <system_error>
 
 namespace bnio::ssl::base {
@@ -224,6 +225,9 @@ class BNIO_EXPORT context_view {
   /** Sets the server-side session resumption scope. */
   [[nodiscard]] std::error_code set_session_id_context(
       const unsigned char* sid, std::size_t length) noexcept {
+    if (length > std::numeric_limits<unsigned int>::max()) {
+      return std::make_error_code(std::errc::invalid_argument);
+    }
     clear_errors();
     if (SSL_CTX_set_session_id_context(
             context_, sid, static_cast<unsigned int>(length)) == 1) {

@@ -10,10 +10,10 @@
 #include <bnio/async_io/linux/detail/io_uring_receiver_operation.h>
 #include <bnio/async_io/linux/io_uring_operations/helpers.h>
 #include <bnio/base/linux/submission_queue_entry.h>
-#include <bnio/detail/error_code.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/error_code.h>
+#include <bnio/common/status_value.h>
+#include <bnio/common/stop_requested.h>
 
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <chrono>
 #include <type_traits>
@@ -74,9 +74,7 @@ class io_uring_post_operation : public io_uring_operation_base {
    * Posts this operation to the context run loop.
    */
   void start() noexcept {
-    auto env = bexec::get_env(receiver_);
-    auto token = bexec::query(env, bexec::get_stop_token);
-    stopped_ = token.stop_requested();
+    stopped_ = bnio::detail::stop_requested(receiver_);
     (void)context_->post(*this);
   }
 

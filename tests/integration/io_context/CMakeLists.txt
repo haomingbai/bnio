@@ -36,61 +36,63 @@ bnio_add_integration_io_context_test(io_context_scheduler
 bnio_add_integration_io_context_test(io_context_defer_scheduler
                                      io_context_defer_scheduler_test.cpp
                                      PROPERTIES TIMEOUT 20)
-bnio_add_integration_io_context_test(ssl_error_precedence
-                                     ssl_error_precedence_test.cpp
-                                     PROPERTIES TIMEOUT 10)
-bnio_add_integration_io_context_test(ssl_error_queue_hygiene
-                                     ssl_error_queue_hygiene_test.cpp
-                                     PROPERTIES TIMEOUT 10)
-bnio_add_integration_io_context_test(ssl_handshake ssl_handshake_test.cpp)
-bnio_add_integration_io_context_test(ssl_handshake_retry
-                                     ssl_handshake_retry_test.cpp
-                                     PROPERTIES TIMEOUT 30)
-bnio_add_integration_io_context_test(ssl_handshake_retry_category
-                                     ssl_handshake_retry_category_test.cpp
-                                     PROPERTIES TIMEOUT 10)
-target_sources(
-  bnio_integration_io_context_ssl_handshake_retry_category_test
-  PRIVATE ssl_handshake_retry_category_peer.cpp)
-bnio_add_integration_io_context_test(ssl_transfer ssl_transfer_test.cpp)
-bnio_add_integration_io_context_test(ssl_alpn ssl_alpn_test.cpp)
-# The ALPN context-lifetime regressions (context destroyed or moved while
-# streams are still live) are only meaningful when a use-after-free is
-# actually detected, so this target is instrumented with AddressSanitizer.
-# The context and closure code lives in headers, which instruments the code
-# under test through this translation unit.
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT BNIO_ENABLE_TSAN)
-  target_compile_options(
-    bnio_integration_io_context_ssl_alpn_test
-    PRIVATE -fsanitize=address -fno-omit-frame-pointer)
-  target_link_options(
-    bnio_integration_io_context_ssl_alpn_test
-    PRIVATE -fsanitize=address)
+if(BNIO_ENABLE_SSL)
+  bnio_add_integration_io_context_test(ssl_error_precedence
+                                       ssl_error_precedence_test.cpp
+                                       PROPERTIES TIMEOUT 10)
+  bnio_add_integration_io_context_test(ssl_error_queue_hygiene
+                                       ssl_error_queue_hygiene_test.cpp
+                                       PROPERTIES TIMEOUT 10)
+  bnio_add_integration_io_context_test(ssl_handshake ssl_handshake_test.cpp)
+  bnio_add_integration_io_context_test(ssl_handshake_retry
+                                       ssl_handshake_retry_test.cpp
+                                       PROPERTIES TIMEOUT 30)
+  bnio_add_integration_io_context_test(ssl_handshake_retry_category
+                                       ssl_handshake_retry_category_test.cpp
+                                       PROPERTIES TIMEOUT 10)
+  target_sources(
+    bnio_integration_io_context_ssl_handshake_retry_category_test
+    PRIVATE ssl_handshake_retry_category_peer.cpp)
+  bnio_add_integration_io_context_test(ssl_transfer ssl_transfer_test.cpp)
+  bnio_add_integration_io_context_test(ssl_alpn ssl_alpn_test.cpp)
+  # The ALPN context-lifetime regressions (context destroyed or moved while
+  # streams are still live) are only meaningful when a use-after-free is
+  # actually detected, so this target is instrumented with AddressSanitizer.
+  # The context and closure code lives in headers, which instruments the code
+  # under test through this translation unit.
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT BNIO_ENABLE_TSAN)
+    target_compile_options(
+      bnio_integration_io_context_ssl_alpn_test
+      PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+    target_link_options(
+      bnio_integration_io_context_ssl_alpn_test
+      PRIVATE -fsanitize=address)
+  endif()
+  bnio_add_integration_io_context_test(ssl_sni ssl_sni_test.cpp
+                                       PROPERTIES TIMEOUT 30)
+  bnio_add_integration_io_context_test(ssl_client_hello
+                                       ssl_client_hello_test.cpp
+                                       PROPERTIES TIMEOUT 30)
+  bnio_add_integration_io_context_test(ssl_cert_callback
+                                       ssl_cert_callback_test.cpp
+                                       PROPERTIES TIMEOUT 30)
+  # The callback-lifetime tests move and destroy context owners while streams
+  # are still live, so they are only meaningful under AddressSanitizer (same
+  # pattern as ALPN). The closure code lives in headers and is instrumented
+  # through these translation units.
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT BNIO_ENABLE_TSAN)
+    foreach(target
+            bnio_integration_io_context_ssl_sni_test
+            bnio_integration_io_context_ssl_client_hello_test
+            bnio_integration_io_context_ssl_cert_callback_test)
+      target_compile_options(${target}
+                             PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+      target_link_options(${target} PRIVATE -fsanitize=address)
+    endforeach()
+  endif()
+  bnio_add_integration_io_context_test(ssl_context_switch
+                                       ssl_context_switch_test.cpp)
 endif()
-bnio_add_integration_io_context_test(ssl_sni ssl_sni_test.cpp
-                                     PROPERTIES TIMEOUT 30)
-bnio_add_integration_io_context_test(ssl_client_hello
-                                     ssl_client_hello_test.cpp
-                                     PROPERTIES TIMEOUT 30)
-bnio_add_integration_io_context_test(ssl_cert_callback
-                                     ssl_cert_callback_test.cpp
-                                     PROPERTIES TIMEOUT 30)
-# The callback-lifetime tests move and destroy context owners while streams
-# are still live, so they are only meaningful under AddressSanitizer (same
-# pattern as ALPN). The closure code lives in headers and is instrumented
-# through these translation units.
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT BNIO_ENABLE_TSAN)
-  foreach(target
-          bnio_integration_io_context_ssl_sni_test
-          bnio_integration_io_context_ssl_client_hello_test
-          bnio_integration_io_context_ssl_cert_callback_test)
-    target_compile_options(${target}
-                           PRIVATE -fsanitize=address -fno-omit-frame-pointer)
-    target_link_options(${target} PRIVATE -fsanitize=address)
-  endforeach()
-endif()
-bnio_add_integration_io_context_test(ssl_context_switch
-                                     ssl_context_switch_test.cpp)
 bnio_add_integration_io_context_test(steady_timer steady_timer_test.cpp
                                      PROPERTIES TIMEOUT 10)
 bnio_add_integration_io_context_test(tcp tcp_test.cpp)

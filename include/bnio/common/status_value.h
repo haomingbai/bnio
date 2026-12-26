@@ -4,8 +4,8 @@
  */
 
 #pragma once
-#ifndef BNIO_DETAIL_STATUS_VALUE_H_
-#define BNIO_DETAIL_STATUS_VALUE_H_
+#ifndef BNIO_COMMON_STATUS_VALUE_H_
+#define BNIO_COMMON_STATUS_VALUE_H_
 
 #include <bexec/receiver.hpp>
 #include <system_error>
@@ -26,4 +26,4 @@ void set_status_value(Receiver&& receiver, std::error_code ec,
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_STATUS_VALUE_H_
+#endif  // BNIO_COMMON_STATUS_VALUE_H_

@@ -3,11 +3,11 @@
  * @brief Per-kind composition of the io_context publish primitives.
  */
 
+#pragma once
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_SCHEDULE_POLICY_H_
-#ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
-#include <bnio/io_context.h>
-#else
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_SCHEDULE_POLICY_H_
+
+#include <bnio/detail/posix/io_context/class.h>
 
 namespace bnio::detail {
 
@@ -32,5 +32,4 @@ struct schedule_policy {
 
 }  // namespace bnio::detail
 
-#endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_CLASS_H_
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_SCHEDULE_POLICY_H_

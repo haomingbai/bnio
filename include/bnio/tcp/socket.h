@@ -109,24 +109,24 @@ class BNIO_EXPORT socket {
    * @pre Flags must consume and store the reported bytes. Use
    * async_read_some() for MSG_PEEK. MSG_TRUNC is unsupported here.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_read(Scheduler scheduler, Buffer&& buffer,
                                 int flags = 0);
 
   /** Sender for one read attempt; explicit read-some spelling. */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::mutable_buffer_argument Buffer>
   [[nodiscard]] auto async_read_some(Scheduler scheduler, Buffer&& buffer,
                                      int flags = 0);
 
   /**
    * Write-all sender: retries short writes until complete, error, or stop.
    */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_write(Scheduler scheduler, Buffer&& buffer,
                                  int flags = 0);
 
   /** One write attempt; short writes are not retried. */
-  template <class Scheduler, class Buffer>
+  template <class Scheduler, bnio::detail::const_buffer_argument Buffer>
   [[nodiscard]] auto async_write_some(Scheduler scheduler, Buffer&& buffer,
                                       int flags = 0);
 

@@ -7,7 +7,7 @@
 
 #include <bnio/async_io/ip/address.h>
 #include <bnio/base/detail/descriptor.h>
-#include <bnio/detail/error_code.h>
+#include <bnio/common/error_code.h>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>

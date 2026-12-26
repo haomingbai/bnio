@@ -9,6 +9,7 @@
 
 #include <bnio/local/acceptor.h>
 #include <bnio/local/async_operations.h>
+#include <bnio/local/protocol.h>
 #include <bnio/local/socket.h>
 
 #endif  // BNIO_LOCAL_H_

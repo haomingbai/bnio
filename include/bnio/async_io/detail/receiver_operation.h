@@ -7,10 +7,10 @@
 #ifndef BNIO_ASYNC_IO_DETAIL_RECEIVER_OPERATION_H_
 #define BNIO_ASYNC_IO_DETAIL_RECEIVER_OPERATION_H_
 
-#include <bnio/detail/error_code.h>
-#include <bnio/detail/status_value.h>
+#include <bnio/common/error_code.h>
+#include <bnio/common/status_value.h>
+#include <bnio/common/stop_requested.h>
 
-#include <bexec/query.hpp>
 #include <bexec/receiver.hpp>
 #include <system_error>
 #include <type_traits>
@@ -46,7 +46,7 @@ class receiver_operation : public Base {
 
   /** Resolves prior cancellation before reporting a validation error. */
   void start_io(int error) noexcept {
-    if (stop_requested()) {
+    if (bnio::detail::stop_requested(receiver_)) {
       stopped_ = true;
     } else if (error) {
       complete_submit_error(error);
@@ -61,7 +61,7 @@ class receiver_operation : public Base {
    *  abort can select stopped. Accept must use an invalid descriptor. */
   void deliver(int abort_result) noexcept {
     if (stopped_) {
-      if (stop_requested()) {
+      if (bnio::detail::stop_requested(receiver_)) {
         bexec::set_stopped(std::move(receiver_));
       } else {
         bnio::detail::set_status_value(
@@ -84,10 +84,6 @@ class receiver_operation : public Base {
   }
 
  private:
-  [[nodiscard]] bool stop_requested() const noexcept {
-    return bexec::get_stop_token(bexec::get_env(receiver_)).stop_requested();
-  }
-
   Context* context_;
   std::remove_cvref_t<Receiver> receiver_;
   bool stopped_ = false;

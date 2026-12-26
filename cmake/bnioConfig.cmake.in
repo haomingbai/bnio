@@ -6,9 +6,9 @@ if(NOT TARGET bexec::bexec)
   find_dependency(bexec @BNIO_BEXEC_MIN_VERSION@ CONFIG)
 endif()
 
-if((@BNIO_PLATFORM_LINUX@ OR @BNIO_PLATFORM_BSD@) AND
+if(@BNIO_ENABLE_SSL@ AND
    (NOT TARGET OpenSSL::SSL OR NOT TARGET OpenSSL::Crypto))
-  find_dependency(OpenSSL)
+  find_dependency(OpenSSL 1.1.1)
 endif()
 
 if(@BNIO_PLATFORM_LINUX@ AND NOT TARGET PkgConfig::LIBURING)

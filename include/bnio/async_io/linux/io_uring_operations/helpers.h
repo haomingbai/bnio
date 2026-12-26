@@ -95,6 +95,13 @@ class timeout_request {
   __kernel_timespec timeout_{};
 };
 
+/** Positioned offsets must fit the kernel's signed loff_t. */
+[[nodiscard]] inline bool valid_random_access_offset(
+    std::uint64_t offset) noexcept {
+  return offset <=
+         static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+}
+
 /**
  * Clamps a buffer size to the unsigned maximum accepted by io_uring SQE
  * length fields.
