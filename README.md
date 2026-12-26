@@ -126,9 +126,10 @@ That gives you a runtime and a development package for each format —
 `libbnio0` / `libbnio-dev` on Debian-style systems, `bnio` / `bnio-devel` on
 RPM-based ones.
 
-Pre-built DEB and RPM packages are available on the
-[GitHub Releases](https://github.com/haomingbai/bnio/releases) page — download the
-latest `*.deb` or `*.rpm` and install with your system package manager:
+Pre-built DEB packages are available on the
+[GitHub Releases](https://github.com/haomingbai/bnio/releases) page. A release
+includes RPM packages when the repository's RPM signing key is configured.
+Download the latest package and install it with your system package manager:
 
 ```sh
 # Debian / Ubuntu

@@ -116,10 +116,11 @@ The release workflow produces two components per package format:
 
 `SHA256SUMS.deb` is attached to each release for DEB integrity verification.
 
-Tagged releases sign the RPM packages. The workflow fails closed if the signing
-key is not configured, and attaches the public key
-(`bnio-rpm-signing-key.asc`) and `RPM-SIGNING.txt` to the release. Verify a
-download with:
+Tagged releases sign RPM packages when the `RPM_GPG_PRIVATE_KEY` repository
+secret is configured. Without the key, the release omits RPM packages and
+attaches an `RPM-SIGNING.txt` notice. The workflow never publishes unsigned
+RPMs. Signed releases attach the public key (`bnio-rpm-signing-key.asc`) and a
+verification file. Check a signed RPM with:
 
 ```sh
 rpm --import bnio-rpm-signing-key.asc

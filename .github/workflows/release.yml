@@ -52,7 +52,7 @@ jobs:
           -L stress --repeat until-fail:20
 
   package:
-    name: Package (deb + signed rpm via CPack)
+    name: Package (DEB + optional signed RPM via CPack)
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -144,8 +144,13 @@ jobs:
           set -euo pipefail
 
           if [[ -z "${RPM_GPG_PRIVATE_KEY:-}" ]]; then
-            echo "::error::RPM_GPG_PRIVATE_KEY is not configured; refusing to publish unsigned RPMs"
-            exit 1
+            echo "::warning::RPM_GPG_PRIVATE_KEY is not configured; omitting RPM packages from this release"
+            rm -f artifacts/*.rpm
+            printf '%s\n' \
+              'RPM packages were omitted because RPM_GPG_PRIVATE_KEY is not configured.' \
+              'To publish signed RPM packages, configure the signing key in GitHub Actions' \
+              'and rerun the release workflow.' > artifacts/RPM-SIGNING.txt
+            exit 0
           fi
 
           export GNUPGHOME="$(mktemp -d)"

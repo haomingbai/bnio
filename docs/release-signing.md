@@ -5,9 +5,9 @@ This document describes the signing policy enforced by
 
 ## What is signed
 
-- **RPM packages:** signed on every `v*` tag. The workflow refuses to publish
-  an unsigned RPM: if the signing key is missing or a signature cannot be
-  verified, the job fails.
+- **RPM packages:** signed on `v*` tags when `RPM_GPG_PRIVATE_KEY` is
+  configured. If the key is missing, the release omits RPM files and attaches
+  `RPM-SIGNING.txt` with the reason. The workflow never publishes unsigned RPMs.
 - **DEB packages:** not individually signed. apt does not verify per-package
   signatures, and the project publishes release files rather than an apt
   repository. Release checksums cover integrity. If an apt repository is added
@@ -18,11 +18,12 @@ The workflow also checks that the pushed tag matches `BNIO_VERSION` in
 
 ## Required repository secrets
 
-Add these under **Settings → Secrets and variables → Actions**:
+Add these under **Settings → Secrets and variables → Actions** to publish
+signed RPMs:
 
 | Secret | Required | Contents |
 |---|---|---|
-| `RPM_GPG_PRIVATE_KEY` | Yes | ASCII-armored private signing key (`gpg --armor --export-secret-keys <KEY_ID>`) |
+| `RPM_GPG_PRIVATE_KEY` | Optional | ASCII-armored private signing key (`gpg --armor --export-secret-keys <KEY_ID>`) |
 | `RPM_GPG_PASSPHRASE` | No | Passphrase for the signing key; omit if the CI key is unprotected |
 
 The key ID is derived from the imported secret key; no separate key-ID secret
@@ -64,7 +65,9 @@ For DEB artifacts, verify the published SHA-256 checksums.
 ## How the workflow signs
 
 The signing step runs only for `v*` tags, on the Ubuntu runner, after CPack
-produces the RPMs:
+produces the RPMs. If the signing key is not configured, it removes the RPMs
+from the release artifact directory and writes an explanatory
+`RPM-SIGNING.txt`. When the key is present, the workflow:
 
 1. Imports `RPM_GPG_PRIVATE_KEY` into a temporary `GNUPGHOME`.
 2. If `RPM_GPG_PASSPHRASE` is set, presets it into the temporary gpg-agent with
