@@ -665,9 +665,11 @@ the underlying bytes:
   read sender prepares a 4096-byte region in that container. This sender
   owns the reservation and is move-only. Keep the container alive and
   unchanged until the completion or destruction of unstarted work.
-  The built-in adapters pass the requested increment to the underlying
-  container. A `prepare(n)` beyond its maximum size throws
-  `std::length_error` and preserves the previous prepared region.
+  If `prepare(n)` would exceed the container's `max_size()`, including
+  by integer overflow, the built-in adapters throw `std::length_error`
+  and preserve the previous prepared region. With a custom allocator,
+  the vector's `size_type` must have a larger maximum value than its
+  `difference_type` so that `resize` can reject an overflowing request.
   `consume(n)` is available for caller-side framing.
 
 `async_read` / `async_write` are read-all / write-all; use
