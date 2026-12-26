@@ -491,6 +491,10 @@ can be the queue tail.
 On `EAGAIN` or `EWOULDBLOCK`, the worker appends the detached node behind
 any remaining waiters. An empty queue needs a fresh `EV_ADD`. A failed
 registration completes the operation once with the registration error.
+When a poll waits for both read and write readiness, losing one filter
+can also remove the head of the other queue. The worker detaches both
+nodes before promoting either successor. It keeps at most two pending
+heads for that descriptor and handles further failures in a loop.
 After a successful retry registration the operation remains pending and
 can still be cancelled by Phase 2. Poll operations translate readiness
 to poll masks without issuing a data syscall.
