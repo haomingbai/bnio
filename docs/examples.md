@@ -293,6 +293,44 @@ server prints the accepted mode and a line such as
 A run with no completed exchange is aborted by the 10-second client watchdog
 and the 15-second server watchdog.
 
+## ssl_tunnel
+
+`examples/ssl_tunnel/` contains an interactive client and server that layer two
+TLS streams over one connection. The outer TLS stream carries fixed-size,
+periodic cells. A cell contains bytes from the inner TLS stream when available
+and padding when the inner stream has nothing to send. The inner TLS stream
+uses that cell adapter as its next layer. After both users close stdin, the
+example exchanges close records and completes TLS shutdown on both layers.
+
+Build the examples with OpenSSL enabled, then start the server with its
+certificate and private key:
+
+```sh
+bnio_ssl_tunnel_server --listen 0.0.0.0 --port 9444 \
+  --cert server-chain.pem --key server-key.pem
+```
+
+Connect from another terminal. The client verifies both the certificate chain
+and the server name:
+
+```sh
+bnio_ssl_tunnel_client --connect server.example.com --port 9444 \
+  --ca server-ca.pem --server-name server.example.com
+```
+
+Each side can type into stdin and sees the peer's text on stdout. Close stdin
+with Ctrl-D to finish the session. The inner layer inherits the outer layer's
+certificate, key, CA, and server name settings. Pass `--inner-cert`,
+`--inner-key`, `--inner-ca`, or `--inner-server-name` to configure that layer
+separately. Client certificate and key options enable client identity
+verification when the server is also given the matching `--ca` file.
+
+The example sends 256-byte outer cells on a 10 ms timer, with up to 254 bytes
+from the inner TLS stream in each cell. This keeps the outer application-data
+cell size fixed during idle periods and carries chat data when available. The
+design demonstrates stream composition and cover traffic. Timer delays and
+system load can change the actual sending cadence.
+
 ## TCP Throughput Benchmark
 
 The throughput benchmark is in

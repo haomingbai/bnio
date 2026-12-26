@@ -1,0 +1,14 @@
+add_library(bnio_ssl_tunnel_common STATIC
+  options.cpp
+  session.cpp
+  tls.cpp)
+target_link_libraries(bnio_ssl_tunnel_common PUBLIC bnio::bnio)
+bnio_set_project_warnings(bnio_ssl_tunnel_common)
+
+add_executable(bnio_ssl_tunnel_server server.cpp)
+target_link_libraries(bnio_ssl_tunnel_server PRIVATE bnio_ssl_tunnel_common)
+bnio_set_project_warnings(bnio_ssl_tunnel_server)
+
+add_executable(bnio_ssl_tunnel_client client.cpp)
+target_link_libraries(bnio_ssl_tunnel_client PRIVATE bnio_ssl_tunnel_common)
+bnio_set_project_warnings(bnio_ssl_tunnel_client)
