@@ -10,6 +10,7 @@
 #include <bnio/buffer/basic.h>
 
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace bnio {
@@ -73,9 +74,16 @@ class dynamic_byte_vector_buffer {
    * Grows the vector and returns the newly prepared mutable region.
    */
   [[nodiscard]] mutable_buffer prepare(std::size_t size) {
-    // Let the container check the increment before changing the last region.
     const auto offset = storage_->size();
-    storage_->insert(storage_->end(), size, std::byte{});
+    // Some vector::insert implementations add the count before checking it.
+    // Saturate at a size beyond any representable iterator distance so
+    // resize handles overflow through its existing length check.
+    using size_type = decltype(storage_->size());
+    using difference_type =
+        typename std::vector<std::byte, Allocator>::difference_type;
+    constexpr size_type limit = std::numeric_limits<size_type>::max();
+    static_assert(limit > std::numeric_limits<difference_type>::max());
+    storage_->resize(size > limit - offset ? limit : offset + size);
     prepared_offset_ = offset;
     prepared_size_ = size;
     return {storage_->data() + prepared_offset_, prepared_size_};
