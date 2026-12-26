@@ -126,17 +126,23 @@ That gives you a runtime and a development package for each format —
 `libbnio0` / `libbnio-dev` on Debian-style systems, `bnio` / `bnio-devel` on
 RPM-based ones.
 
-Pre-built DEB packages are available on the
-[GitHub Releases](https://github.com/haomingbai/bnio/releases) page. A release
-includes RPM packages when the repository's RPM signing key is configured.
-Download the latest package and install it with your system package manager:
+See [GitHub Releases](https://github.com/haomingbai/bnio/releases) for the
+packages available for each version. Download both components and their
+[checksum file](docs/release-packages.md) into the same directory.
+
+**Release RPMs are unsigned.** On Fedora 45, RPM 6.1 requires signatures
+by default for direct `rpm -i` installs. DNF5 has a
+separate policy for local files. If your system requires signed packages,
+[build bnio from source](docs/build.md) or use a package from a trusted signer.
 
 ```sh
 # Debian / Ubuntu
-sudo dpkg -i bnio-*-Linux-runtime.deb bnio-*-Linux-development.deb
+sha256sum -c SHA256SUMS.deb &&
+  sudo dpkg -i bnio-*-Linux-runtime.deb bnio-*-Linux-development.deb
 
-# Fedora / RHEL / openSUSE
-sudo rpm -i bnio-*-Linux-runtime.rpm bnio-*-Linux-development.rpm
+# Fedora / RHEL, where policy permits unsigned local packages
+sha256sum -c SHA256SUMS.rpm &&
+  sudo dnf install ./bnio-*-Linux-runtime.rpm ./bnio-*-Linux-development.rpm
 ```
 
 Build options, dependency providers, coverage, and packaging details are in

@@ -105,7 +105,7 @@ Record the SONAME, NEEDED entries, required symbol versions, and exported symbol
 count in the release metadata; do not compare against a hard-coded number from
 an older report. `ldd -r` must report no missing symbols on a supported target.
 
-## Release artifacts and signing
+## Release artifacts and package verification
 
 The release workflow produces two components per package format:
 
@@ -114,29 +114,13 @@ The release workflow produces two components per package format:
 | DEB | `libbnio0` | `libbnio-dev` | `bnio-<version>-Linux-{runtime,development}.deb` |
 | RPM | `bnio` | `bnio-devel` | `bnio-<version>-Linux-{runtime,development}.rpm` |
 
-`SHA256SUMS.deb` is attached to each release for DEB integrity verification.
-
-Tagged releases sign RPM packages when the `RPM_GPG_PRIVATE_KEY` repository
-secret is configured. Without the key, the release omits RPM packages and
-attaches an `RPM-SIGNING.txt` notice. The workflow never publishes unsigned
-RPMs. Signed releases attach the public key (`bnio-rpm-signing-key.asc`) and a
-verification file. Check a signed RPM with:
-
-```sh
-rpm --import bnio-rpm-signing-key.asc
-rpmkeys --checksig bnio-<version>-Linux-runtime.rpm
-```
-
-DEB packages are not individually signed: apt does not verify per-package
-signatures, and the project publishes release files rather than an apt
-repository. Verify the published SHA-256 checksums. If an apt repository is
-introduced later, its `InRelease` metadata must be signed. See
-[`release-signing.md`](release-signing.md) for the key setup and rotation
-procedure.
+The workflow publishes unsigned packages with `SHA256SUMS.deb` and
+`SHA256SUMS.rpm`. A system may reject an unsigned RPM even when its binary
+dependencies match. See [release packages](release-packages.md) for checksum
+verification and Fedora 45's signature policy.
 
 The release workflow also checks that the pushed tag matches `BNIO_VERSION`
-before building and signing, so package versions cannot silently diverge from
-the tag.
+before building, so package versions cannot silently diverge from the tag.
 
 ## Verification scope and limits
 
