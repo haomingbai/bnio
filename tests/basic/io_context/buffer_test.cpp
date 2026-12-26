@@ -314,20 +314,37 @@ TEST(BufferTest, dynamic_byte_vector_buffer_multiple_prepare_without_commit) {
   EXPECT_EQ(vec[8], std::byte{99});
 }
 
-TEST(BufferTest, oversized_prepare_preserves_the_previous_region) {
-  auto check = [](auto storage) {
-    auto buffer = bnio::dynamic_buffer(storage);
-    (void)buffer.prepare(3);
-    const auto original = storage;
-    ASSERT_THROW((void)buffer.prepare(std::numeric_limits<std::size_t>::max()),
-                 std::length_error);
+namespace {
+
+void check_oversized_prepare(auto storage) {
+  auto buffer = bnio::dynamic_buffer(storage);
+  const auto region = buffer.prepare(3);
+  std::memset(region.data(), 42, region.size());
+  const auto original = storage;
+  constexpr auto largest = std::numeric_limits<std::size_t>::max();
+  // Exceed the container limit, then wrap the total to zero or a smaller
+  // nonzero value. Each failure must leave the original reservation live.
+  for (const auto n : {storage.max_size() - storage.size() + 1,
+                       largest - storage.size() + 1, largest}) {
+    SCOPED_TRACE(n);
+    ASSERT_THROW((void)buffer.prepare(n), std::length_error);
     EXPECT_EQ(storage, original);
-    buffer.commit(1);
-    EXPECT_EQ(storage.size(), 2u);
-    EXPECT_EQ(storage.front(), original.front());
-  };
-  check(std::string("x"));
-  check(std::vector<std::byte>{std::byte{1}});
+    EXPECT_EQ(storage.data() + 1, region.data());
+  }
+  buffer.commit(1);
+  ASSERT_EQ(storage.size(), 2u);
+  EXPECT_EQ(storage.front(), original.front());
+  EXPECT_EQ(storage.back(), original[1]);
+}
+
+}  // namespace
+
+TEST(BufferTest, oversized_prepare_preserves_the_previous_region) {
+  check_oversized_prepare(std::vector<std::byte>{std::byte{1}});
+}
+
+TEST(BufferTest, oversized_string_prepare_preserves_the_previous_region) {
+  check_oversized_prepare(std::string("x"));
 }
 
 TEST(BufferTest, dynamic_byte_vector_buffer_max_size) {
