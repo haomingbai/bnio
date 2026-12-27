@@ -81,6 +81,81 @@ struct io_uring_context::cqe_collector {
         return;
     }
   }
+
+  // During retirement a cancelled request follows the stop path. A request
+  // that completed concurrently keeps its real result, including an accepted
+  // fd.
+  void finish_cancel_cqe(bnio::base::completion_queue_entry cqe) noexcept {
+    if (cqe.res() != -ECANCELED) {
+      (*this)(cqe);
+      return;
+    }
+    auto* data = cqe.get_data();
+    if (!data || classify_cqe_user_data(data) != cqe_user_data_kind::operation)
+      return;
+
+    auto* op = static_cast<io_uring_io_operation_base*>(
+        static_cast<io_uring_operation_base*>(data));
+    context.remove_inflight(*op);
+    context.complete_unfinished_io(*op, 0);
+  }
+
+  void cancel_inflight_sync() noexcept {
+#if defined(BNIO_HAS_SYNC_CANCEL)
+    // Registration cannot submit an unconfirmed tail left by a failed enter.
+    // With SQPOLL, normal cancellation must follow the requests on the SQ.
+    if (context.sqpoll_enabled() && !context.loop_error_) return;
+    auto& ring = context.ring_;
+    io_uring_sync_cancel_reg cancel{};
+    cancel.flags = IORING_ASYNC_CANCEL_ANY | IORING_ASYNC_CANCEL_ALL;
+    cancel.timeout = {-1, -1};
+    while (ring.register_sync_cancel(cancel) == -EINTR) {
+    }
+
+    // Only CQEs identify retired requests. Peeking also flushes CQ overflow
+    // and deferred task work, even if registration failed.
+    bnio::base::completion_queue_entry cqe;
+    while (ring.peek_cqe(cqe) == 0) {
+      finish_cancel_cqe(cqe);
+      ring.cqe_seen(cqe);
+    }
+#endif
+  }
+
+  // Only one cancel SQE is outstanding. Its null user data is distinct
+  // from the two wake tags and every operation pointer.
+  [[nodiscard]] bool cancel_one_inflight(
+      io_uring_io_operation_base* target) noexcept {
+    auto& ring = context.ring_;
+    auto sqe = ring.get_sqe();
+    if (!sqe.raw() && context.sqpoll_enabled() && ring.sqring_wait() == 0)
+      sqe = ring.get_sqe();
+    if (!sqe.raw()) return false;
+    sqe.prep_cancel(static_cast<io_uring_operation_base*>(target), 0);
+    sqe.set_data(nullptr);
+    unsigned pending = 1;
+    if (context.submit_prepared(pending, /*retry=*/true) < 0) return false;
+
+    // The acknowledgement and the target CQE can arrive in either order.
+    // Only this worker unlinks operations, and retirement inserts no new ones.
+    bool acknowledged = false;
+    while (!acknowledged || target == context.inflight_io_head_) {
+      bnio::base::completion_queue_entry cqe;
+      const int wait = ring.wait_cqe(cqe);
+      if (wait == -EINTR) continue;
+      if (wait < 0) return false;
+      if (cqe.get_data() == nullptr) {
+        const int status = cqe.res();
+        if (status < 0 && status != -ENOENT && status != -EALREADY)
+          return false;
+        acknowledged = true;
+      } else {
+        finish_cancel_cqe(cqe);
+      }
+      ring.cqe_seen(cqe);
+    }
+    return true;
+  }
 };
 
 void io_uring_context::retire_ring(unsigned unconfirmed, int error) noexcept {
@@ -109,70 +184,14 @@ void io_uring_context::retire_ring(unsigned unconfirmed, int error) noexcept {
 }
 
 void io_uring_context::cancel_inflight(cqe_collector& collector) noexcept {
-  // Cancelled operations keep the stop path. A request that finished
-  // concurrently still owns its real result, including an accepted fd.
-  auto finish_cqe = [&](bnio::base::completion_queue_entry cqe) noexcept {
-    if (cqe.res() != -ECANCELED) {
-      collector(cqe);
-      return;
-    }
-    auto* data = cqe.get_data();
-    if (data && classify_cqe_user_data(data) == cqe_user_data_kind::operation) {
-      auto* op = static_cast<io_uring_io_operation_base*>(
-          static_cast<io_uring_operation_base*>(data));
-      remove_inflight(*op);
-      complete_unfinished_io(*op, 0);
-    }
-  };
+  collector.cancel_inflight_sync();
 
-#if defined(BNIO_HAS_SYNC_CANCEL)
-  // Registration cannot submit an unconfirmed tail left by a failed enter.
-  // With SQPOLL, normal cancellation must follow the requests on the SQ.
-  if (!sqpoll_enabled() || loop_error_) {
-    io_uring_sync_cancel_reg cancel{};
-    cancel.flags = IORING_ASYNC_CANCEL_ANY | IORING_ASYNC_CANCEL_ALL;
-    cancel.timeout = {-1, -1};
-    while (ring_.register_sync_cancel(cancel) == -EINTR) {
-    }
-    // The CQEs, not the registration result, identify retired requests.
-    // Peek also flushes CQ overflow and deferred task work.
-    bnio::base::completion_queue_entry cqe;
-    while (ring_.peek_cqe(cqe) == 0) {
-      finish_cqe(cqe);
-      ring_.cqe_seen(cqe);
-    }
-  }
-#endif
-
-  // Never flush a failed SQ again. An unusable ring must be closed.
+  // Never flush a failed SQ again. retire_ring() will close it and resolve
+  // any requests still on the inflight list before invoking their receivers.
   if (loop_error_) return;
 
-  // Cancel remaining requests one at a time, including on older kernels.
-  // Its null user data is distinct from both wake tags and every operation.
   while (auto* target = inflight_io_head_) {
-    auto sqe = ring_.get_sqe();
-    if (!sqe.raw() && sqpoll_enabled() && ring_.sqring_wait() == 0)
-      sqe = ring_.get_sqe();
-    if (!sqe.raw()) return;
-    sqe.prep_cancel(static_cast<io_uring_operation_base*>(target), 0);
-    sqe.set_data(nullptr);
-    unsigned pending = 1;
-    if (submit_prepared(pending, /*retry=*/true) < 0) return;
-    bool acknowledged = false;
-    while (!acknowledged || target == inflight_io_head_) {
-      bnio::base::completion_queue_entry cqe;
-      const int wait = ring_.wait_cqe(cqe);
-      if (wait == -EINTR) continue;
-      if (wait < 0) return;
-      if (cqe.get_data() == nullptr) {
-        const int status = cqe.res();
-        if (status < 0 && status != -ENOENT && status != -EALREADY) return;
-        acknowledged = true;
-      } else {
-        finish_cqe(cqe);
-      }
-      ring_.cqe_seen(cqe);
-    }
+    if (!collector.cancel_one_inflight(target)) return;
   }
 }
 

@@ -44,13 +44,29 @@ class receiver_operation : public Base {
       std::is_nothrow_move_constructible_v<Receiver>)
       : context_(&context), receiver_(std::move(receiver)) {}
 
-  /** Resolves prior cancellation before reporting a validation error. */
+  /** Initializes the platform base with a request before publication. */
+  template <class Request>
+  receiver_operation(Context& context, Receiver&& receiver, Request&& request)
+      : Base(std::forward<Request>(request)),
+        context_(&context),
+        receiver_(std::move(receiver)) {}
+
+  /** Posts a validation error after checking the receiver's stop token. */
   void start_io(int error) noexcept {
+    start_or_post([this, error]() noexcept {
+      if (!error) return false;
+      complete_submit_error(error);
+      return true;
+    });
+  }
+
+  /** Runs validation only for live requests. A ready result goes to the CPU
+   *  queue. Neither publication path may touch the operation afterwards. */
+  template <class Ready>
+  void start_or_post(Ready ready) noexcept {
     if (bnio::detail::stop_requested(receiver_)) {
       stopped_ = true;
-    } else if (error) {
-      complete_submit_error(error);
-    } else {
+    } else if (!ready()) {
       context_->publish_io(*this);
       return;
     }

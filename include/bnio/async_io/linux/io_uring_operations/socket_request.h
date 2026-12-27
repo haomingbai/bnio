@@ -136,19 +136,28 @@ class io_uring_receive_from_request : public detail::byte_result {
   template <class Receiver>
   void set_value(Receiver&& receiver, std::error_code ec, int result,
                  unsigned flags) noexcept {
-    if (!ec) {
-      const auto* address = reinterpret_cast<const sockaddr*>(&remote_address_);
-      const auto endpoint = decode(address, message_.msg_namelen);
-      if (!endpoint) {
-        *endpoint_ = Endpoint{};
-        ec = std::make_error_code(std::errc::address_family_not_supported);
-        result = 0;
-      } else {
-        *endpoint_ = *endpoint;
-      }
+    if (!ec && !update_remote_endpoint()) {
+      ec = std::make_error_code(std::errc::address_family_not_supported);
+      result = 0;
     }
     detail::byte_result::set_value(std::forward<Receiver>(receiver), ec, result,
                                    flags);
+  }
+
+  /**
+   * Decodes a successful receive into the borrowed endpoint.
+   * @return False if the address is invalid. This resets the endpoint while
+   *         leaving the choice of completion policy to the caller.
+   */
+  [[nodiscard]] bool update_remote_endpoint() noexcept {
+    const auto* address = reinterpret_cast<const sockaddr*>(&remote_address_);
+    const auto endpoint = decode(address, message_.msg_namelen);
+    if (!endpoint) {
+      *endpoint_ = Endpoint{};
+      return false;
+    }
+    *endpoint_ = *endpoint;
+    return true;
   }
 
  private:
@@ -226,7 +235,17 @@ class io_uring_accept_request {
 
   /** Prepares accept without requesting a peer address. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
-    sqe.prep_accept(descriptor_, nullptr, nullptr, flags_);
+    prepare_with_peer(sqe, nullptr, nullptr);
+  }
+
+  /**
+   * Prepares accept with optional borrowed peer storage.
+   * Keep @p address and @p size alive through the CQE, or pass two null
+   * pointers. Restore the address capacity in @p size before each attempt.
+   */
+  void prepare_with_peer(bnio::base::submission_queue_entry& sqe,
+                         sockaddr* address, socklen_t* size) noexcept {
+    sqe.prep_accept(descriptor_, address, size, flags_);
   }
 
   /** Forwards the signed descriptor, preserving negative failure values. */

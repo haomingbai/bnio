@@ -9,14 +9,15 @@
 
 #include <bnio/async_io/buffer_view.h>
 #include <bnio/async_io/linux/detail/io_uring_receiver_operation.h>
+#include <bnio/async_io/linux/io_uring_operations/file_request.h>
 #include <bnio/async_io/linux/io_uring_operations/helpers.h>
+#include <bnio/async_io/linux/io_uring_operations/raw_request_operation.h>
 #include <bnio/async_io/linux/io_uring_operations/views.h>
 #include <bnio/async_io/random_access_file.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 
 #include <cerrno>
 #include <cstdint>
-#include <limits>
 #include <utility>
 
 namespace bnio::async_io::linux_native {
@@ -28,7 +29,9 @@ namespace bnio::async_io::linux_native {
  */
 template <class Receiver>
 class io_uring_random_access_read_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_read_request, Receiver> {
+  using base = io_uring_raw_request_operation<io_uring_read_request, Receiver>;
+
  public:
   /**
    * Creates a positioned read operation for a random access file buffer.
@@ -37,36 +40,7 @@ class io_uring_random_access_read_operation
                                         random_access_file file,
                                         const buffer_view& buffer,
                                         std::uint64_t offset, Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        file_(file),
-        buffer_(buffer),
-        offset_(offset) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the read SQE.
-   *
-   * @see io_uring_prep_read
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_read(file_.native_handle(), buffer_.data,
-                  detail::bounded_io_size(buffer_.size), offset_);
-  }
-
-  /**
-   * Starts the read operation, rejecting out-of-range offsets inline.
-   */
-  void start() noexcept {
-    this->start_io(detail::valid_random_access_offset(offset_) ? 0
-                                                               : -EOVERFLOW);
-  }
-
- private:
-  random_access_file file_;
-  buffer_view buffer_;
-  std::uint64_t offset_;
+      : base(context, {file, buffer, offset}, std::move(receiver)) {}
 };
 
 /**
@@ -75,7 +49,9 @@ class io_uring_random_access_read_operation
  */
 template <class Receiver>
 class io_uring_random_access_write_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_write_request, Receiver> {
+  using base = io_uring_raw_request_operation<io_uring_write_request, Receiver>;
+
  public:
   /**
    * Creates a positioned write operation for a random access file buffer.
@@ -85,36 +61,8 @@ class io_uring_random_access_write_operation
                                          const buffer_view& buffer,
                                          std::uint64_t offset,
                                          Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        file_(file),
-        buffer_(buffer),
-        offset_(offset) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the write SQE.
-   *
-   * @see io_uring_prep_write
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_write(file_.native_handle(), buffer_.data,
-                   detail::bounded_io_size(buffer_.size), offset_);
-  }
-
-  /**
-   * Starts the write operation, rejecting out-of-range offsets inline.
-   */
-  void start() noexcept {
-    this->start_io(detail::valid_random_access_offset(offset_) ? 0
-                                                               : -EOVERFLOW);
-  }
-
- private:
-  random_access_file file_;
-  buffer_view buffer_;
-  std::uint64_t offset_;
+      : base(context, {file, buffer.data, buffer.size, offset},
+             std::move(receiver)) {}
 };
 
 /**

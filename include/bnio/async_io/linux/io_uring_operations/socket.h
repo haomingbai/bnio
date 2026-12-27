@@ -1,6 +1,6 @@
 /**
  * @file socket.h
- * @brief io_uring socket operations (accept, connect, read, write).
+ * @brief io_uring socket operation adapters.
  */
 
 #pragma once
@@ -10,283 +10,210 @@
 #include <bnio/async_io/buffer_view.h>
 #include <bnio/async_io/ip/endpoint.h>
 #include <bnio/async_io/linux/detail/io_uring_receiver_operation.h>
-#include <bnio/async_io/linux/io_uring_operations/helpers.h>
+#include <bnio/async_io/linux/io_uring_operations/raw_request_operation.h>
+#include <bnio/async_io/linux/io_uring_operations/socket_request.h>
 #include <bnio/async_io/linux/io_uring_operations/views.h>
 #include <bnio/async_io/linux/socket_address.h>
 #include <bnio/async_io/socket_view.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 #include <sys/socket.h>
 
-#include <cerrno>
 #include <utility>
 
 namespace bnio::async_io::linux_native {
 
-/**
- * io_uring accept request.
- */
+/** Accepts a connection and optionally captures its IP peer endpoint. */
 template <class Receiver>
 class io_uring_accept_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_accept_request, Receiver,
+                                            -1> {
+  using base =
+      io_uring_raw_request_operation<io_uring_accept_request, Receiver, -1>;
+
  public:
-  /**
-   * Creates an accept operation on a listening socket, capturing the peer
-   * endpoint.
-   */
+  /** Creates an accept operation without peer endpoint storage. */
+  io_uring_accept_operation(io_uring_context& context,
+                            stream_socket_view socket, int accept_flags,
+                            Receiver receiver)
+      : base(context, {socket.native_handle(), accept_flags},
+             std::move(receiver)) {}
+
+  /** Borrows @p remote_endpoint through completion of the accept. */
   io_uring_accept_operation(io_uring_context& context,
                             stream_socket_view socket,
                             ip::endpoint& remote_endpoint, int accept_flags,
                             Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        remote_endpoint_(&remote_endpoint),
-        accept_flags_(accept_flags) {
-    this->enable_eagain_rearm();
-  }
+      : base(context, {socket.native_handle(), accept_flags},
+             std::move(receiver)),
+        remote_endpoint_(&remote_endpoint) {}
 
-  /**
-   * Creates an accept operation without capturing the peer endpoint.
-   */
-  io_uring_accept_operation(io_uring_context& context,
-                            stream_socket_view socket, int accept_flags,
-                            Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        accept_flags_(accept_flags) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the accept SQE.
-   *
-   * @see io_uring_prep_accept
-   */
+  /** Restores the peer address capacity before each accept attempt. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    if (remote_endpoint_ == nullptr) {
-      sqe.prep_accept(socket_.native_handle(), nullptr, nullptr, accept_flags_);
-      return;
-    }
-
+    if (remote_endpoint_ == nullptr) return base::prepare(sqe);
     remote_address_ = {};
-    remote_address_size_ = static_cast<socklen_t>(sizeof(remote_address_));
-    sqe.prep_accept(socket_.native_handle(),
-                    reinterpret_cast<sockaddr*>(&remote_address_),
-                    &remote_address_size_, accept_flags_);
+    remote_address_size_ = sizeof(remote_address_);
+    this->request_.prepare_with_peer(
+        sqe, reinterpret_cast<sockaddr*>(&remote_address_),
+        &remote_address_size_);
   }
 
-  /**
-   * Converts a completed native peer address back into an async_io endpoint.
-   */
+  /** A malformed peer resets the endpoint but leaves the accepted fd intact. */
   void execute() noexcept override {
-    if (remote_endpoint_ != nullptr && this->succeeded()) {
-      const auto endpoint =
+    if (remote_endpoint_ && this->succeeded()) {
+      const auto peer =
           make_endpoint(reinterpret_cast<const sockaddr*>(&remote_address_),
                         remote_address_size_);
-      if (endpoint.has_value()) {
-        *remote_endpoint_ = *endpoint;
+      if (peer) {
+        *remote_endpoint_ = *peer;
       } else {
         remote_endpoint_->reset();
       }
     }
-    this->deliver(-1);
+    base::execute();
   }
 
  private:
-  stream_socket_view socket_;
+  // Only the raw accept overload captures a peer. Keep typed requests small.
   ip::endpoint* remote_endpoint_ = nullptr;
   sockaddr_storage remote_address_{};
   socklen_t remote_address_size_ = 0;
-  int accept_flags_;
 };
 
-/**
- * io_uring connect request.
- */
+/** Connects a stream socket to an owned IP endpoint. */
 template <class Receiver>
 class io_uring_connect_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_connect_request,
+                                            Receiver> {
+  using base =
+      io_uring_raw_request_operation<io_uring_connect_request, Receiver>;
+
  public:
-  /**
-   * Creates a connect operation for a socket and native address.
-   */
+  /** Creates a connect operation with an owned endpoint copy. */
   io_uring_connect_operation(io_uring_context& context,
                              stream_socket_view socket,
                              const ip::endpoint& remote_endpoint,
                              Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        address_(remote_endpoint) {
-    this->enable_eagain_rearm();
-  }
-
-  /** Checks the destination after cancellation and before submission. */
-  void start() noexcept { this->start_io(address_.valid() ? 0 : -EINVAL); }
-
-  /**
-   * Prepares the connect SQE.
-   *
-   * @see io_uring_prep_connect
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_connect(socket_.native_handle(), address_.data(), address_.size());
-  }
-
- private:
-  stream_socket_view socket_;
-  socket_address address_;
+      : base(context, {socket.native_handle(), remote_endpoint},
+             std::move(receiver)) {}
 };
 
-/**
- * io_uring recv request.
- */
+/** Reads one buffer from a connected stream socket. */
 template <class Receiver>
 class io_uring_recv_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_receive_request,
+                                            Receiver> {
+  using base =
+      io_uring_raw_request_operation<io_uring_receive_request, Receiver>;
+
  public:
-  /**
-   * Creates a recv operation for a socket buffer.
-   */
+  /** Creates a recv operation with a borrowed buffer and native flags. */
   io_uring_recv_operation(io_uring_context& context, stream_socket_view socket,
                           const buffer_view& buffer, int recv_flags,
                           Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        buffer_(buffer),
-        recv_flags_(recv_flags) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the recv SQE.
-   *
-   * @see io_uring_prep_recv
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_recv(socket_.native_handle(), buffer_.data,
-                  detail::bounded_io_size(buffer_.size), recv_flags_);
-  }
-
- private:
-  stream_socket_view socket_;
-  buffer_view buffer_;
-  int recv_flags_;
+      : base(context, {socket.native_handle(), buffer, recv_flags},
+             std::move(receiver)) {}
 };
 
-/**
- * io_uring send request.
- */
+/** Sends one buffer on a connected stream socket. */
 template <class Receiver>
 class io_uring_send_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_send_request, Receiver> {
+  using base = io_uring_raw_request_operation<io_uring_send_request, Receiver>;
+
  public:
-  /**
-   * Creates a send operation for a socket buffer.
-   */
+  /** Creates a send operation with a borrowed buffer and native flags. */
   io_uring_send_operation(io_uring_context& context, stream_socket_view socket,
                           const buffer_view& buffer, int send_flags,
                           Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        buffer_(buffer),
-        send_flags_(send_flags) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the send SQE.
-   *
-   * @see io_uring_prep_send
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_send(socket_.native_handle(), buffer_.data,
-                  detail::bounded_io_size(buffer_.size), send_flags_);
-  }
-
- private:
-  stream_socket_view socket_;
-  buffer_view buffer_;
-  int send_flags_;
+      : base(context,
+             {socket.native_handle(), buffer.data, buffer.size, send_flags},
+             std::move(receiver)) {}
 };
 
-/**
- * Receives one datagram from the connected default peer.
- */
+/** Receives one datagram from a connected UDP socket. */
 template <class Receiver>
 class io_uring_datagram_receive_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_receive_request,
+                                            Receiver> {
+  using base =
+      io_uring_raw_request_operation<io_uring_receive_request, Receiver>;
+
  public:
-  /**
-   * Creates a datagram receive operation for a connected socket.
-   */
+  /** Creates a connected datagram receive operation. */
   io_uring_datagram_receive_operation(io_uring_context& context,
                                       datagram_socket_view socket,
                                       const buffer_view& buffer,
                                       int receive_flags, Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        buffer_(buffer),
-        receive_flags_(receive_flags) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the datagram receive SQE.
-   *
-   * @see io_uring_prep_recv
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_recv(socket_.native_handle(), buffer_.data,
-                  detail::bounded_io_size(buffer_.size), receive_flags_);
-  }
-
- private:
-  datagram_socket_view socket_;
-  buffer_view buffer_;
-  int receive_flags_;
+      : base(context, {socket.native_handle(), buffer, receive_flags},
+             std::move(receiver)) {}
 };
 
-/**
- * Sends one datagram to the connected default peer.
- */
+/** Sends one datagram on a connected UDP socket. */
 template <class Receiver>
 class io_uring_datagram_send_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_send_request, Receiver> {
+  using base = io_uring_raw_request_operation<io_uring_send_request, Receiver>;
+
  public:
-  /**
-   * Creates a datagram send operation for a connected socket.
-   */
+  /** Creates a connected datagram send operation. */
   io_uring_datagram_send_operation(io_uring_context& context,
                                    datagram_socket_view socket,
                                    const buffer_view& buffer, int send_flags,
                                    Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        buffer_(buffer),
-        send_flags_(send_flags) {
-    this->enable_eagain_rearm();
-  }
+      : base(context,
+             {socket.native_handle(), buffer.data, buffer.size, send_flags},
+             std::move(receiver)) {}
+};
+
+/** Receives one datagram and captures its IP source endpoint. */
+template <class Receiver>
+class io_uring_receive_from_operation
+    : public io_uring_raw_request_operation<
+          io_uring_receive_from_request<ip::endpoint>, Receiver> {
+  using request = io_uring_receive_from_request<ip::endpoint>;
+  using base = io_uring_raw_request_operation<request, Receiver>;
+
+ public:
+  /** Creates a receive-from operation with borrowed buffer and endpoint. */
+  io_uring_receive_from_operation(io_uring_context& context,
+                                  datagram_socket_view socket,
+                                  const buffer_view& buffer,
+                                  ip::endpoint& remote_endpoint,
+                                  unsigned receive_flags, Receiver receiver)
+      : base(context,
+             {socket.native_handle(), buffer, remote_endpoint,
+              static_cast<int>(receive_flags)},
+             std::move(receiver)) {}
 
   /**
-   * Prepares the datagram send SQE.
-   *
-   * @see io_uring_prep_send
+   * Decodes the peer on success. A decode failure resets the endpoint but
+   * preserves the original CQE result, error and flags.
    */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_send(socket_.native_handle(), buffer_.data,
-                  detail::bounded_io_size(buffer_.size), send_flags_);
+  void execute() noexcept override {
+    if (this->succeeded()) (void)this->request_.update_remote_endpoint();
+    base::execute();
   }
+};
 
- private:
-  datagram_socket_view socket_;
-  buffer_view buffer_;
-  int send_flags_;
+/** Sends one datagram to an owned IP destination. */
+template <class Receiver>
+class io_uring_send_to_operation
+    : public io_uring_raw_request_operation<io_uring_send_to_request,
+                                            Receiver> {
+  using base =
+      io_uring_raw_request_operation<io_uring_send_to_request, Receiver>;
+
+ public:
+  /** Creates a send-to operation with a borrowed payload and endpoint copy. */
+  io_uring_send_to_operation(io_uring_context& context,
+                             datagram_socket_view socket,
+                             const buffer_view& buffer,
+                             const ip::endpoint& remote_endpoint,
+                             unsigned send_flags, Receiver receiver)
+      : base(context,
+             {socket.native_handle(), buffer.data, buffer.size, remote_endpoint,
+              static_cast<int>(send_flags)},
+             std::move(receiver)) {}
 };
 
 /**
@@ -363,124 +290,6 @@ class io_uring_sendmsg_operation
   stream_socket_view socket_;
   const_message_view message_;
   unsigned message_flags_;
-};
-
-/**
- * Receives one datagram and captures its source endpoint.
- */
-template <class Receiver>
-class io_uring_receive_from_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
- public:
-  /**
-   * Creates a receive-from operation that captures the sender's endpoint.
-   */
-  io_uring_receive_from_operation(io_uring_context& context,
-                                  datagram_socket_view socket,
-                                  const buffer_view& buffer,
-                                  ip::endpoint& remote_endpoint,
-                                  unsigned receive_flags, Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        buffer_(buffer),
-        remote_endpoint_(&remote_endpoint),
-        receive_flags_(receive_flags) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the receive-from SQE.
-   *
-   * @see io_uring_prep_recvmsg
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    remote_address_ = {};
-    buffer_entry_ = {buffer_.data, detail::bounded_io_size(buffer_.size)};
-    message_ = {};
-    message_.msg_name = &remote_address_;
-    message_.msg_namelen = sizeof(remote_address_);
-    message_.msg_iov = &buffer_entry_;
-    message_.msg_iovlen = 1;
-    sqe.prep_recvmsg(socket_.native_handle(), &message_, receive_flags_);
-  }
-
-  /** Decodes the peer address only after a successful receive. */
-  void execute() noexcept override {
-    if (this->succeeded()) {
-      const auto endpoint =
-          make_endpoint(reinterpret_cast<const sockaddr*>(&remote_address_),
-                        message_.msg_namelen);
-      if (endpoint.has_value()) {
-        *remote_endpoint_ = *endpoint;
-      } else {
-        remote_endpoint_->reset();
-      }
-    }
-    detail::io_uring_receiver_operation<Receiver>::execute();
-  }
-
- private:
-  datagram_socket_view socket_;
-  buffer_view buffer_;
-  ip::endpoint* remote_endpoint_;
-  sockaddr_storage remote_address_{};
-  iovec buffer_entry_{};
-  msghdr message_{};
-  unsigned receive_flags_;
-};
-
-/**
- * Sends one datagram to an explicit destination endpoint.
- */
-template <class Receiver>
-class io_uring_send_to_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
- public:
-  /**
-   * Creates a send-to operation targeting an explicit destination endpoint.
-   */
-  io_uring_send_to_operation(io_uring_context& context,
-                             datagram_socket_view socket,
-                             const buffer_view& buffer,
-                             const ip::endpoint& remote_endpoint,
-                             unsigned send_flags, Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        socket_(socket),
-        buffer_(buffer),
-        remote_address_(remote_endpoint),
-        send_flags_(send_flags) {
-    this->enable_eagain_rearm();
-  }
-
-  /** Rejects missing destinations even on connected datagram sockets. */
-  void start() noexcept {
-    this->start_io(remote_address_.valid() ? 0 : -EINVAL);
-  }
-
-  /**
-   * Prepares the send-to SQE.
-   *
-   * @see io_uring_prep_sendmsg
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    buffer_entry_ = {buffer_.data, detail::bounded_io_size(buffer_.size)};
-    message_ = {};
-    message_.msg_name = const_cast<sockaddr*>(remote_address_.data());
-    message_.msg_namelen = remote_address_.size();
-    message_.msg_iov = &buffer_entry_;
-    message_.msg_iovlen = 1;
-    sqe.prep_sendmsg(socket_.native_handle(), &message_, send_flags_);
-  }
-
- private:
-  datagram_socket_view socket_;
-  buffer_view buffer_;
-  socket_address remote_address_;
-  iovec buffer_entry_{};
-  msghdr message_{};
-  unsigned send_flags_;
 };
 
 }  // namespace bnio::async_io::linux_native

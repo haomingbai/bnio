@@ -95,6 +95,10 @@ class timeout_request {
   __kernel_timespec timeout_{};
 };
 
+/** Streaming SQEs use and advance the kernel's current file position. */
+inline constexpr std::uint64_t stream_file_offset =
+    static_cast<std::uint64_t>(-1);
+
 /** Positioned offsets must fit the kernel's signed loff_t. */
 [[nodiscard]] inline bool valid_random_access_offset(
     std::uint64_t offset) noexcept {

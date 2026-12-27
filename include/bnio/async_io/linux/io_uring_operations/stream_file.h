@@ -10,22 +10,15 @@
 #include <bnio/async_io/buffer_view.h>
 #include <bnio/async_io/descriptor_view.h>
 #include <bnio/async_io/linux/detail/io_uring_receiver_operation.h>
+#include <bnio/async_io/linux/io_uring_operations/file_request.h>
 #include <bnio/async_io/linux/io_uring_operations/helpers.h>
+#include <bnio/async_io/linux/io_uring_operations/raw_request_operation.h>
 #include <bnio/async_io/linux/io_uring_operations/views.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 
-#include <cstdint>
 #include <utility>
 
 namespace bnio::async_io::linux_native {
-
-namespace detail {
-
-/** SQE offset -1: use and advance the kernel file position (streaming). */
-inline constexpr std::uint64_t stream_file_offset =
-    static_cast<std::uint64_t>(-1);
-
-}  // namespace detail
 
 /**
  * Streaming read: offset -1 makes the kernel use and advance the file
@@ -33,34 +26,16 @@ inline constexpr std::uint64_t stream_file_offset =
  */
 template <class Receiver>
 class io_uring_read_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_read_request, Receiver> {
+  using base = io_uring_raw_request_operation<io_uring_read_request, Receiver>;
+
  public:
   /**
    * Creates a streaming read operation for a file descriptor buffer.
    */
   io_uring_read_operation(io_uring_context& context, descriptor_view descriptor,
                           const buffer_view& buffer, Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        descriptor_(descriptor),
-        buffer_(buffer) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the read SQE.
-   *
-   * @see io_uring_prep_read
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_read(descriptor_.native_handle(), buffer_.data,
-                  detail::bounded_io_size(buffer_.size),
-                  detail::stream_file_offset);
-  }
-
- private:
-  descriptor_view descriptor_;
-  buffer_view buffer_;
+      : base(context, {descriptor, buffer}, std::move(receiver)) {}
 };
 
 /**
@@ -68,7 +43,9 @@ class io_uring_read_operation
  */
 template <class Receiver>
 class io_uring_write_operation
-    : public detail::io_uring_receiver_operation<Receiver> {
+    : public io_uring_raw_request_operation<io_uring_write_request, Receiver> {
+  using base = io_uring_raw_request_operation<io_uring_write_request, Receiver>;
+
  public:
   /**
    * Creates a streaming write operation for a file descriptor buffer.
@@ -76,27 +53,8 @@ class io_uring_write_operation
   io_uring_write_operation(io_uring_context& context,
                            descriptor_view descriptor,
                            const buffer_view& buffer, Receiver receiver)
-      : detail::io_uring_receiver_operation<Receiver>(context,
-                                                      std::move(receiver)),
-        descriptor_(descriptor),
-        buffer_(buffer) {
-    this->enable_eagain_rearm();
-  }
-
-  /**
-   * Prepares the write SQE.
-   *
-   * @see io_uring_prep_write
-   */
-  void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
-    sqe.prep_write(descriptor_.native_handle(), buffer_.data,
-                   detail::bounded_io_size(buffer_.size),
-                   detail::stream_file_offset);
-  }
-
- private:
-  descriptor_view descriptor_;
-  buffer_view buffer_;
+      : base(context, {descriptor, buffer.data, buffer.size},
+             std::move(receiver)) {}
 };
 
 /**

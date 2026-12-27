@@ -19,6 +19,8 @@ bnio_add_basic_async_io_test(kqueue_tail kqueue_tail_test.cpp)
 if(BNIO_PLATFORM_LINUX)
   bnio_add_basic_async_io_test(io_uring_operation_traits
                                io_uring_operation_traits_test.cpp)
+  bnio_add_basic_async_io_test(io_uring_raw_request_operation
+                               io_uring_raw_request_operation_test.cpp)
   bnio_add_basic_async_io_test(linux_socket_address
                                linux_socket_address_test.cpp)
   bnio_add_basic_async_io_test(linux_local_socket_address

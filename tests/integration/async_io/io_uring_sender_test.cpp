@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <cerrno>
 #include <limits>
 #include <system_error>
 
@@ -15,6 +16,70 @@
 namespace {
 
 using namespace bnio_async_io_io_uring_test;
+
+TEST(IoUringSenderTest, raw_socket_io_waits_for_the_worker) {
+  io_uring_context context;
+  if (!queue_init_or_skip(context)) GTEST_SKIP() << "io_uring is unavailable";
+
+  int sockets[2];
+  ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets), 0);
+  char source = 'x';
+  char destination = 0;
+  EXPECT_EQ(::write(sockets[0], &source, 1), 1);
+  receiver reader, writer;
+  const auto read = reader.state;
+  const auto written = writer.state;
+  io_uring_recv_operation receive(context, stream_socket_view(sockets[1]),
+                                  {&destination, 1}, 0, std::move(reader));
+  io_uring_send_operation send(context, stream_socket_view(sockets[1]),
+                               {&source, 1}, MSG_NOSIGNAL, std::move(writer));
+  bexec::start(receive);
+  bexec::start(send);
+  EXPECT_EQ(read->signal, signal_kind::none);
+  EXPECT_EQ(written->signal, signal_kind::none);
+
+  // The socket is both readable and writable. An eager probe would transfer
+  // bytes even though teardown happens before the first worker iteration.
+  context.queue_exit();
+  EXPECT_EQ(read->error, std::errc::operation_canceled);
+  EXPECT_EQ(written->error, std::errc::operation_canceled);
+  EXPECT_EQ(destination, 0);
+  EXPECT_EQ(::recv(sockets[1], &destination, 1, MSG_DONTWAIT), 1);
+  EXPECT_EQ(destination, source);
+  EXPECT_EQ(::recv(sockets[0], &destination, 1, MSG_DONTWAIT), -1);
+  EXPECT_EQ(errno, EAGAIN);
+  EXPECT_EQ(::close(sockets[0]), 0);
+  EXPECT_EQ(::close(sockets[1]), 0);
+}
+
+TEST(IoUringSenderTest, raw_positioned_io_posts_overflow_before_submission) {
+  using namespace bnio::async_io::linux_native;
+  struct overflow_receiver {
+    unsigned& calls;
+    void set_value(std::error_code ec, int result, unsigned flags) noexcept {
+      ++calls;
+      EXPECT_EQ(ec, std::errc::value_too_large);
+      EXPECT_EQ(result, -EOVERFLOW);
+      EXPECT_EQ(flags, 0u);
+    }
+    void set_stopped() noexcept { ADD_FAILURE() << "no stop token"; }
+  };
+  io_uring_context context;
+  if (!queue_init_or_skip(context)) GTEST_SKIP() << "io_uring is unavailable";
+
+  unsigned calls = 0;
+  bnio::async_io::random_access_file file(-1);
+  io_uring_random_access_read_operation read(
+      context, file, buffer_view{}, UINT64_MAX, overflow_receiver{calls});
+  io_uring_random_access_write_operation write(
+      context, file, buffer_view{}, UINT64_MAX, overflow_receiver{calls});
+  bexec::start(read);
+  bexec::start(write);
+  EXPECT_EQ(calls, 0u);
+  // Closing the ring before run() aborts pending I/O but delivers CPU results.
+  context.queue_exit();
+  EXPECT_EQ(calls, 2u);
+}
 
 TEST(IoUringSenderTest, pre_stopped_token_precedes_file_validation) {
   io_uring_context context;

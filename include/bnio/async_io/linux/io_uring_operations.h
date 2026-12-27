@@ -12,6 +12,7 @@
 #include <bnio/async_io/linux/io_uring_operations/file_request.h>
 #include <bnio/async_io/linux/io_uring_operations/helpers.h>
 #include <bnio/async_io/linux/io_uring_operations/poll.h>
+#include <bnio/async_io/linux/io_uring_operations/raw_request_operation.h>
 #include <bnio/async_io/linux/io_uring_operations/request_operation.h>
 #include <bnio/async_io/linux/io_uring_operations/resolve.h>
 #include <bnio/async_io/linux/io_uring_operations/socket.h>

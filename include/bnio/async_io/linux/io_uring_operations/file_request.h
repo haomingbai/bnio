@@ -53,8 +53,7 @@ class io_uring_file_request : public detail::byte_result {
  protected:
   /** Selects the kernel file position for a stream. */
   explicit io_uring_file_request(descriptor_view fd) noexcept
-      : descriptor_(fd.native_handle()),
-        offset_(static_cast<std::uint64_t>(-1)) {}
+      : descriptor_(fd.native_handle()), offset_(detail::stream_file_offset) {}
 
   /** Checks an explicit offset before it can be used as a stream sentinel. */
   io_uring_file_request(random_access_file file, std::uint64_t offset) noexcept
