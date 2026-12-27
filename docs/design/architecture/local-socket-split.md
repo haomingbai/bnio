@@ -407,6 +407,11 @@ descriptor, buffer and flags to the backend. Both families can share
 the same native read or write request. Endpoint-dependent operations
 still use their family's address type.
 
+The local stream write overload also selects the Layer 3 specialization of
+`transfer_traits<async_io::local::stream_socket_view, true>` in `native_io.h`.
+It receives the total after each valid step, including bytes reported
+alongside an error. The Layer 2 send request sees only a single attempt.
+
 ### 4.2 Linux / BSD symmetry
 
 - **Linux models** (`async_io/linux/detail/socket_request.h`): read,

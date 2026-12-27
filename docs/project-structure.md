@@ -14,7 +14,7 @@ This repository is a CMake-based C++20 async I/O library.
 - `bnio.h` — top-level public umbrella header.
 - `base.h` — base-layer umbrella header (Linux: `base/linux/`; BSD: `base/bsd/`).
 - `async_io.h` — async-I/O-layer umbrella header.
-- `io_context.h` — high-level `io_context` umbrella.
+- `io_context.h` — high-level `io_context` umbrella including `io_context_cpo.h`.
 - `io_context_cpo.h` — CPO umbrella for generic scheduler/stream operations.
 - `buffer.h` — buffer types umbrella.
 - `tcp.h` — TCP socket/acceptor umbrella.
@@ -130,7 +130,7 @@ High-level async runtime, stream owners, and buffer types.
 - `common/error_code.h` — shared empty `std::error_code` sentinel for async-I/O
   completion hot paths (internal implementation detail).
 - `detail/posix/io_context/class.h` — the shared `io_context` class definition and
-  scheduler surface.
+  scheduler surface. The public umbrella supplies CPOs separately.
 - `detail/posix/io_context/native_context.h` — selects the native context,
   options, operation bases and task-queue state. `map_native_open_error()`
   translates a failed `queue_init()` for `io_context::run()`.
@@ -139,12 +139,13 @@ High-level async runtime, stream owners, and buffer types.
 - `detail/posix/io_context/timer_types.h` and `steady_timer.h` — timer operations,
   timer state, slot/heap types, and `steady_timer`.
 - `detail/posix/io_context/native_io.h` — shared context/scheduler forwarding
-  functions; selects backend request factories after the complete class
-  definition.
+  functions, backend request factory selection and the local stream write
+  specialization of `transfer_traits`.
 - `detail/posix/io_context/timer_wait.h` implements timer waits.
 - `detail/posix/io_context/transfer_all.h` owns whole-buffer progress and
   composes one-step operations for IP and local sockets, streaming
-  descriptors and positioned files.
+  descriptors and positioned files. The default `transfer_traits<Handle,
+  Writing>` passes through the native error.
 - `detail/posix/io_context/stream_file_io.h` and `random_access_file_io.h` —
   context/scheduler file I/O forwarding definitions, split by access kind.
 - `detail/posix/io_context/native_io_sender.h` — shared stop checks, queue
@@ -305,7 +306,8 @@ the `basic`, `integration`, and `stress` CTest labels.
 - `tests/basic/base/` — Linux base-layer unit tests: SQE, CQE, params, probe,
   and header self-containment.
 - `tests/basic/base_bsd/` — BSD base-layer header self-containment.
-- `tests/basic/io_context/` — high-level unit tests: buffer, sender concepts,
+- `tests/basic/io_context/` — high-level unit tests: buffer, transfer progress
+  and error normalization, sender concepts,
   timer state, stop-state API, header self-containment, and the SSL
   callback/handshake-pause/handshake-retry unit and runtime tests.
 - `tests/integration/async_io/` — io_uring and kqueue run-loop, sender, CQE

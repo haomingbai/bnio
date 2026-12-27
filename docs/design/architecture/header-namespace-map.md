@@ -4,6 +4,9 @@
 bnio/bnio.h  (umbrella)
 ├── bnio/io_context.h
 │   ├── detail/posix/io_context/class.h
+│   ├── bnio/io_context_cpo.h
+│   │   └── io_context_cpo/{instances, concepts, operation, datagram, read,
+│   │                       write, connection, poll, resolve}.h
 │   ├── detail/posix/io_context/native_context.h
 │   │   ├── async_io/linux/io_uring_context_base.h
 │   │   │   └── async_io/linux/io_uring_context_base/operation_base.h
@@ -17,6 +20,7 @@ bnio/bnio.h  (umbrella)
 │       ├── detail/posix/io_context/{timer_wait, stream_file_io,
 │       │                            random_access_file_io}.h
 │       ├── detail/posix/io_context/transfer_all.h
+│       ├── async_io/local/socket_view.h
 │       ├── detail/posix/io_context/{native_io_sender, schedule_policy}.h
 │       ├── detail/linux/io_context_native_io/{factories, file_factories}.h
 │       │   └── async_io/linux/detail/{io_uring_request_operation,
@@ -38,9 +42,6 @@ bnio/bnio.h  (umbrella)
 │       ├── ssl/base/{bio_pair, context_base, context_view, errors}.h
 │       ├── ssl/detail/{callback_slot, owned_callback}.h
 │       └── ssl/tcp/{stream_class, stream_operations}.h
-├── bnio/io_context_cpo.h
-│   └── io_context_cpo/{instances, concepts, operation, datagram, read, write,
-│                       connection, poll, resolve}.h
 └── bnio/export.h
 ```
 
@@ -111,7 +112,8 @@ bnio
 │   ├── native_task_queue_state           selected native worker group's queue state
 │   ├── map_native_open_error             queue_init failure to run() error code
 │   ├── timer_state_data                  timer heap/list + passive timeout state
-│   └── *_write_all_state                 layer-2 sender compositions
+│   ├── transfer_state                    whole-buffer progress and request factory
+│   └── transfer_traits                   per-handle, per-direction error policy
 ├── ip
 │   ├── address (= async_io::ip::address)
 │   ├── endpoint (= async_io::ip::endpoint)

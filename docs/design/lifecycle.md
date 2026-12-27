@@ -325,22 +325,24 @@ bexec::start(op);
 Composite senders such as write-all operations own additional nested state:
 
 - A durable state object tracks the original buffer, the bytes transferred,
-  and the done flag (random-access state additionally tracks the current
-  offset; streaming state relies on the kernel file position).
+  and the done flag. Positioned requests add the total to the starting
+  offset. Streaming requests rely on the kernel file position.
 - A `repeat_until` operation owns the loop machinery and predicate.
 - Each loop iteration constructs one child `async_write_some*` operation for the
   current buffer slice.
 
 The parent operation stores the state beside the `repeat_until` operation.
 The state outlives every child, including children started after `start()`
-returns.
+returns. `finish_step` accounts for the child's valid byte count before
+`transfer_traits` normalizes any error. The policy sees the cumulative count
+and owns no child state.
 
 ```mermaid
 graph TB
     UserOp["transfer_operation"] --> State["transfer_state<br/>buffer + transferred + done"]
     UserOp --> Repeat["bexec::repeat_until operation"]
     Repeat --> Child["current async_write_some operation"]
-    Child --> Ctx["io_context / io_uring"]
+    Child --> Ctx["io_context / native backend"]
     Ctx --> Child
     Child --> Repeat
     Repeat -->|"predicate sees done"| UserOp

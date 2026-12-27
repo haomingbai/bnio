@@ -356,13 +356,14 @@ implementation:
 
 | Header | Contents |
 |--------|----------|
-| `io_context.h` | Public `io_context` umbrella. |
+| `io_context.h` | Public umbrella that includes both the context and `io_context_cpo.h`. |
 | `detail/posix/io_context/class.h` | `io_context`, schedulers, operation base, and private hooks. |
 | `detail/posix/io_context/native_context.h` | Backend-selected native type aliases. |
 | `detail/posix/io_context/options.h` | `io_context_options` and the selected native context options. |
 | `detail/posix/io_context/{timer_types,steady_timer}.h` | Timer slots, queues, state, and public `steady_timer`. |
-| `detail/posix/io_context/native_io.h` | Shared scheduler/context forwarding functions; selects backend request factories. |
-| `detail/posix/io_context/{timer_wait,transfer_all}.h` | Shared timer wait and whole-buffer transfer senders. |
+| `detail/posix/io_context/native_io.h` | Scheduler/context forwarding, backend request factories and the local stream write specialization of `transfer_traits`. |
+| `detail/posix/io_context/timer_wait.h` | Shared timer wait sender. |
+| `detail/posix/io_context/transfer_all.h` | Whole-buffer state, loop and default `transfer_traits<Handle, Writing>` error policy. |
 | `detail/posix/io_context/native_io_sender.h` | Shared admission, queue routing and terminal delivery. |
 | `detail/{linux,bsd}/io_context_native_io/` | High-level adapters to native request objects. |
 | `src/posix/io_context{,_queue,_timer,_timer_state}.cpp` | Shared lifecycle, queue, timer, and timer-state implementations. |
@@ -378,7 +379,7 @@ directly.
 The I/O API intentionally separates a native-attempt operation from a composed
 full-write operation:
 
-- For TCP streams and file descriptors, `async_read()` is read-all: it
+- For TCP and local streams and file descriptors, `async_read()` is read-all: it
   repeats bounded native reads until the supplied buffer is full or EOF is
   observed (EOF completes successfully with the bytes read so far).
   `async_read_some()` means "one read attempt". Callers that need a different

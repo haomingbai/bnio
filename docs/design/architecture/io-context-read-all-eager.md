@@ -17,6 +17,14 @@ An empty transfer succeeds with zero bytes unless the token already requested
 stop. A zero-byte read ends at EOF. A zero-byte write with bytes remaining
 reports `broken_pipe`. An error returns the count transferred so far.
 
+`finish_step` rejects a count larger than the remaining window with
+`protocol_error`. Otherwise it adds the count even when that step reports an
+error, then passes the status and total to `transfer_traits<Handle, Writing>`.
+The default returns the status unchanged. Only the [local stream write
+specialization](../../../include/bnio/detail/posix/io_context/native_io.h)
+maps `not_connected` or `connection_reset` to `broken_pipe` when the total
+is positive. Single requests never apply this whole-transfer policy.
+
 The same socket flags apply to every step. A stream read-all requires
 each successful step to consume the bytes it stores. Peeking can read the
 same prefix twice and discarding can report bytes the buffer never received.

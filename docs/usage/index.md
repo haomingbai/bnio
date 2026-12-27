@@ -551,9 +551,10 @@ accepted descriptor and completes with a `local::stream_socket`; as with TCP,
 the socket is closed and `native_handle()` is `-1` when the operation fails or
 is cancelled.
 
-After a partial `local::stream_socket` write, `async_write` reports peer
-loss as `broken_pipe` and returns the byte count already transferred.
-A first-step failure and `async_write_some` preserve the native error.
+When `local::stream_socket::async_write` has transferred any bytes, it
+reports `not_connected` or `connection_reset` as `broken_pipe` and returns
+the total byte count. With zero progress the original error passes through.
+Reads and `async_write_some` always preserve these native errors.
 
 `local::datagram_socket` preserves message boundaries: `connect(endpoint)` sets
 the default peer for `async_send()` / `async_receive()`, and
