@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD="${ROOT}/build"
+BUILD="${BUILD_DIR:-${ROOT}/build}"
 PASS=0
 FAIL=0
 
@@ -19,6 +19,13 @@ run_test() {
   fi
   echo
 }
+
+# This example needs no network access and can also run on its own.
+run_test "scheduler_adapter" timeout 5 \
+  "${BUILD}/examples/scheduler_adapter/bnio_scheduler_adapter"
+if [[ "${1:-}" == scheduler_adapter ]]; then
+  exit "$FAIL"
+fi
 
 # 1. timer_chain
 run_test "timer_chain" timeout 5 "${BUILD}/examples/timer_chain/bnio_timer_chain" 2>&1

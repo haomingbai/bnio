@@ -1,0 +1,3 @@
+add_executable(bnio_scheduler_adapter scheduler_adapter.cpp)
+target_link_libraries(bnio_scheduler_adapter PRIVATE bnio::bnio)
+bnio_set_project_warnings(bnio_scheduler_adapter)
