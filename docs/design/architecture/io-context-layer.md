@@ -236,12 +236,13 @@ otherwise. See the note below the Scheduler Level table for the full contract.
 | `socket.async_receive_from(scheduler, buffer, endpoint, flags)` | `udp::socket` | one datagram byte count |
 | `socket.async_send(scheduler, buffer, flags)` | connected `udp::socket` | one datagram byte count |
 | `socket.async_receive(scheduler, buffer, flags)` | connected `udp::socket` | one datagram byte count |
-| `stream.async_handshake(scheduler, type)` | `ssl::tcp::stream` | `()` |
-| `stream.async_read(scheduler, buffer, flags)` | `ssl::tcp::stream` | `size_t` plaintext bytes read by one operation |
-| `stream.async_read_some(scheduler, buffer, flags)` | `ssl::tcp::stream` | `size_t` plaintext bytes read by one operation |
-| `stream.async_write(scheduler, buffer, flags)` | `ssl::tcp::stream` | `size_t` total plaintext bytes written |
-| `stream.async_write_some(scheduler, buffer, flags)` | `ssl::tcp::stream` | `size_t` plaintext bytes accepted by one SSL write step |
-| `stream.async_shutdown(scheduler)` | `ssl::tcp::stream` | `()` |
+| `stream.async_handshake(scheduler, type)` | `ssl::stream` | `()` |
+| `stream.async_handshake(scheduler, type, factory)` | `ssl::stream` | `()` after any callback-driven retries |
+| `stream.async_read(scheduler, buffer, flags)` | `ssl::stream` | `size_t` plaintext bytes read by one operation |
+| `stream.async_read_some(scheduler, buffer, flags)` | `ssl::stream` | `size_t` plaintext bytes read by one operation |
+| `stream.async_write(scheduler, buffer, flags)` | `ssl::stream` | `size_t` total plaintext bytes written |
+| `stream.async_write_some(scheduler, buffer, flags)` | `ssl::stream` | `size_t` plaintext bytes accepted by one SSL write step |
+| `stream.async_shutdown(scheduler)` | `ssl::stream` | `()` |
 
 #### Scheduler Level
 
@@ -495,15 +496,25 @@ the largest requirements. A separate slot holds the handshake retry
 operation. Connecting the child directly in the slot supports an immovable
 operation state without an allocation by the storage utility.
 
-`ssl::tcp::stream` already drives OpenSSL through a state machine. The transport side
-now always uses the lower layer's `async_read_some*` and `async_write_some*`
-because BIO flush/refill operations need native-attempt semantics. Plaintext
-`ssl::tcp::stream::async_write()` uses the same repeat idea at the SSL layer: it
-tracks plaintext bytes accepted by `SSL_write`, flushes encrypted BIO output,
-and repeats until the whole plaintext buffer is accepted and flushed.
+`ssl::stream<NextLayer>` drives OpenSSL through memory BIOs. The factories in
+`ssl/detail/common.h` refill and flush them through the immediate next layer's
+`async_read_some(scheduler, buffer)` and `async_write_some(scheduler, buffer)`.
+Both senders report an error code and byte count or signal stopped. The
+transport can itself be a TLS stream. Each layer encrypts the bytes it
+receives from the layer above it.
 
-`ssl::tcp::stream::async_write_some()` is the escape hatch for callers that want one
-SSL write step and their own retry policy. `ssl::tcp::stream::async_read()` remains a
+TLS accepts a flags parameter for API compatibility and ignores its value.
+For a transport write the factory checks whether `MSG_NOSIGNAL` exists and
+the next layer accepts a third argument. When both conditions hold it passes
+that flag, preserving SIGPIPE suppression on Linux sockets. Otherwise it
+uses the two-argument write. A transport needs no descriptor for this path.
+
+`ssl::stream::async_write()` tracks plaintext bytes accepted by `SSL_write`,
+flushes encrypted BIO output, and repeats until the entire buffer is accepted
+and flushed.
+
+`ssl::stream::async_write_some()` is the escape hatch for callers that want one
+SSL write step and their own retry policy. `ssl::stream::async_read()` remains a
 read-some operation because TLS records and application protocol frames do not
 map cleanly to a caller's buffer size.
 
@@ -660,8 +671,8 @@ auto cpo_sender = bnio::async_read(scheduler, socket, buffer);
 | `bnio::async_write(provider, file, buf, offset)` | `provider.async_write(file, buf, offset)` (positioned) | `io_context_cpo.h` |
 | `bnio::async_write_some(provider, file, buf, offset)` | `provider.async_write_some(file, buf, offset)` (positioned) | `io_context_cpo.h` |
 | `bnio::async_poll` | `provider.async_poll(descriptor, mask)` | `io_context_cpo.h` |
-| `bnio::ssl::async_handshake` | `stream.async_handshake(provider, type)` | `ssl.h` |
-| `bnio::ssl::async_shutdown` | `stream.async_shutdown(provider)` | `ssl.h` |
+| `bnio::ssl::async_handshake` | `stream.async_handshake(provider, type[, factory])` | `ssl/cpo.h` or `ssl.h` |
+| `bnio::ssl::async_shutdown` | `stream.async_shutdown(provider)` | `ssl/cpo.h` or `ssl.h` |
 
 Provider concepts:
 

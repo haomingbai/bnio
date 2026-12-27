@@ -21,7 +21,7 @@ cmake -S . -B build -DBNIO_BUILD_EXAMPLES=OFF
 ## Running an `io_context` Event Loop
 
 `bnio::io_context` owns the event loop. Streams such as `tcp_socket`,
-`tcp_acceptor`, and `ssl::tcp::stream` expose the high-level async I/O sender
+`tcp_acceptor`, and `ssl::stream` expose the high-level async I/O sender
 factories. The scheduler provides the low-level ability to operate on socket
 views and file descriptors. Calling an async factory creates a sender.
 Connecting the sender creates an operation state. Starting that operation
@@ -52,8 +52,8 @@ buffer is full or EOF arrives. `async_read_some(...)` is the one-attempt
 spelling and returns one available chunk, which may be shorter than the
 buffer. `async_write(...)` is write-all and sends the whole provided buffer
 before completing; use `async_write_some(...)` when an example or application
-needs to observe and retry short writes manually. TLS streams follow the same
-naming: `async_read()` is a single `SSL_read` step, not read-all.
+needs to observe and retry short writes manually. On TLS streams,
+`async_read()` and `async_read_some()` both report one plaintext read.
 
 ## mini_curl
 
@@ -147,7 +147,7 @@ Key patterns demonstrated:
 - **Endpoint fallback** — resolved endpoints are tried sequentially;
   connection failures advance to the next endpoint.
 - **TLS handshake integration** — after TCP connect, the socket is moved into
-  an `ssl::tcp::stream`; handshake, encrypted read/write, and shutdown all flow
+  an `ssl::stream`. Handshake, encrypted read/write, and shutdown all flow
   through the same scheduler API.
 - **Write-all semantics** — `async_write()` retries short writes until the
   whole buffer is accepted; `async_write_some()` is available when callers want
@@ -301,6 +301,11 @@ periodic cells. A cell contains bytes from the inner TLS stream when available
 and padding when the inner stream has nothing to send. The inner TLS stream
 uses that cell adapter as its next layer. After both users close stdin, the
 example exchanges close records and completes TLS shutdown on both layers.
+
+The session owns the TCP-backed stream and the adapter-backed stream
+separately. For direct nesting without an adapter, see
+[Choosing a TLS transport](usage/index.md#choosing-a-tls-transport). The
+generic `<bnio/ssl/stream.h>` entry point also works with non-TCP transports.
 
 Build the examples with OpenSSL enabled, then start the server with its
 certificate and private key:

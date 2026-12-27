@@ -138,10 +138,14 @@
   Store non-movable child operations with the `bnio::detail` utilities
   in `include/bnio/common/manual_storage.h`.
 - **Protocol, transport, and platform isolation:**
-  - Keep generic Layer 3 algorithms (such as `transfer_all`) and TLS state
-    machines (`ssl/detail/`) decoupled from concrete socket types, concrete
-    `tcp::stream`, and raw POSIX socket flags (`MSG_NOSIGNAL`) via traits or
-    `requires`-based feature detection.
+  - Use `transfer_traits` for handle-specific whole-transfer rules. Keep TLS
+    state machines generic over `ssl::stream<NextLayer>`. Only the transport
+    write factory in `ssl/detail/common.h` selects `MSG_NOSIGNAL`, guarded
+    by its availability and a `requires` check for a flags argument. Keep
+    the two-argument fallback and exercise TLS over another TLS stream.
+  - Keep `ssl/stream.h` independent of the TCP implementation. The `ssl.h`
+    umbrella supplies the default transport for 0.6.x callers. Share the
+    layer accessors through `common/layers.h`.
   - Keep `src/posix/` free of `#if defined(BNIO_HAS_IO_CONTEXT_LINUX)` and
     `BNIO_HAS_IO_CONTEXT_BSD` conditionals; isolate platform selection to
     backend adapters and `detail/posix/io_context/native_context.h`.

@@ -19,7 +19,7 @@ graph TB
         O5["tcp_acceptor → socket fd"]
         O5b["udp::socket → socket fd"]
         O6["ssl::context → SSL_CTX*"]
-        O7["ssl::tcp::stream → SSL* + BIO* + NextLayer"]
+        O7["ssl::stream → SSL* + BIO* + NextLayer"]
         O8["io_context → native workers + timer heap"]
         O9["linux_native::io_uring_context → base::ring (non-movable)"]
         O10["bsd_native::kqueue_context → base::kqueue (non-movable)"]
@@ -70,8 +70,9 @@ graph TB
     UserBuf["caller-owned byte storage"] -->|"must outlive"| BufView["buffer_view"]
     UserBuf -->|"must outlive"| MBuf["mutable_buffer / const_buffer"]
 
-    SSLCtx["ssl::context"] -->|"must outlive for copied callbacks (cert_cb)"| SSLStream["ssl::tcp::stream"]
-    SSLStream -->|"owns"| Inner["tcp_socket (NextLayer)"]
+    SSLCtx["ssl::context"] -->|"must outlive for copied callbacks (cert_cb)"| SSLStream["ssl::stream"]
+    SSLStream -->|"owns by value"| Inner["NextLayer (socket, custom stream or ssl::stream)"]
+    SSLStream -->|"must outlive"| TLSOps["operations borrowing this stream"]
 ```
 
 ## Rules
@@ -190,12 +191,11 @@ ring.cqe_seen(cqe);                 // ✓ mark seen last
 
 ### Rule 6: `ssl::context` lifetime depends on how its callbacks are dispatched
 
-`ssl::tcp::stream` keeps only a non-owning `ssl::context_view` internally,
-even when it is constructed from (or switched to) an owning `ssl::context`.
-The stream constructor and `ssl::tcp::stream::set_context()` take the owning
-`ssl::context&` directly; the `context_view` overloads remain for callers
-that already hold a non-owning handle. The view neither keeps the context
-alive nor frees it. OpenSSL's `SSL_new` and `SSL_set_SSL_CTX` take their own
+`ssl::stream` borrows an `ssl::context_view` during construction and
+`set_context()`. Both also accept `ssl::context&` or
+`ssl::base::context_base&` directly. The stream keeps the resulting
+`SSL*` in a `stream_view` and releases it on destruction. It does not keep
+the C++ context alive. OpenSSL's `SSL_new` and `SSL_set_SSL_CTX` take their own
 reference to the native `SSL_CTX`, and the constructor context's native
 `SSL_CTX` also remains referenced as the connection's `session_ctx` until
 `SSL_free`, so a live stream can outlive the bnio context without freeing the
@@ -238,7 +238,7 @@ Callback dispatch and teardown fall into two categories:
   invoke the certificate callback**. Replacing or clearing the callback while
   a live stream may still invoke the previous generation is unsupported: the
   previous closure is destroyed on replacement. A context switch through
-  `sni_out::set_context()` or `ssl::tcp::stream::set_context()` duplicates
+  `sni_out::set_context()` or `ssl::stream::set_context()` duplicates
   the target context's copied registration into the connection, so a target
   context with a certificate callback must outlive the stream as well.
 
@@ -289,19 +289,32 @@ that already hold a non-owning handle.
 // those callbacks are disabled. With a certificate callback installed this is
 // a lifetime contract violation: the connection copied cert_cb_arg and may
 // reach a destroyed closure.
-bnio::ssl::tcp::stream<bnio::tcp_socket> make_stream() {
+bnio::ssl::stream<> make_stream() {
     bnio::ssl::context ctx;                    // local
     bnio::tcp_socket sock;
     sock.open(bnio::ip::tcp::v4());
-    return bnio::ssl::tcp::stream(std::move(sock), ctx);
+    return bnio::ssl::stream(std::move(sock), ctx);
 }   // ctx destroyed → callbacks cleared and closures freed
 
-// RIGHT — ssl::context outlives ssl::tcp::stream (required with cert_cb)
+// RIGHT — ssl::context outlives ssl::stream (required with cert_cb)
 bnio::ssl::context ctx;                        // outer scope
 bnio::tcp_socket sock;
 sock.open(bnio::ip::tcp::v4());
-bnio::ssl::tcp::stream stream(std::move(sock), ctx); // ctx outlives stream
+bnio::ssl::stream stream(std::move(sock), ctx); // ctx outlives stream
 ```
+
+### Rule 7: Keep every layer alive and stationary during TLS operations
+
+`ssl::stream<NextLayer>` stores its next layer by value. Its senders borrow
+the stream, and child operations can borrow windows in its BIOs. Finish
+those operations before moving or destroying the stream. The references
+returned by `next_layer()` and `lowest_layer()` belong to the owning stack.
+
+For `ssl::stream<ssl::stream<Socket>>`, each layer has its own SSL object,
+BIOs and callback lifetime requirements. Handshake the socket-facing stream
+first via `next_layer()`, then handshake the application-facing stream.
+Shut down in reverse order so each layer can exchange its close notification
+over a working transport. Releasing an SSL object does not run this protocol.
 
 ## Operation Lifecycle
 
@@ -424,7 +437,7 @@ own unique resources:
 | `udp::socket` | UDP socket file descriptor |
 | `local::stream_socket`, `local::stream_acceptor`, `local::datagram_socket` | AF_UNIX socket file descriptor |
 | `ssl::context` | `SSL_CTX*` |
-| `ssl::tcp::stream<NextLayer>` | `SSL*` + `BIO*` + `NextLayer` |
+| `ssl::stream<NextLayer>` | `SSL*`, transport BIOs and `NextLayer` |
 
 The following types are **non-movable** (both copy and move deleted) because
 they own non-transferable runtime state:

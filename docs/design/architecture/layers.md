@@ -7,7 +7,7 @@ graph TB
         C3_tcp["tcp_socket / tcp_acceptor<br/>(RAII fd owners)"]
         C3_udp["udp::socket<br/>(RAII fd owner)"]
         C3_local["local::stream_socket / stream_acceptor / datagram_socket<br/>(RAII AF_UNIX fd owners)"]
-        C3_ssl["ssl::context / ssl::tcp::stream<br/>(RAII SSL owners)"]
+        C3_ssl["ssl::context / ssl::stream<br/>(RAII SSL owners)"]
         C3_buf["mutable_buffer / const_buffer<br/>dynamic_string_buffer<br/>(non-owning views / adapters)"]
     end
 
@@ -40,6 +40,8 @@ graph TB
     C3_tcp -.->|"view()"| C2_stream
     C3_udp -.->|"view()"| C2_datagram
     C3_local -.->|"view()"| C2_local
+    C3_ssl -.->|"next_layer() can be"| C3_tcp
+    C3_ssl -.->|"next_layer() can be"| C3_local
     C3_buf -.->|"view()"| C2_buf
 ```
 
@@ -63,7 +65,7 @@ are **non-owning references**:
 |-------|-----------------|-------------|
 | Layer 1 (`base`) | `submission_queue_entry`, `completion_queue_entry`, `event`, `event_list_view` | `ring`, `probe`, `kqueue` |
 | Layer 2 (`async_io`) | `buffer_view`, `descriptor_view`, `stream_socket_view`, `datagram_socket_view` | `linux_native::io_uring_context`, `bsd_native::kqueue_context` |
-| Layer 3 (`io_context`) | `mutable_buffer`, `const_buffer`, `dynamic_string_buffer` | `tcp::socket`, `tcp::acceptor`, `udp::socket`, `ssl::context`, `ssl::tcp::stream`, `io_context` |
+| Layer 3 (`io_context`) | `mutable_buffer`, `const_buffer`, `dynamic_string_buffer` | `tcp::socket`, `tcp::acceptor`, `udp::socket`, `ssl::context`, `ssl::stream`, `io_context` |
 
 Layer 2 provides non-owning views and value types. Each native worker of
 `io_context` owns a Layer 2 event loop for its platform. Layer 3 socket owners
@@ -71,6 +73,13 @@ use private helpers in `src/posix/socket_helpers.h` for descriptor creation,
 adoption and cleanup. These helpers call `base::set_descriptor_nonblocking`
 to set `O_NONBLOCK` on adopted descriptors. BSD requests and the BSD wake
 pipe use the same Layer 1 operation.
+
+`ssl::stream<NextLayer>` owns a stream by value. Each TLS layer exchanges
+ciphertext through the immediate stream's read-some and write-some senders.
+The transport can be a TCP or local stream socket, a custom byte stream,
+or another `ssl::stream`. Handshake from the socket toward the application
+and shut down in reverse order. The [stream interface](io-context-layer.md#ssl-use-of-the-same-pattern)
+describes the optional flags argument.
 
 `async_io::ip::native_family` converts an IP version to a POSIX address
 family. DNS uses `AF_UNSPEC` to allow either version. A socket owner given

@@ -19,7 +19,10 @@ This repository is a CMake-based C++20 async I/O library.
 - `tcp.h` — TCP socket/acceptor umbrella.
 - `udp.h` — UDP socket umbrella plus `make_resolve_query()` helpers.
 - `local.h` — local (AF_UNIX) socket/acceptor umbrella.
-- `ssl.h` — SSL context/stream umbrella, including handshake-pause helpers.
+- `ssl.h` — TLS context, streams, CPOs and handshake-pause helpers. Includes
+  `tcp.h` for the 0.6.x default transport.
+- `ssl/stream.h` — generic stream entry point independent of the TCP socket
+  implementation.
 - `ip.h` — IP address/endpoint convenience re-exports and DNS aliases.
 
 ### Internal Layer 1 — `bnio::base`
@@ -148,6 +151,8 @@ High-level async runtime, stream owners, and buffer types.
 - `io_context.h` — public platform-neutral `io_context` umbrella.
 - `common/error_code.h` — shared empty `std::error_code` sentinel for async-I/O
   completion hot paths (internal implementation detail).
+- `common/layers.h` — `bnio::get_next_layer` and `bnio::get_lowest_layer`
+  forward to the corresponding stream members, preserving references.
 - `common/manual_storage.h` — aligned inline storage for immovable child
   operation states in TLS senders and stress tests.
 - `detail/posix/io_context/class.h` — the shared `io_context` class definition and
@@ -176,7 +181,8 @@ High-level async runtime, stream owners, and buffer types.
   `async_io/linux/io_uring_operations/` and `async_io/bsd/kqueue_operations/`.
   The selected `native_request_operation<Request>` supplies the backend
   behavior to the shared sender.
-- `ssl/detail/common.h` — shared SSL operation helpers.
+- `ssl/detail/common.h` — BIO window checks and transport sender factories.
+  The write factory detects support for a socket flags argument.
 - `common/stop_requested.h` — shared query for receiver cancellation.
 - `ssl/detail/state_machine.h` — shared SSL operation state machine base.
 - `ssl/detail/handshake_concepts.h` — handshake resume-factory concepts.
@@ -209,7 +215,7 @@ High-level async runtime, stream owners, and buffer types.
   - `socket.h` — `tcp::socket` class (`tcp_socket` compatibility alias).
   - `acceptor.h` — `tcp::acceptor` class (`tcp_acceptor` compatibility alias).
   - `async_operations.h` — TCP async sender factories.
-  - `layers.h` — TCP layer type list for SSL streams.
+  - `layers.h` — compatibility include for `common/layers.h`.
 - `udp/` — UDP datagram owner and sender factories:
   - `resolve.h` — UDP resolution query factory.
   - `socket.h` — `udp::socket` lifecycle and async sender declarations.
@@ -252,9 +258,13 @@ High-level async runtime, stream owners, and buffer types.
     callback's `void*` argument.
   - `stream_view.h` — `ssl::stream_view` non-owning view over a native SSL
     connection.
-  - `tcp/stream_class.h` — `ssl::tcp::stream<NextLayer>` class definition.
-  - `tcp/stream_operations.h` — SSL stream async sender factories.
-  - `stream.h` — aggregate for the ssl stream.
+  - `stream_class.h` — `ssl::stream<NextLayer>` owns the SSL object, transport
+    BIOs and next layer.
+  - `stream_operations.h` — stream handshake, read, write and shutdown factories.
+  - `stream.h` — aggregates both headers and exposes the same template as
+    `ssl::tcp::stream`.
+  - `tcp/stream_class.h` and `tcp/stream_operations.h` — forwards for the old
+    include paths and namespace.
   - `cpo.h` — SSL CPOs (`async_handshake`, `async_shutdown`).
   - `detail/` — internal SSL async operation implementation (common helpers,
     buffer borrows, state machine, handshake/shutdown/read-write operations,
@@ -333,8 +343,8 @@ the `basic`, `integration`, and `stress` CTest labels.
   for inline storage and independent compilation of all common headers.
 - `tests/basic/io_context/` — high-level unit tests: buffer, transfer progress
   and error normalization, sender concepts,
-  timer state, stop-state API, header self-containment, and the SSL
-  callback/handshake-pause/handshake-retry unit and runtime tests.
+  timer state, stop-state API, header self-containment, SSL callbacks,
+  handshake pause/retry and custom transports with and without write flags.
 - `tests/integration/async_io/` — io_uring and kqueue run-loop, sender, CQE
   dispatch, EAGAIN re-arm, error routing, SQ-full, UDP, and DNS tests.
 - `tests/integration/base/` — Linux ring and wake-channel integration tests.
@@ -345,7 +355,7 @@ the `basic`, `integration`, and `stress` CTest labels.
   access files, timers, local-socket stream/datagram/error/lifecycle tests,
   and the full SSL suite (handshake, transfer, ALPN, SNI, ClientHello,
   certificate callback, context switching, error precedence, error-queue
-  hygiene, handshake-retry categories).
+  hygiene, handshake-retry categories, and two TLS layers over a local socket).
 - `tests/integration/io_context/lifecycle/` — join, join/stop race,
   `request_stop()`, Phase-2 transition (`complete_stop()`) races, nested run,
   stop transition/ordering races, submit-after-stop, no-new-I/O-after-stop,

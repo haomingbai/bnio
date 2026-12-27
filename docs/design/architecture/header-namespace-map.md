@@ -34,20 +34,33 @@ bnio/bnio.h  (umbrella)
 │   └── buffer/{basic, dynamic, dynamic_string, dynamic_byte_vector, holders}.h
 ├── bnio/tcp.h
 │   └── tcp/{socket, acceptor, async_operations, layers}.h
+│       └── common/layers.h  (via tcp/layers.h)
 ├── bnio/udp.h
 │   └── udp/{socket, resolve, async_operations}.h
 ├── bnio/local.h
 │   └── local/{protocol, socket, acceptor, async_operations}.h
 ├── bnio/ssl.h (when TLS is enabled)
-│   └── ssl/{base, callback, context, context_view, cpo, handshake_pause,
-│           stream}.h
-│       ├── ssl/base/{bio_pair, context_base, context_view, errors}.h
-│       ├── ssl/detail/{callback_slot, owned_callback}.h
-│       ├── ssl/detail/{state_machine, handshake_retry, read_write/step}.h
-│       │   └── common/manual_storage.h
-│       └── ssl/tcp/{stream_class, stream_operations}.h
+│   ├── bnio/tcp.h  (0.6.x default transport)
+│   ├── ssl/{callback, context, context_view, cpo, handshake_pause}.h
+│   │   └── ssl/detail/{callback_slot, owned_callback}.h
+│   └── ssl/stream.h
+│       ├── ssl/stream_class.h
+│       │   ├── common/layers.h
+│       │   ├── ip.h  (declares tcp_socket)
+│       │   ├── ssl/stream_view.h
+│       │   └── ssl/base/{bio_pair, context_base, context_view, errors}.h
+│       └── ssl/stream_operations.h
+│           └── ssl/detail/async_operations.h
+│               ├── ssl/detail/common.h
+│               └── ssl/detail/{state_machine, handshake_retry, read_write/step}.h
+│                   └── common/manual_storage.h
 └── bnio/export.h
 ```
+
+`bnio/ssl/stream.h` can be used with a custom transport without including
+`bnio/tcp.h`. The legacy `ssl/tcp/stream_class.h` and
+`ssl/tcp/stream_operations.h` forward to their counterparts under `ssl/`.
+The old namespace imports the original template with a using-declaration.
 
 The build selects one of the two native branches shown above.
 `bnio/async_io.h` exposes the portable vocabulary. The native aggregates
@@ -160,6 +173,7 @@ bnio
 │   └── datagram_socket                   RAII AF_UNIX datagram socket owner
 ├── tcp_socket / tcp_acceptor             compatibility aliases
 ├── udp_socket                            compatibility alias
+├── get_next_layer / get_lowest_layer     stream layer accessors
 ├── ssl
 │   ├── context                           RAII SSL_CTX + owned callback closure slot
 │   ├── context_view                      non-owning view over a native SSL_CTX
@@ -174,7 +188,8 @@ bnio
 │   ├── make_handshake_pause_error        pause-code factory
 │   ├── is_handshake_pause                pause-code predicate
 │   ├── handshake_pause_reason_of         pause-code classifier
-│   ├── tcp::stream<NextLayer>            RAII SSL + BIO + transport owner
+│   ├── stream<NextLayer>                 RAII SSL + BIO + transport owner
+│   ├── tcp::stream                       compatibility name for ssl::stream
 │   ├── detail
 │   │   ├── callback_slot                 inline closure ownership for ssl::context
 │   │   ├── bound_invoker                 stored callable plus bound arguments

@@ -76,6 +76,13 @@ library exports and context layouts are unchanged. Rebuild all translation
 units that exchange senders or operation states. Private include paths have
 no compatibility guarantee.
 
+The TLS class template is defined in `bnio::ssl`. The 0.6.x spelling
+`bnio::ssl::tcp::stream` imports `bnio::ssl::stream` with a using-declaration,
+so both spellings denote the same type in current headers. The defining
+namespace affects mangled names in consumer code. Rebuild libraries and
+applications that exchange TLS streams or their operation states together,
+even if the exported symbols of `libbnio.so` are unchanged.
+
 The inline storage in `bnio/common/manual_storage.h` uses only the C++
 standard library. It contributes no exported functions. TLS child operation
 types still depend on the public bexec sender and receiver interfaces.

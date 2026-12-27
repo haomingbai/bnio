@@ -262,8 +262,8 @@ what work they start and what value they send on success.
 | Descriptor polling | `async_poll(...)` | `unsigned` ready mask |
 | DNS resolution | `async_resolve(...)` | `std::size_t` result count |
 | Timer wait | `steady_timer::async_wait()` | `()` |
-| TLS handshake/shutdown | `ssl::tcp::stream::async_handshake(...)`, `async_shutdown(...)` | `()` |
-| TLS reads/writes | `ssl::tcp::stream::async_read(...)`, `async_write(...)` | `std::size_t` |
+| TLS handshake/shutdown | `ssl::stream::async_handshake(...)`, `async_shutdown(...)` | `()` |
+| TLS reads/writes | `ssl::stream::async_read(...)`, `async_write(...)` | `std::size_t` |
 
 For `async_poll(...)`, the `unsigned` ready mask is meaningful only on success
 (`ec == {}`). When the operation fails or is cancelled the mask is delivered as
@@ -285,7 +285,7 @@ receiver environment is cancelled. The bnio sender/receiver contract uses
 only these two completion channels; `set_error` is not part of it — no bnio
 `completion_signatures` include it, and no bnio receiver implements it.
 
-`ssl::tcp::stream::set_context(ssl::context&)` is the synchronous TLS control
+`ssl::stream::set_context(ssl::context&)` is the synchronous TLS control
 primitive: it mirrors OpenSSL's `SSL_set_SSL_CTX` by replacing the context
 behind an existing stream without rebuilding the SSL object or its BIOs. It
 performs no certificate or SNI selection of its own, does not validate
@@ -344,7 +344,7 @@ an identity from memory on the native `SSL_CTX`, mirroring
 `SSL_CTX_use_certificate` and `SSL_CTX_use_PrivateKey`.
 
 **Context switching.** `sni_out::set_context()` inside an SNI callback and
-`ssl::tcp::stream::set_context()` before the handshake both mirror
+`ssl::stream::set_context()` before the handshake both mirror
 `SSL_set_SSL_CTX`. The SSL object takes its own reference to the native
 `SSL_CTX`, so for dynamically looked-up callbacks (ALPN, SNI, client_hello)
 the bnio owner may be destroyed afterwards: its registrations are cleared,
@@ -409,7 +409,7 @@ and TCP sockets:
   composition with the built-in buffers and a nonthrowing receiver move.
   Connecting a named handshake sender copies its scheduler and retry factory.
   Move the sender to transfer a move-only factory.
-- `ssl::tcp::stream::async_read()` and `ssl::tcp::stream::async_read_some()` both mean
+- `ssl::stream::async_read()` and `ssl::stream::async_read_some()` both mean
   one plaintext `SSL_read` attempt. There is no read-all form for TLS: TLS
   record boundaries do not map to a caller's buffer size, so a call reports
   the bytes of a single `SSL_read` step.
@@ -419,7 +419,7 @@ and TCP sockets:
 - A transport-level close without `close_notify` is a truncated stream: the
   read completes with `set_value(connection_reset, n)`, the same pass-through
   a TCP socket reports on `ECONNRESET`.
-- `ssl::tcp::stream::async_write()` is write-all. If the peer disappears mid-write
+- `ssl::stream::async_write()` is write-all. If the peer disappears mid-write
   (a transport write of 0 bytes, or `SSL_ERROR_ZERO_RETURN` during a write
   step), the write completes with `set_value(broken_pipe, n)`, matching the
   write-all zero-byte encoding for TCP.
@@ -574,6 +574,45 @@ failures on receive are reported as `address_family_not_supported` with the
 endpoint reset, matching the IP decoders. `SOCK_SEQPACKET`, `connect_pair`,
 credential passing, and descriptor passing are not part of this API.
 
+### Choosing a TLS transport
+
+Include `<bnio/ssl/stream.h>` for `bnio::ssl::stream<NextLayer>` without
+the TCP socket implementation. The `<bnio/ssl.h>` umbrella includes
+`<bnio/tcp.h>` for the default `ssl::stream<>` and provides the TLS CPOs.
+The 0.6.x spelling `bnio::ssl::tcp::stream` names the same template. Both
+headers under `<bnio/ssl/tcp/>` forward to the generic implementation.
+
+The stream stores its transport by value. Supply a nothrow-movable byte
+stream with `async_read_some(scheduler, mutable_buffer)` and
+`async_write_some(scheduler, const_buffer)`. Its senders complete with
+`set_value(std::error_code, std::size_t)` or `set_stopped()`. The write
+factory uses a third flags argument when supported and `MSG_NOSIGNAL` is
+available. Two-argument transports need no socket API. The optional
+`lowest_layer()` accessor requires the transport to provide that member.
+
+For two TLS sessions over a connected local stream socket, construct the
+stack before creating senders that borrow it.
+
+```cpp
+#include <bnio/local.h>
+#include <bnio/ssl/stream.h>
+#include <utility>
+
+using transport_tls = bnio::ssl::stream<bnio::local::stream_socket>;
+using application_tls = bnio::ssl::stream<transport_tls>;
+
+application_tls wrap(bnio::local::stream_socket socket,
+                     bnio::ssl::context& transport_ctx,
+                     bnio::ssl::context& application_ctx) {
+  return {transport_tls{std::move(socket), transport_ctx}, application_ctx};
+}
+```
+
+Complete the handshake on `stream.next_layer()` before starting the one on
+`stream`. Use `stream` for application traffic. The
+[nested TLS test](../../tests/integration/io_context/ssl_nested_stream_test.cpp)
+shows both peers, bidirectional transfers and shutdown.
+
 ### TLS configuration
 
 `bnio::ssl::context` owns an `SSL_CTX`. The constructor takes a
@@ -597,12 +636,10 @@ one-byte length. A server installs an `int`-returning
 `set_alpn_callback(fn, args...)` closure whose signature receives
 `(context_view, stream_view, context::alpn_out&, std::span<const unsigned char>)`;
 call `alpn_out::set(data, len)` to select a protocol or leave it untouched to
-skip ALPN. `ssl::tcp::stream::get_alpn_selected()` and
+skip ALPN. `ssl::stream::get_alpn_selected()` and
 `ssl::stream_view::alpn_selected()` report the negotiated protocol as an empty
 span when none was selected.
 
-A TLS stream wraps a connected lower layer:
-`bnio::ssl::tcp::stream<bnio::tcp_socket> stream(std::move(socket), ctx);`.
 Start the handshake with `async_handshake(scheduler, handshake_type::client)`
 or `handshake_type::server`; the two-argument overload completes with
 `set_value(std::error_code)`. The three-argument overload adds a resume factory
@@ -620,7 +657,7 @@ The factory and OpenSSL can still allocate memory of their own.
 bnio::io_context ctx;
 auto scheduler = ctx.get_post_scheduler();
 
-// Error codes omitted here for brevity; every call returns std::error_code.
+// Check configuration errors in application code.
 bnio::ssl::context server_ctx(bnio::ssl::context_method::tls_server);
 server_ctx.use_certificate_chain_file("cert.pem");
 server_ctx.use_private_key_file("key.pem");
@@ -633,10 +670,11 @@ client_ctx.set_default_verify_paths();
 const unsigned char alpn[] = {2, 'h', '2'};
 client_ctx.set_alpn_protos(alpn, sizeof alpn);
 
-bnio::tcp_socket socket;
-bnio::ssl::tcp::stream<bnio::tcp_socket> stream(std::move(socket), client_ctx);
+// Assume socket is a connected bnio::tcp_socket.
+bnio::ssl::stream<> stream(std::move(socket), client_ctx);
 auto handshake =
     stream.async_handshake(scheduler, bnio::ssl::handshake_type::client);
+// Connect, start and await successful completion before inspecting ALPN.
 auto negotiated = stream.get_alpn_selected();
 ```
 
@@ -770,10 +808,11 @@ nor `assign()` cancels outstanding work. `shutdown(how)` only disables one
 or both directions of a connected stream socket. It leaves the descriptor
 open and does not cancel operations.
 
-TLS is two-layered: `ssl::tcp::stream::async_shutdown()` sends the TLS
-close_notify and leaves the transport open; close the transport afterwards
-with `lowest_layer().close()`. If the connection must be aborted instead, stop
-the context (or close the transport and let the resulting completions run).
+`ssl::stream::async_shutdown()` exchanges TLS `close_notify` and leaves its
+transport open. For nested TLS, complete shutdown on `stream` first, then
+on `stream.next_layer()`. Close the underlying socket afterwards with
+`stream.lowest_layer().close()`. To abort, stop the context and drain
+the outstanding completions.
 
 There is no per-object `cancel()` in this release. The only operation-level
 cancel is `steady_timer::cancel()`; context-wide cancellation is
@@ -938,7 +977,7 @@ auto echo_once(Scheduler scheduler, Stream& stream,
 ```
 
 This pattern works for `tcp_socket`, `local::stream_socket`,
-`ssl::tcp::stream`, descriptor views, and any future type that satisfies the
+`ssl::stream`, descriptor views, and any future type that satisfies the
 same CPO contract.
 
 ## 5. Passive I/O submission
