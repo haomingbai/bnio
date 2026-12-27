@@ -636,9 +636,11 @@ retains responsibility for its own local queues until native teardown.
 Multiple workers and fallback drainers can make progress concurrently.
 Each pass takes batches from three sources and repeats until all are empty.
 
-- The shared CPU head is exchanged with null. The owner unlinks each
-  operation before `execute()`, since a callback can destroy its storage.
-- The shared I/O head is also exchanged with null. The owner marks each
+- `drain_cpu_all()` exchanges the shared CPU head with null. The owner
+  saves each successor and clears the link before `execute()`. The callback
+  can immediately destroy the operation or reuse its storage. New work
+  cannot become part of the detached batch.
+- `drain_io_stopped()` exchanges the shared I/O head with null. The owner marks each
   request stopped and calls its normal completion logic without submitting
   an SQE or a kevent.
 - The owner detaches `timers_.ready` under `timers_.mutex` and delivers it

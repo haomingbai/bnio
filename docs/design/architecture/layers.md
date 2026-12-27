@@ -84,6 +84,11 @@ own lazily created `io_uring_context` instance. `concurrency_hint` is advisory.
 Workers share separate CPU and I/O task queues. The worker that dequeues I/O
 owns SQE preparation, submission, and CQ collection for its ring.
 
+The high-level context owns a single native task queue state. Its Layer 2
+base holds the queue heads, stop transition and callbacks into the Layer 3
+timer heap and shutdown logic. During shutdown Layer 3 can drain CPU and
+queued I/O batches through that state without traversing native links.
+
 On both platforms `begin_wait()` links the worker into the suspend list
 so a publisher can wake it. `end_wait()` removes it when it resumes.
 

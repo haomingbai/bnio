@@ -72,8 +72,8 @@ These are copyable, self-contained value types.
 
 Within `bnio::async_io::linux_native`, `io_uring_context` owns a `base::ring`
 and provides a single-threaded event loop. Under the **one-thread-one-uring**
-model, each run-loop thread owns its own `io_uring_context` (allocated from
-`io_context`'s native worker pool). All workers in one high-level context share
+model, each `io_context::run()` call constructs its own `io_uring_context`.
+All workers in one high-level context share
 an `io_uring_task_queue_state`. That state contains separate MPSC CPU and I/O
 queues, the number of workers currently published as awake, the total number
 of workers inside `io_context::run()` (`running_workers`, maintained by
@@ -357,7 +357,10 @@ public:
     virtual void complete_submit_stopped() noexcept = 0;
 };
 
+// Selected members, including those inherited from io_uring_queue_base.
 struct io_uring_task_queue_state {
+    [[nodiscard]] bool drain_cpu_all() noexcept;
+    [[nodiscard]] bool drain_io_stopped() noexcept;
     std::atomic<io_uring_operation_base*> cpu_head;
     std::atomic<io_uring_io_operation_base*> io_head;
     std::atomic<std::size_t> awake_workers;
@@ -370,10 +373,18 @@ struct io_uring_task_queue_state {
     std::atomic<int> life_state{0};  // stop-transition state: none 0, aborting 1, stopping 2
     void* timeout_heap = nullptr;
     try_fetch_timeout_fn try_fetch_timeout_operations = nullptr;
+    try_fetch_timeout_fn fetch_before_wait = nullptr;
     bnio::base::wake_channel wake_channel_;     // wake_all_sleeping() terminal wake + native notify_one_waiter
     std::mutex submit_lock;                     // orders stopping, submissions and shared wake drains
 };
 ```
+
+Both backends inherit the two drain methods from the same
+[`task_queue_state`](../../../include/bnio/async_io/detail/task_queue.h)
+template. Each method claims one batch with an acquire exchange and
+returns whether it found work. CPU tasks execute their selected completion.
+Queued I/O takes the stopped path before execution. Neither method holds
+the submission lock during delivery.
 
 The stop state belongs to the worker group. Phase 1 is the plain
 `stop_requested` flag; Phase 2 is the `life_state` CAS through none →

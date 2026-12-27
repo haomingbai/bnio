@@ -6,7 +6,11 @@ bnio/bnio.h  (umbrella)
 │   ├── detail/posix/io_context/class.h
 │   ├── detail/posix/io_context/native_context.h
 │   │   ├── async_io/linux/io_uring_context_base.h
+│   │   │   └── async_io/linux/io_uring_context_base/operation_base.h
+│   │   │       └── async_io/detail/task_queue.h
 │   │   └── async_io/bsd/kqueue_context_base.h
+│   │       └── async_io/bsd/kqueue_context_base/operation_base.h
+│   │           └── async_io/detail/task_queue.h
 │   ├── detail/posix/io_context/{options,
 │   │                      timer_types, steady_timer}.h
 │   └── detail/posix/io_context/native_io.h
@@ -80,6 +84,9 @@ bnio
 │   │   └── datagram_socket_view          non-owning local datagram socket
 │   ├── dns_query                         DNS query description
 │   ├── dns_result_view                   DNS result storage view
+│   ├── detail                            shared backend implementation
+│   │   ├── task_queue_state              shared queues, drains, stop and timer hooks
+│   │   └── execute_tasks                 execute one detached CPU batch
 │   ├── linux_native                      Linux-specific event loop
 │   │   ├── socket_address                Linux-native sockaddr storage
 │   │   ├── io_uring_context              platform event-loop owner (non-movable)
@@ -99,6 +106,7 @@ bnio
 │   ├── basic_scheduler<Kind>             dispatch/post scheduler handles
 │   └── schedule_sender<Kind>             scheduler sender types
 ├── detail                                Layer 3 internals
+│   ├── native_task_queue_state           selected native worker group's queue state
 │   ├── timer_state_data                  timer heap/list + passive timeout state
 │   └── *_write_all_state                 layer-2 sender compositions
 ├── ip

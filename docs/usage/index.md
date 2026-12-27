@@ -849,6 +849,8 @@ Keep the context alive until every signal handler that can call
 `request_stop()` has returned. A receiver may call `stop()` because it never
 waits for worker exit. When no worker is present it can run other callbacks
 inline. Neither stop call waits for a batch already taken by another thread.
+Keep the storage for every pending operation alive through its own
+completion, even if an earlier callback in the batch has returned.
 
 Concurrent `join()` callers may drain different batches. Each waits until
 the callbacks of accepted work have returned, including work handed off by

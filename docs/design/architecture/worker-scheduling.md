@@ -58,8 +58,8 @@ The local CPU queue is a plain LIFO head pointer: it is pushed only by the
 worker thread itself (`post()` with `current_context_ == this`, timer and I/O
 completion staging inside the run loop) and popped only by the same worker
 during fetch. No remote thread ever touches it, so push is a plain head
-insert and `pop_cpu_all()` is a plain read-and-clear — no CAS, no `exchange`,
-no acquire/release fences on the hot path.
+insert and `pop_cpu_all()` uses `std::exchange` on the plain pointer.
+Neither needs an atomic operation or a fence.
 
 The local I/O queue is the same kind of plain LIFO head pointer (see §7):
 `publish_io()` pushes to it only when the caller is this worker's own run-loop
@@ -87,11 +87,14 @@ node without holding its lock — that is what makes node lifetime safe.
 
 ### 2.3 The shared state
 
-`kqueue_task_queue_state` owns the suspend list plus the existing shared
-queues:
+`kqueue_task_queue_state` inherits the suspend list, queues and batch
+drains from `async_io::detail::task_queue_state`. Selected members are
+shown below, including the backend's own pipe status.
 
 ```cpp
 struct kqueue_task_queue_state {
+  [[nodiscard]] bool drain_cpu_all() noexcept;
+  [[nodiscard]] bool drain_io_stopped() noexcept;
   std::atomic<kqueue_operation_base*> cpu_head;      // shared MPSC CPU queue
   std::atomic<kqueue_io_operation_base*> io_head;    // shared MPSC I/O queue
   std::atomic<std::size_t> awake_workers;            // workers not blocked in the poller
@@ -134,13 +137,16 @@ kqueue_operation_base* kqueue_context::fetch_cpu_task() noexcept {
 }
 
 bool kqueue_context::run_cpu_batch() noexcept {
-  return execute_tasks(fetch_cpu_task());
+  return async_io::detail::execute_tasks(fetch_cpu_task());
 }
 ```
 
 `execute_tasks()` saves the next link and clears it before calling each
 operation. A callback can release the current operation or reuse its
-storage. Work it posts is picked up by a later fetch.
+storage. Work it posts is picked up by a later fetch. The shared-only
+path, `drain_cpu_all()`, feeds the result of one acquire exchange into
+that same executor. The [shutdown fallback](../lifecycle.md#queue-ownership-and-delivery)
+and the periodic shared check both use this path.
 
 ### Optional checks during CPU work
 

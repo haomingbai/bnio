@@ -162,6 +162,12 @@ tri-state `life_state`). Direct users of the Linux backend must supply
 this state before `run()`. A standalone kqueue context can run with local
 queues alone.
 
+The fallback in `drain_shared_queues_for_stop()` first completes Phase 2.
+Each pass calls `global_state_.drain_cpu_all()`, then
+`global_state_.drain_io_stopped()`, then `drain_ready_timers()`. Layer 2
+owns both intrusive queue traversals. Layer 3 detaches the ready timers
+and repeats until all three sources were empty in the same pass.
+
 `io_context::request_stop()` is Phase 1: it stores the request and writes the
 shared wake channel without taking a lock. `io_context::stop()` adds the
 no-worker fallback: when `running_workers == 0` it completes Phase 2 and

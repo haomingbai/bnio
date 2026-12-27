@@ -57,6 +57,9 @@ This repository is a CMake-based C++20 async I/O library.
 - `dns/resolve.h` — DNS resolution sender.
 - `dns/types.h` — DNS low-level types and flags.
 - `time.h` — clock, duration, and time_point aliases.
+- `detail/task_queue.h` — local and shared intrusive queues, the sleeper
+  registry and the detached CPU batch executor. Both native queue states
+  inherit `drain_cpu_all()` and `drain_io_stopped()` from this header.
 - `stop_transition.h` — `stop_transition` tri-state: `none` (no stop
   transition has started; work is accepted) / `aborting` / `stopping`,
   stored in the shared task-queue `life_state`.
@@ -274,8 +277,9 @@ High-level async runtime, stream owners, and buffer types.
   - `kqueue_helper.cpp` — readiness registration builder implementation.
 - `src/posix/io_context.cpp`, `src/posix/io_context_queue.cpp`, `src/posix/io_context_timer.cpp`,
   and `src/posix/io_context_timer_state.cpp` — shared high-level `io_context`
-  lifecycle, queue, timer, and timer-state implementations selected through
-  `detail::native_context`.
+  lifecycle, queue, timer, and timer-state implementations. The shutdown
+  fallback calls the selected native queue state's drain methods and
+  delivers ready timers from the context's own list.
 - `src/posix/tcp.cpp` — TCP socket and acceptor methods.
 - `src/posix/local.cpp` — local (AF_UNIX) socket and acceptor methods.
 - `src/posix/ssl.cpp` — SSL base layer: OpenSSL error category,
