@@ -3,10 +3,10 @@
  * @brief Pairing-heap timer state management for the internal timer queue.
  */
 
-#include <utility>
+#include <bnio/async_io/time.h>
+#include <bnio/detail/posix/io_context/timer_types.h>
 
-#include "bnio/async_io/time.h"
-#include "bnio/detail/posix/io_context/timer_types.h"
+#include <utility>
 
 namespace bnio {
 

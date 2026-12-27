@@ -1,17 +1,13 @@
-function(bnio_add_basic_base_bsd_header_test name definition)
-  add_executable(bnio_basic_base_bsd_header_${name}_test
-                 header_self_contained_test.cpp)
-  target_compile_definitions(bnio_basic_base_bsd_header_${name}_test
-                             PRIVATE ${definition})
-  target_link_libraries(bnio_basic_base_bsd_header_${name}_test PRIVATE
-                        bnio::bnio)
-  bnio_add_gtest(bnio_basic_base_bsd_header_${name}_test
-                 bnio.basic.base_bsd.header.${name})
-endfunction()
+add_executable(bnio_basic_base_bsd_descriptor_test ../base/descriptor_test.cpp)
+target_link_libraries(bnio_basic_base_bsd_descriptor_test PRIVATE bnio::bnio)
+bnio_add_gtest(bnio_basic_base_bsd_descriptor_test bnio.basic.base_bsd.descriptor
+               PROPERTIES LABELS "basic;base_bsd;descriptor")
 
-bnio_add_basic_base_bsd_header_test(base BNIO_HEADER_TEST_BASE)
-bnio_add_basic_base_bsd_header_test(event BNIO_HEADER_TEST_EVENT)
-bnio_add_basic_base_bsd_header_test(event_list_view
-                                    BNIO_HEADER_TEST_EVENT_LIST_VIEW)
-bnio_add_basic_base_bsd_header_test(kqueue BNIO_HEADER_TEST_KQUEUE)
-bnio_add_basic_base_bsd_header_test(bnio BNIO_HEADER_TEST_BNIO)
+foreach(name IN ITEMS base bnio)
+  bnio_add_header_test(base_bsd ${name} ${name}.h)
+endforeach()
+foreach(name IN ITEMS config descriptor socket)
+  bnio_add_header_test(base_bsd ${name} base/${name}.h)
+endforeach()
+bnio_add_header_test(base_bsd wake_channel_dispatch base/wake_channel.h)
+bnio_add_header_directory(base_bsd base/bsd "")

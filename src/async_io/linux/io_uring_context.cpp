@@ -4,8 +4,8 @@
  */
 
 #include <bnio/async_io/linux/io_uring_context.h>
-#include <bnio/base/linux/liburing.h>
 #include <bnio/base/linux/params.h>
+#include <bnio/base/linux/setup_flags.h>
 
 #include <atomic>
 #include <cerrno>
@@ -19,8 +19,8 @@ namespace {
 unsigned prepare_queue_params(const io_uring_context_options& options,
                               bnio::base::params& queue_params) noexcept {
   unsigned flags = options.setup_flags;
-  if ((flags & bnio::base::detail::io_uring_setup_single_issuer) != 0) {
-    flags |= bnio::base::detail::io_uring_setup_r_disabled;
+  if ((flags & bnio::base::io_uring_setup_single_issuer) != 0) {
+    flags |= bnio::base::io_uring_setup_r_disabled;
   }
   if (options.enable_sqpoll) {
     flags |= IORING_SETUP_SQPOLL;
@@ -74,8 +74,7 @@ int io_uring_context::queue_init(
   if (result >= 0) {
     kernel_features_ = queue_params.features();
     run_state_.ring_disabled =
-        (queue_params.flags() &
-         bnio::base::detail::io_uring_setup_r_disabled) != 0;
+        (queue_params.flags() & bnio::base::io_uring_setup_r_disabled) != 0;
   } else {
     kernel_features_ = 0;
     run_state_.ring_disabled = false;
@@ -104,9 +103,9 @@ int io_uring_context::init_ring_params(
   // requested and permission/resource failures propagate.
   if (result == -EINVAL && flags != 0) {
     queue_params.reset();
-    flags &= ~(bnio::base::detail::io_uring_setup_coop_taskrun |
-               bnio::base::detail::io_uring_setup_single_issuer |
-               bnio::base::detail::io_uring_setup_r_disabled);
+    flags &= ~(bnio::base::io_uring_setup_coop_taskrun |
+               bnio::base::io_uring_setup_single_issuer |
+               bnio::base::io_uring_setup_r_disabled);
     queue_params.set_flags(flags);
     if ((flags & IORING_SETUP_SQPOLL) != 0) {
       queue_params.set_sq_thread_cpu(options_.sqpoll_thread_cpu);

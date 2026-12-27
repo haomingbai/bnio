@@ -12,23 +12,13 @@ bnio_add_basic_base_test(submission_queue_entry
                          submission_queue_entry_test.cpp)
 bnio_add_basic_base_test(probe probe_test.cpp)
 
-function(bnio_add_basic_base_header_test name definition)
-  add_executable(bnio_basic_base_header_${name}_test
-                 header_self_contained_test.cpp)
-  target_compile_definitions(bnio_basic_base_header_${name}_test
-                             PRIVATE ${definition})
-  target_link_libraries(bnio_basic_base_header_${name}_test PRIVATE bnio::bnio)
-  bnio_add_gtest(bnio_basic_base_header_${name}_test
-                 bnio.basic.base.header.${name})
-endfunction()
+bnio_add_basic_base_test(descriptor descriptor_test.cpp)
 
-bnio_add_basic_base_header_test(base BNIO_HEADER_TEST_BASE)
-bnio_add_basic_base_header_test(completion_queue_entry
-                                BNIO_HEADER_TEST_COMPLETION_QUEUE_ENTRY)
-bnio_add_basic_base_header_test(params BNIO_HEADER_TEST_PARAMS)
-bnio_add_basic_base_header_test(probe BNIO_HEADER_TEST_PROBE)
-bnio_add_basic_base_header_test(ring BNIO_HEADER_TEST_RING)
-bnio_add_basic_base_header_test(submission_queue_entry
-                                BNIO_HEADER_TEST_SUBMISSION_QUEUE_ENTRY)
-bnio_add_basic_base_header_test(socket BNIO_HEADER_TEST_SOCKET)
-bnio_add_basic_base_header_test(bnio BNIO_HEADER_TEST_BNIO)
+foreach(name IN ITEMS base bnio)
+  bnio_add_header_test(base ${name} ${name}.h)
+endforeach()
+foreach(name IN ITEMS config descriptor socket)
+  bnio_add_header_test(base ${name} base/${name}.h)
+endforeach()
+bnio_add_header_test(base wake_channel_dispatch base/wake_channel.h)
+bnio_add_header_directory(base base/linux "")

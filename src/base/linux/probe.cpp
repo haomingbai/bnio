@@ -5,10 +5,9 @@
 
 #include <bnio/base/linux/liburing.h>
 #include <bnio/base/linux/probe.h>
+#include <bnio/base/linux/ring.h>
 
 #include <utility>
-
-#include "bnio/base/linux/ring.h"
 namespace bnio::base {
 
 probe::probe() noexcept = default;

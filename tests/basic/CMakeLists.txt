@@ -2,7 +2,9 @@
 function(bnio_add_header_test group name header)
   set(target bnio_basic_${group}_header_${name}_test)
   add_executable(${target} header_self_contained_test.cpp)
-  target_compile_definitions(${target} PRIVATE "BNIO_HEADER_TEST_FILE=<bnio/${header}>")
+  # A string literal keeps predefined macros such as "linux" from expanding
+  # inside the path when the preprocessor evaluates #include BNIO_HEADER_TEST_FILE.
+  target_compile_definitions(${target} PRIVATE BNIO_HEADER_TEST_FILE="bnio/${header}")
   target_link_libraries(${target} PRIVATE bnio::bnio)
   bnio_add_gtest(${target} bnio.basic.${group}.header.${name})
 endfunction()

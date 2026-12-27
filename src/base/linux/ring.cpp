@@ -3,16 +3,15 @@
  * @brief io_uring ring RAII wrapper implementation.
  */
 
+#include <bnio/base/linux/completion_queue_entry.h>
+#include <bnio/base/linux/params.h>
 #include <bnio/base/linux/ring.h>
+#include <bnio/base/linux/submission_queue_entry.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <utility>
-
-#include "bnio/base/linux/completion_queue_entry.h"
-#include "bnio/base/linux/params.h"
-#include "bnio/base/linux/submission_queue_entry.h"
 namespace bnio::base {
 
 ring::ring() noexcept = default;

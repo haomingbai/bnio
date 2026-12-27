@@ -19,29 +19,6 @@
 
 namespace bnio::base::detail {
 
-/** IORING_SETUP_COOP_TASKRUN, or 0 when the kernel headers omit it. */
-#ifdef IORING_SETUP_COOP_TASKRUN
-inline constexpr unsigned io_uring_setup_coop_taskrun =
-    IORING_SETUP_COOP_TASKRUN;
-#else
-inline constexpr unsigned io_uring_setup_coop_taskrun = 0;
-#endif
-
-/** IORING_SETUP_SINGLE_ISSUER, or 0 when the kernel headers omit it. */
-#ifdef IORING_SETUP_SINGLE_ISSUER
-inline constexpr unsigned io_uring_setup_single_issuer =
-    IORING_SETUP_SINGLE_ISSUER;
-#else
-inline constexpr unsigned io_uring_setup_single_issuer = 0;
-#endif
-
-/** IORING_SETUP_R_DISABLED, or 0 when the kernel headers omit it. */
-#ifdef IORING_SETUP_R_DISABLED
-inline constexpr unsigned io_uring_setup_r_disabled = IORING_SETUP_R_DISABLED;
-#else
-inline constexpr unsigned io_uring_setup_r_disabled = 0;
-#endif
-
 /** Stores a 64-bit user data tag in an SQE. */
 inline void io_uring_sqe_set_data64(io_uring_sqe* sqe,
                                     std::uint64_t data) noexcept {

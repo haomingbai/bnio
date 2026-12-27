@@ -15,6 +15,7 @@
 #include <bnio/base/linux/params.h>
 #include <bnio/base/linux/probe.h>
 #include <bnio/base/linux/ring.h>
+#include <bnio/base/linux/setup_flags.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 #endif
 
@@ -25,8 +26,9 @@
 #include <bnio/base/bsd/kqueue.h>
 #endif
 
-// POSIX socket queries shared by both backends.
+// POSIX descriptor flags and socket queries shared by both backends.
 #if defined(BNIO_HAS_BASE_POSIX)
+#include <bnio/base/descriptor.h>
 #include <bnio/base/socket.h>
 #endif
 

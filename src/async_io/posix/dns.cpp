@@ -4,6 +4,7 @@
  */
 
 #include <bnio/async_io/dns.h>
+#include <bnio/async_io/ip/native_family.h>
 #include <bnio/common/error_code.h>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -13,7 +14,6 @@
 #include <string>
 
 #include "native_address.h"
-#include "socket.h"
 
 namespace bnio::async_io {
 namespace {
@@ -101,7 +101,7 @@ std::error_code resolve_dns_platform(dns_query_view query,
   }
 
   addrinfo hints{};
-  hints.ai_family = native_family(query.address_version);
+  hints.ai_family = ip::native_family(query.address_version);
   hints.ai_socktype = native_socket_type(query.transport);
   hints.ai_protocol = native_protocol(query.transport);
   hints.ai_flags = native_flags(query.flags);

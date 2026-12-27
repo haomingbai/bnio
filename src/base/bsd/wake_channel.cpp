@@ -4,7 +4,7 @@
  */
 
 #include <bnio/base/bsd/wake_channel.h>
-#include <bnio/base/detail/descriptor.h>
+#include <bnio/base/descriptor.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -43,7 +43,7 @@ int wake_channel::open() noexcept {
   // A blocking reader could hang on the last drain, and a blocking writer
   // could stall request_stop(). Publish the pair only after both are ready.
   for (const int fd : pipe_fds) {
-    int error = detail::set_descriptor_nonblocking(fd);
+    int error = set_descriptor_nonblocking(fd);
     if (error == 0 && ::fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) error = -errno;
     if (error < 0) {
       ::close(pipe_fds[0]);

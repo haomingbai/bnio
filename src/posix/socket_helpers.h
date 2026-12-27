@@ -1,12 +1,14 @@
 /**
- * @file socket.h
- * @brief POSIX descriptor setup for the owning socket APIs.
+ * @file socket_helpers.h
+ * @brief Descriptor setup for the owning socket APIs.
  */
 
 #pragma once
+#ifndef BNIO_SRC_POSIX_SOCKET_HELPERS_H_
+#define BNIO_SRC_POSIX_SOCKET_HELPERS_H_
 
-#include <bnio/async_io/ip/address.h>
-#include <bnio/base/detail/descriptor.h>
+#include <bnio/async_io/ip/native_family.h>
+#include <bnio/base/descriptor.h>
 #include <bnio/common/error_code.h>
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -16,19 +18,7 @@
 #include <system_error>
 #include <utility>
 
-namespace bnio::async_io::detail {
-
-[[nodiscard]] inline int native_family(ip::address::version version) noexcept {
-  switch (version) {
-    case ip::address::version::v4:
-      return AF_INET;
-    case ip::address::version::v6:
-      return AF_INET6;
-    case ip::address::version::unspecified:
-      return AF_UNSPEC;
-  }
-  return AF_UNSPEC;
-}
+namespace bnio::detail {
 
 inline std::error_code close_socket(int& socket) noexcept {
   const int fd = std::exchange(socket, -1);
@@ -42,7 +32,7 @@ inline void assign_socket(int& socket, int fd) noexcept {
   if (socket != fd) (void)close_socket(socket);
   if (fd < 0) return;
   const int flags = ::fcntl(fd, F_GETFL, 0);
-  const int result = base::detail::set_descriptor_nonblocking(fd, flags);
+  const int result = base::set_descriptor_nonblocking(fd, flags);
   if (result == 0) {
     socket = fd;
     return;
@@ -83,13 +73,14 @@ inline void assign_socket(int& socket, int fd) noexcept {
   return bnio::detail::empty_error_code;
 }
 
-[[nodiscard]] inline std::error_code open_socket(int& socket,
-                                                 ip::address::version version,
-                                                 int type,
-                                                 int protocol = 0) noexcept {
-  const int family = native_family(version);
+[[nodiscard]] inline std::error_code open_socket(
+    int& socket, async_io::ip::address::version version, int type,
+    int protocol = 0) noexcept {
+  const int family = async_io::ip::native_family(version);
   if (family == AF_UNSPEC) return {EAFNOSUPPORT, std::generic_category()};
   return open_socket(socket, family, type, protocol);
 }
 
-}  // namespace bnio::async_io::detail
+}  // namespace bnio::detail
+
+#endif  // BNIO_SRC_POSIX_SOCKET_HELPERS_H_

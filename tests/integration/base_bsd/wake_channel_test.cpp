@@ -1,5 +1,5 @@
 #include <bnio/base/bsd/wake_channel.h>
-#include <bnio/base/detail/descriptor.h>
+#include <bnio/base/descriptor.h>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -16,7 +16,7 @@
 namespace {
 
 TEST(WakeChannelTest, nonblocking_setup_is_idempotent_and_reports_bad_fds) {
-  using bnio::base::detail::set_descriptor_nonblocking;
+  using bnio::base::set_descriptor_nonblocking;
   EXPECT_EQ(set_descriptor_nonblocking(-1), -EBADF);
   bnio::base::wake_channel channel;
   ASSERT_EQ(channel.open(), 0);

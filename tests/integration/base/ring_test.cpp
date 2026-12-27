@@ -1,7 +1,7 @@
 #include <bnio/base/linux/completion_queue_entry.h>
-#include <bnio/base/linux/liburing.h>
 #include <bnio/base/linux/params.h>
 #include <bnio/base/linux/ring.h>
+#include <bnio/base/linux/setup_flags.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 #include <gtest/gtest.h>
 
@@ -34,7 +34,7 @@ TEST(RingTest, move_closed_ring) {
 TEST(RingTest, enable_disabled_ring_without_single_issuer) {
   bnio::base::ring ring;
   EXPECT_EQ(ring.enable(), -EINVAL);
-  constexpr auto disabled = bnio::base::detail::io_uring_setup_r_disabled;
+  constexpr auto disabled = bnio::base::io_uring_setup_r_disabled;
   if (!disabled) GTEST_SKIP() << "missing R_DISABLED in liburing headers";
   const int result = ring.queue_init(8, disabled);
   if (result == -EINVAL || is_unsupported_ring_error(result)) {
@@ -123,15 +123,15 @@ TEST(RingTest, consume_ready_cqes_respects_window) {
 }
 
 TEST(RingTest, disabled_single_issuer_is_claimed_by_enabling_thread) {
-  if (bnio::base::detail::io_uring_setup_r_disabled == 0 ||
-      bnio::base::detail::io_uring_setup_single_issuer == 0) {
+  if (bnio::base::io_uring_setup_r_disabled == 0 ||
+      bnio::base::io_uring_setup_single_issuer == 0) {
     GTEST_SKIP() << "liburing headers do not expose issuer handoff flags";
   }
 
   bnio::base::ring ring;
   bnio::base::params params;
-  params.set_flags(bnio::base::detail::io_uring_setup_r_disabled |
-                   bnio::base::detail::io_uring_setup_single_issuer);
+  params.set_flags(bnio::base::io_uring_setup_r_disabled |
+                   bnio::base::io_uring_setup_single_issuer);
   const int init_result = ring.queue_init_params(8, params);
   if (init_result == -EINVAL) {
     GTEST_SKIP() << "kernel does not support issuer handoff flags";

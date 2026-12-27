@@ -7,7 +7,7 @@
 #ifndef BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_DETAIL_NATIVE_IO_H_
 #define BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_DETAIL_NATIVE_IO_H_
 
-#include <bnio/base/detail/descriptor.h>
+#include <bnio/base/descriptor.h>
 
 #include <algorithm>
 #include <climits>
@@ -21,7 +21,7 @@ namespace bnio::async_io::bsd_native::detail {
   return std::min(size, static_cast<std::size_t>(INT_MAX));
 }
 
-using bnio::base::detail::set_descriptor_nonblocking;
+using bnio::base::set_descriptor_nonblocking;
 
 }  // namespace bnio::async_io::bsd_native::detail
 

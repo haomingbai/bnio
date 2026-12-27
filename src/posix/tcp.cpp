@@ -9,7 +9,7 @@
 #include <system_error>
 #include <utility>
 
-#include "../async_io/posix/socket.h"
+#include "socket_helpers.h"
 
 namespace bnio::tcp {
 
@@ -26,23 +26,21 @@ socket& socket::operator=(socket&& other) noexcept {
 }
 
 std::error_code socket::open(int family) noexcept {
-  return async_io::detail::open_socket(fd_, family, SOCK_STREAM);
+  return detail::open_socket(fd_, family, SOCK_STREAM);
 }
 
 std::error_code socket::open(ip::tcp protocol) noexcept {
-  return async_io::detail::open_socket(fd_, protocol.version(), SOCK_STREAM);
+  return detail::open_socket(fd_, protocol.version(), SOCK_STREAM);
 }
 
-std::error_code socket::close() noexcept {
-  return async_io::detail::close_socket(fd_);
-}
+std::error_code socket::close() noexcept { return detail::close_socket(fd_); }
 
 socket::native_handle_type socket::release() noexcept {
   return std::exchange(fd_, -1);
 }
 
 void socket::assign(native_handle_type fd) noexcept {
-  async_io::detail::assign_socket(fd_, fd);
+  detail::assign_socket(fd_, fd);
 }
 
 std::error_code socket::bind(const ip::endpoint& endpoint) noexcept {
@@ -79,11 +77,11 @@ acceptor& acceptor::operator=(acceptor&& other) noexcept {
 }
 
 std::error_code acceptor::open(int family) noexcept {
-  return async_io::detail::open_socket(fd_, family, SOCK_STREAM);
+  return detail::open_socket(fd_, family, SOCK_STREAM);
 }
 
 std::error_code acceptor::open(ip::tcp protocol) noexcept {
-  return async_io::detail::open_socket(fd_, protocol.version(), SOCK_STREAM);
+  return detail::open_socket(fd_, protocol.version(), SOCK_STREAM);
 }
 
 std::error_code acceptor::bind(const ip::endpoint& endpoint) noexcept {
@@ -99,16 +97,14 @@ std::error_code acceptor::local_endpoint(
   return view().local_endpoint(endpoint);
 }
 
-std::error_code acceptor::close() noexcept {
-  return async_io::detail::close_socket(fd_);
-}
+std::error_code acceptor::close() noexcept { return detail::close_socket(fd_); }
 
 acceptor::native_handle_type acceptor::release() noexcept {
   return std::exchange(fd_, -1);
 }
 
 void acceptor::assign(native_handle_type fd) noexcept {
-  async_io::detail::assign_socket(fd_, fd);
+  detail::assign_socket(fd_, fd);
 }
 
 std::error_code acceptor::shutdown(int how) noexcept {

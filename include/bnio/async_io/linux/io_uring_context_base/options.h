@@ -7,9 +7,9 @@
 #ifndef BNIO_ASYNC_IO_LINUX_IO_URING_CONTEXT_BASE_OPTIONS_H_
 #define BNIO_ASYNC_IO_LINUX_IO_URING_CONTEXT_BASE_OPTIONS_H_
 
-#include <bnio/base/linux/liburing.h>
 #include <bnio/base/linux/params.h>
 #include <bnio/base/linux/ring.h>
+#include <bnio/base/linux/setup_flags.h>
 
 namespace bnio::async_io::linux_native {
 
@@ -25,10 +25,10 @@ struct io_uring_context_options {
    * designated issuer even when another thread constructed the context.
    * EINVAL falls back automatically on older kernels.
    */
-  unsigned setup_flags = bnio::base::detail::io_uring_setup_coop_taskrun |
-                         bnio::base::detail::io_uring_setup_single_issuer |
-                         (bnio::base::detail::io_uring_setup_single_issuer != 0
-                              ? bnio::base::detail::io_uring_setup_r_disabled
+  unsigned setup_flags = bnio::base::io_uring_setup_coop_taskrun |
+                         bnio::base::io_uring_setup_single_issuer |
+                         (bnio::base::io_uring_setup_single_issuer != 0
+                              ? bnio::base::io_uring_setup_r_disabled
                               : 0U);
 
   /** Maximum ready CQEs collected in one batch. */

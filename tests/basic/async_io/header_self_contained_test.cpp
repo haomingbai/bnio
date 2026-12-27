@@ -14,6 +14,8 @@
 #include <bnio/async_io/ip/address.h>
 #elif defined(BNIO_HEADER_TEST_IP_ENDPOINT)
 #include <bnio/async_io/ip/endpoint.h>
+#elif defined(BNIO_HEADER_TEST_IP_NATIVE_FAMILY)
+#include <bnio/async_io/ip/native_family.h>
 #elif defined(BNIO_HEADER_TEST_IP_TCP)
 #include <bnio/async_io/ip/tcp.h>
 #elif defined(BNIO_HEADER_TEST_IP_UDP)
