@@ -14,7 +14,7 @@ see [`usage/index.md`](usage/index.md); for runnable samples see
 | CMake         | 3.20            |                                      |
 | liburing      | 2.1             | Linux only; `pkg-config` required    |
 | OpenSSL       | 1.1.1           | Required with `BNIO_ENABLE_SSL=ON`   |
-| bexec         | 0.2.0           | Package, source tree, or FetchContent |
+| bexec         | 0.3.0           | Package, source tree, or FetchContent |
 
 Linux builds use the liburing version reported by `pkg-config`. With
 liburing 2.1 through 2.3 the base layer enables disabled rings through
@@ -56,9 +56,9 @@ with `ctest --test-dir build -R '<case name>' --output-on-failure`.
 | `BNIO_GOOGLETEST_PROVIDER`     | `AUTO`       | `AUTO`, `FIND_PACKAGE`, `FETCH` (tests only)  |
 | `BNIO_GOOGLETEST_GIT_TAG`      | `v1.17.0`    | Git ref used by the test-only `FETCH` provider |
 | `BNIO_BEXEC_PROVIDER`          | `AUTO`       | `AUTO`, `FIND_PACKAGE`, `SOURCE`, `FETCH`     |
-| `BNIO_BEXEC_MIN_VERSION`       | `0.2.0`      | Lower bound for installed bexec packages     |
+| `BNIO_BEXEC_MIN_VERSION`       | `0.3.0`      | Lower bound for installed bexec packages     |
 | `BNIO_BEXEC_SOURCE_DIR`        | empty        | Path used by the `SOURCE` provider            |
-| `BNIO_BEXEC_GIT_TAG`           | `v0.2.0`     | Git ref used by the `FETCH` provider          |
+| `BNIO_BEXEC_GIT_TAG`           | `v0.3.0`     | Git ref used by the `FETCH` provider          |
 
 When `bnio` is included with `add_subdirectory()` or `FetchContent`, tests,
 examples, and installation rules default to off so they do not modify the
@@ -124,10 +124,10 @@ cmake -S . -B build -DBNIO_BEXEC_PROVIDER=FETCH
 `BNIO_BEXEC_SOURCE_DIR` when set, tries `find_package(bexec CONFIG)`, and
 finally falls back to `FETCH`.
 
-The `FETCH` provider and release build both use bexec `v0.2.0` by default.
+The `FETCH` provider and release build both use bexec `v0.3.0` by default.
 This version supports bnio schedulers that report status through
 `set_value(std::error_code)`. The installed CMake and pkg-config packages
-require bexec 0.2.0 or newer. For `SOURCE` or an existing target, supply a
+require bexec 0.3.0 or newer. For `SOURCE` or an existing target, supply a
 compatible checkout yourself. Because bexec is header-only, build bnio and
 all consumers with the same bexec version.
 
@@ -227,14 +227,14 @@ The package is split into runtime and development components:
 
 | Generator | Runtime package | Development package            |
 |-----------|-----------------|--------------------------------|
-| DEB       | `libbnio0`      | `libbnio-dev` (depends on `libbnio0`, `bexec` >= 0.2.0, OpenSSL, liburing, and pkg-config) |
-| RPM       | `bnio`          | `bnio-devel` (requires `bnio`, `bexec` >= 0.2.0, OpenSSL, liburing, and pkg-config) |
+| DEB       | `libbnio0`      | `libbnio-dev` (depends on `libbnio0`, `bexec` >= 0.3.0, OpenSSL, liburing, and pkg-config) |
+| RPM       | `bnio`          | `bnio-devel` (requires `bnio`, `bexec` >= 0.3.0, OpenSSL, liburing, and pkg-config) |
 
 Generate DEBs on a Debian-based build host with the runtime libraries
 installed through dpkg. `CPACK_DEBIAN_PACKAGE_SHLIBDEPS` uses that package
 database to infer dependencies. Check `dpkg-deb -f *runtime.deb Depends`
 before distributing the packages. The development component pulls in the
-matching runtime component, the `bexec` package (>= 0.2.0), and the OpenSSL,
+matching runtime component, the `bexec` package (>= 0.3.0), and the OpenSSL,
 liburing, and pkg-config development packages. RPM license is set to MIT.
 
 ## Coverage report
