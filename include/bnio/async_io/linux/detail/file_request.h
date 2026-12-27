@@ -56,14 +56,8 @@ class file_request : public byte_result {
   int start(bool eager, iovec view, bool write) noexcept {
     if (!valid_) return -EOVERFLOW;
 #if defined(SYS_preadv2) && defined(SYS_pwritev2)
-    if (!eager) return -EAGAIN;
-    auto* worker = io_uring_context::current_context_;
-    if (worker && worker->nowait_skip_) {
-      if (worker->nowait_fd_ == descriptor_ && worker->nowait_write_ == write) {
-        --worker->nowait_skip_;
-        return -EAGAIN;
-      }
-      worker->nowait_skip_ = 0;
+    if (!eager || io_uring_context::try_skip_nowait_probe(descriptor_, write)) {
+      return -EAGAIN;
     }
 
     // The Linux syscall ABI splits the offset only on 32-bit platforms.
@@ -76,12 +70,8 @@ class file_request : public byte_result {
                   low, high, nowait_flag());
     if (result >= 0) return static_cast<int>(result);
     const int error = errno;
-    // Probe once per 32 consecutive attempts after an unsupported call.
-    // A reused descriptor still gets its own SQE and a fresh probe soon.
-    if (error == EOPNOTSUPP && worker) {
-      worker->nowait_fd_ = descriptor_;
-      worker->nowait_write_ = write;
-      worker->nowait_skip_ = 31;
+    if (error == EOPNOTSUPP) {
+      io_uring_context::record_nowait_unsupported(descriptor_, write);
     }
     return should_defer_nowait_error(error) ? -EAGAIN : -error;
 #else

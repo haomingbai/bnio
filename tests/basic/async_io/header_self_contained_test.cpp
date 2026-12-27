@@ -18,6 +18,10 @@
 #include <bnio/async_io/ip/tcp.h>
 #elif defined(BNIO_HEADER_TEST_IP_UDP)
 #include <bnio/async_io/ip/udp.h>
+#elif defined(BNIO_HEADER_TEST_LINUX_CONTEXT)
+#include <bnio/async_io/linux/io_uring_context_base/context.h>
+#elif defined(BNIO_HEADER_TEST_LINUX_FILE_REQUEST)
+#include <bnio/async_io/linux/detail/file_request.h>
 #elif defined(BNIO_HEADER_TEST_LINUX_OPERATION_BASE)
 #include <bnio/async_io/linux/io_uring_context_base/operation_base.h>
 #elif defined(BNIO_HEADER_TEST_LINUX_IO_URING_CONTEXT)

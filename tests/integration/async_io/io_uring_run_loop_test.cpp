@@ -18,6 +18,51 @@ namespace {
 
 using namespace bnio_async_io_io_uring_test;
 
+TEST(IoUringRunLoopTest, nowait_hint_belongs_to_the_current_worker) {
+  using context = io_uring_context;
+  struct check_hint final : io_uring_operation_base {
+    explicit check_hint(context& owner, context* inner = nullptr)
+        : worker(owner), nested(inner) {}
+    io_uring_context& worker;
+    io_uring_context* nested;
+    bool ran = false;
+
+    void execute() noexcept override {
+      ran = true;
+      EXPECT_FALSE(context::try_skip_nowait_probe(5, false));
+      context::record_nowait_unsupported(5, false);
+      if (nested) nested->run();
+      for (int i = 0; i < 31; ++i) {
+        EXPECT_TRUE(context::try_skip_nowait_probe(5, false));
+      }
+      EXPECT_FALSE(context::try_skip_nowait_probe(5, false));
+
+      context::record_nowait_unsupported(5, true);
+      EXPECT_FALSE(context::try_skip_nowait_probe(5, false));
+      EXPECT_FALSE(context::try_skip_nowait_probe(5, true));
+      context::record_nowait_unsupported(5, true);
+      EXPECT_FALSE(context::try_skip_nowait_probe(6, true));
+      EXPECT_FALSE(context::try_skip_nowait_probe(5, true));
+      (void)worker.stop();
+    }
+  };
+
+  context::record_nowait_unsupported(5, false);
+  EXPECT_FALSE(context::try_skip_nowait_probe(5, false));
+  io_uring_task_queue_state outer_tasks, inner_tasks;
+  io_uring_context outer, inner;
+  if (!queue_init_shared_or_skip(outer, outer_tasks) ||
+      !queue_init_shared_or_skip(inner, inner_tasks)) {
+    GTEST_SKIP() << "io_uring is unavailable";
+  }
+  check_hint first(outer, &inner), second(inner);
+  ASSERT_EQ(inner.post(second), 0);
+  ASSERT_EQ(outer.post(first), 0);
+  outer.run();
+  EXPECT_TRUE(first.ran);
+  EXPECT_TRUE(second.ran);
+}
+
 #if defined(MFD_CLOEXEC)
 TEST(IoUringRunLoopTest, unsupported_nowait_probes_back_off_then_retry) {
   using bnio::async_io::random_access_file;
@@ -71,8 +116,7 @@ TEST(IoUringRunLoopTest, unsupported_nowait_probes_back_off_then_retry) {
   worker.run();
   ::close(fd);
 
-  EXPECT_GT(attempts, 1);
-  EXPECT_LT(attempts, 10);
+  EXPECT_EQ(attempts, 3);  // First probe, then attempts 33 and 65.
 }
 #endif
 

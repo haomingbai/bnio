@@ -21,10 +21,6 @@
 
 namespace bnio::async_io::linux_native {
 
-namespace detail {
-class file_request;
-}  // namespace detail
-
 /**
  * Single-threaded run loop backed by a Linux io_uring instance.
  */
@@ -114,6 +110,38 @@ class BNIO_EXPORT io_uring_context {
 
   /** Returns whether the current thread is running this context. */
   [[nodiscard]] bool is_in_context() const noexcept;
+
+  /**
+   * Consumes one NOWAIT probe skip on the current run-loop worker.
+   * @param fd Borrowed descriptor number for the pending file operation.
+   * @param write True for writes, false for reads.
+   * @return True to use an SQE directly. A change of descriptor or direction
+   *         clears the hint. Outside a worker this always returns false.
+   */
+  [[nodiscard]] static bool try_skip_nowait_probe(int fd, bool write) noexcept {
+    auto* worker = current_context_;
+    if (!worker || !worker->nowait_skip_) return false;
+    if (worker->nowait_fd_ != fd || worker->nowait_write_ != write) {
+      worker->nowait_skip_ = 0;
+      return false;
+    }
+    --worker->nowait_skip_;
+    return true;
+  }
+
+  /**
+   * Records EOPNOTSUPP for the current worker's next 31 matching probes.
+   * A reused descriptor still gets an SQE. No worker means no hint.
+   * @param fd Borrowed descriptor number from the failed NOWAIT call.
+   * @param write True for a write probe, false for a read probe.
+   */
+  static void record_nowait_unsupported(int fd, bool write) noexcept {
+    auto* worker = current_context_;
+    if (!worker) return;
+    worker->nowait_fd_ = fd;
+    worker->nowait_write_ = write;
+    worker->nowait_skip_ = 31;
+  }
 
   /**
    * Borrows a worker group's shared state. Bind it before publishing
@@ -422,8 +450,8 @@ class BNIO_EXPORT io_uring_context {
   };
   poll_state poll_state_;
 
-  // Worker-local hint for consecutive file probes. No descriptor is owned.
-  friend class detail::file_request;
+  // Only the run-loop thread touches this hint. Nested runs switch the
+  // current worker pointer and leave the outer worker's budget intact.
   bool nowait_write_ = false;
   std::uint8_t nowait_skip_ = 0;
   int nowait_fd_ = -1;
