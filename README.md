@@ -1,28 +1,38 @@
 # bnio
 
-**bnio** is a C++20 async I/O library. Every operation is a lazy sender that
-composes with the standard receiver pattern — TCP, TLS (OpenSSL), UDP, DNS
-resolution, timers, and composed writes are all built in.
+**bnio** is a C++20 asynchronous I/O library built on the sender/receiver model
+([bexec](https://github.com/haomingbai/bexec)). Every async operation returns a
+lazy sender that composes cleanly without callbacks hidden behind type erasure
+or mandatory heap allocations.
 
-> **Status:** Linux runs on io_uring, macOS and BSD on kqueue. Both backends
-> share the same `io_context`, TCP, UDP, DNS, timer, and TLS APIs. TLS needs
-> OpenSSL ≥ 1.1.1. To build without TLS, set `-DBNIO_ENABLE_SSL=OFF`.
+On Linux, bnio runs natively on `io_uring`; on macOS and BSD, it runs on
+`kqueue`. Both backends share the same high-level `io_context`, socket, timer,
+DNS, file, and TLS APIs.
 
-## Upgrading to 0.7
+## Highlights
 
-Rebuild the library and its consumers together. The TLS stream template now
-lives in `bnio::ssl::stream` (`bnio::ssl::tcp::stream` remains as a
-compatibility alias), Layer 2 native request contracts live under
-`bnio::async_io::linux_native` and `bnio::async_io::bsd_native`, and the
-default `FETCH` and release builds now pin bexec `v0.4.0` while manual
-builds continue to support bexec `v0.3.0` (`BNIO_BEXEC_MIN_VERSION=0.3.0`).
-Direct scheduling delivers status through `set_value(std::error_code)`; see
-the [scheduler adapter example](docs/examples.md#scheduler_adapter) when
-composing with `bexec::starts_on`, `bexec::on`, or deferred scope joins.
+- **Sender/receiver native**: Every async factory returns a lazy sender that
+  binds via `bexec::connect` and starts via `bexec::start`.
+- **Status-in-value completions**: Operations report results through
+  `set_value(std::error_code, ...)` and cooperative cancellation through
+  `set_stopped()`, keeping partial progress (such as short reads/writes) intact
+  without exception overhead.
+- **Full transport stack**: TCP, UDP, AF_UNIX local sockets (stream and
+  datagram), OpenSSL TLS (`bnio::ssl::stream<NextLayer>` over TCP or custom
+  transports), asynchronous DNS resolution, steady timers, descriptor polling,
+  and streaming/positioned file I/O.
+- **Native multi-worker event loops**: Per-worker `io_uring` rings on Linux and
+  per-worker `kqueue` loops on macOS/BSD, with `post`, `dispatch`, and `defer`
+  schedulers.
+- **Composable**: Built-in concepts and CPOs for generic async code, and
+  straightforward C++20 coroutine integration on top of standard senders.
 
----
+> **Requirements:** C++20 compiler, CMake ≥ 3.20, `liburing` ≥ 2.1 on Linux,
+> and OpenSSL ≥ 1.1.1 for TLS (disable TLS with `-DBNIO_ENABLE_SSL=OFF`).
 
 ## Quick start
+
+Build the library and run the test suite:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -30,83 +40,59 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-A minimal example — a one-shot timer, the same on either backend:
+A minimal one-shot timer program:
 
 ```cpp
 #include <bnio/bnio.h>
 #include <bexec/bexec.hpp>
+
 #include <chrono>
 #include <iostream>
-#include <ostream>
 #include <system_error>
 
 struct timer_receiver {
-  // set_value carries the result, including a leading std::error_code:
-  //   ec == {}       → success
-  //   ec == canceled → cancelled by a non-token source: io_context::stop()
-  //                    aborting the wait, a timer object-API cancellation,
-  //                    or a kernel-level cancel
-  //   ec == <other>  → recoverable failure (errno-derived)
   void set_value(std::error_code ec) noexcept {
     if (ec) {
-      std::cout << "Timer wait failed: " << ec.message() << std::endl;
+      std::cout << "Timer wait failed: " << ec.message() << '\n';
     } else {
-      std::cout << "Timer expired successfully." << std::endl;
+      std::cout << "Timer expired.\n";
     }
     ioc.stop();
   }
-  // set_stopped is emitted if and only if the stop token visible in the
-  // receiver environment was cancelled (cooperative cancellation). This
-  // example uses no stop token, so this branch is not reached.
+
   void set_stopped() noexcept {
-    std::cout << "Timer wait cancelled through its stop token." << std::endl;
+    std::cout << "Timer wait stopped.\n";
     ioc.stop();
   }
 
-  bnio::io_context &ioc;
+  bnio::io_context& ioc;
 };
 
 int main() {
   bnio::io_context ctx;
   bnio::steady_timer timer(ctx, std::chrono::milliseconds(100));
 
-  auto sender = timer.async_wait();
-  auto op = bexec::connect(std::move(sender), timer_receiver{ctx});
+  auto op = bexec::connect(timer.async_wait(), timer_receiver{ctx});
   bexec::start(op);
 
-  ctx.run();  // returns once the timer completes
+  ctx.run();
 }
 ```
 
-Use `<bnio/bnio.h>` for the public API or a narrower header such as
-`<bnio/buffer.h>` for individual components. Public templates include some
-low-level types from `bnio::base` and `bnio::async_io`. These namespaces and
-`bnio::detail` contain implementation details.
+Include `<bnio/bnio.h>` for the full public API, or narrower headers such as
+`<bnio/tcp.h>`, `<bnio/udp.h>`, `<bnio/local.h>`, `<bnio/ssl/stream.h>`, or
+`<bnio/buffer.h>` when you only need a subset.
 
-Each async factory returns a lazy sender; `bexec::connect` binds it to a
-receiver, `bexec::start` submits it, and `ctx.run()` pumps the loop until it
-finishes. The [usage guide](docs/usage/index.md) covers the sender/receiver
-model in depth, and [examples](docs/examples.md) has TCP, TLS, DNS, and HTTP
-samples (including a small `mini_curl`).
+## Integrating bnio
 
-Direct scheduling delivers the status as `set_value(std::error_code)`.
-For `bexec::starts_on`, `bexec::on` and deferred scope joins, the
-[scheduler adapter example](docs/examples.md#scheduler_adapter) shows
-how to choose which statuses let the next step run.
-
----
-
-## Using bnio
-
-The simplest option is to add bnio straight to your CMake tree:
+### CMake subdirectory
 
 ```cmake
 add_subdirectory(bnio)
 target_link_libraries(your_app PRIVATE bnio::bnio)
 ```
 
-To install as a system-wide package instead, bnio ships a standard CMake package
-and a pkg-config file:
+### Installed package (CMake / pkg-config)
 
 ```sh
 cmake --install build --prefix /usr/local
@@ -121,8 +107,23 @@ target_link_libraries(your_app PRIVATE bnio::bnio)
 c++ -std=c++20 app.cpp $(pkg-config --cflags --libs bnio)
 ```
 
-bnio also builds DEB and RPM packages through CPack. Enable it with
-`BNIO_PACKAGE=ON` and run `cpack`:
+### Prebuilt & CPack packages
+
+Prebuilt DEB and RPM packages (`runtime` + `development`) are published on
+[GitHub Releases](https://github.com/haomingbai/bnio/releases) along with
+SHA-256 checksums (see [docs/release-packages.md](docs/release-packages.md)):
+
+```sh
+# Debian / Ubuntu
+sha256sum -c SHA256SUMS.deb &&
+  sudo dpkg -i bnio-*-Linux-runtime.deb bnio-*-Linux-development.deb
+
+# Fedora / RHEL (release RPMs are unsigned; local dnf install requires a policy that allows them)
+sha256sum -c SHA256SUMS.rpm &&
+  sudo dnf install ./bnio-*-Linux-runtime.rpm ./bnio-*-Linux-development.rpm
+```
+
+To build packages locally with CPack:
 
 ```sh
 cmake -S . -B build-pkg -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
@@ -131,33 +132,20 @@ cmake --build build-pkg
 (cd build-pkg && cpack -G DEB && cpack -G RPM)
 ```
 
-That gives you a runtime and a development package for each format —
-`libbnio0` / `libbnio-dev` on Debian-style systems, `bnio` / `bnio-devel` on
-RPM-based ones.
+## Documentation
 
-See [GitHub Releases](https://github.com/haomingbai/bnio/releases) for the
-packages available for each version. Download both components and their
-[checksum file](docs/release-packages.md) into the same directory.
-
-**Release RPMs are unsigned.** On Fedora 45, RPM 6.1 requires signatures
-by default for direct `rpm -i` installs. DNF5 has a
-separate policy for local files. If your system requires signed packages,
-[build bnio from source](docs/build.md) or use a package from a trusted signer.
-
-```sh
-# Debian / Ubuntu
-sha256sum -c SHA256SUMS.deb &&
-  sudo dpkg -i bnio-*-Linux-runtime.deb bnio-*-Linux-development.deb
-
-# Fedora / RHEL, where policy permits unsigned local packages
-sha256sum -c SHA256SUMS.rpm &&
-  sudo dnf install ./bnio-*-Linux-runtime.rpm ./bnio-*-Linux-development.rpm
-```
-
-Build options, dependency providers, coverage, and packaging details are in
-[docs/build.md](docs/build.md).
-
----
+- [Usage Guide](docs/usage/index.md) — step-by-step chapters covering senders,
+  schedulers, buffers, TCP/UDP/local sockets, DNS, timers, files, TLS, and
+  coroutines
+- [Examples](docs/examples.md) — runnable programs including an echo server,
+  TLS tunnel, dynamic SNI certificate server, scheduler adapters, and `mini_curl`
+- [Build & Packaging](docs/build.md) — build options, dependency providers,
+  sanitizers, coverage, and CPack details
+- [Benchmarks](docs/benchmark/index.md) — performance comparisons against
+  standalone Asio
+- [Architecture & Design](docs/design/architecture.md) — layered design,
+  [lifecycle rules](docs/design/lifecycle.md), and backend internals
+- [Roadmap](docs/roadmap.md) — upcoming milestones
 
 ## License
 
