@@ -125,11 +125,10 @@ cmake -S . -B build -DBNIO_BEXEC_PROVIDER=FETCH
 finally falls back to `FETCH`.
 
 The `FETCH` provider and release build both use bexec `v0.3.0` by default.
-This version supports bnio schedulers that report status through
-`set_value(std::error_code)`. The installed CMake and pkg-config packages
-require bexec 0.3.0 or newer. For `SOURCE` or an existing target, supply a
-compatible checkout yourself. Because bexec is header-only, build bnio and
-all consumers with the same bexec version.
+The installed CMake and pkg-config packages require bexec 0.3.0 or newer.
+For `SOURCE` or an existing target, supply a compatible checkout yourself.
+Because bexec is header-only, build bnio and all consumers with the same
+bexec version.
 
 When upgrading, use a fresh build directory or clear the old version
 settings in the CMake cache.
@@ -151,11 +150,13 @@ non-public symbols, and install versioned library names with ABI version `0`.
 
 ## Consumption modes
 
-The source, installed CMake and pkg-config tests compile `<bnio/bnio.h>`
-and exercise `bexec::starts_on` with a stopped bnio context. They check
-that `sync_wait` reports `std::errc::operation_canceled` through the
-scheduler error channel. All three modes provide the `bnio::bnio` CMake
-target or equivalent pkg-config link information.
+The source, installed CMake and pkg-config tests compile `<bnio/bnio.h>`.
+When `io_context` is available, the [consumer](../tests/packaging/consumer.cpp)
+stops a context and calls `bexec::schedule(context.get_post_scheduler())`.
+It checks that `bexec::this_thread::sync_wait` returns an engaged optional
+whose tuple contains `std::errc::operation_canceled`. This exercises the
+scheduler's `set_value(std::error_code)` contract directly. All three modes
+provide the `bnio::bnio` CMake target or equivalent pkg-config link information.
 
 ### Installed CMake package
 

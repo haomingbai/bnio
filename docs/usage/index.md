@@ -199,8 +199,9 @@ Rules that follow from the table:
   still deliver callbacks during its [exit drain](../design/lifecycle.md).
   Use `join()` to wait for all accepted work, including work claimed by
   another thread.
-- With `bexec::sync_wait`, token cancellation yields `std::nullopt`, while a
-  context stop yields an engaged optional carrying `operation_canceled`.
+- With `bexec::this_thread::sync_wait`, `set_stopped()` yields `std::nullopt`.
+  A context stop that aborts the operation yields an engaged optional
+  carrying `operation_canceled`.
 - `when_all` over children aborted by a context stop aggregates their
   `set_value(operation_canceled, ...)` completions instead of
   short-circuiting with `set_stopped()`. The scheduler's read-all,
@@ -230,19 +231,21 @@ auto defer = ctx.get_defer_scheduler();     // schedule() and I/O always go to t
 ```
 
 A direct `bexec::schedule(post)` sends `set_value(std::error_code)`.
-An accepted turn sends a zero code. Context shutdown sends
-`operation_canceled`. An observed receiver stop request sends `set_stopped()`.
+The code is zero when the turn runs and `operation_canceled` when shutdown
+rejects or aborts it. A `bexec::then` continuation receives either code and
+can decide how to proceed. An observed receiver stop request sends
+`set_stopped()` and skips the continuation.
 
-When `bexec::starts_on`, `bexec::on` or a deferred counting scope `join()`
-uses the scheduler, a nonzero scheduling status becomes `set_error(ec)`.
-If scheduling the child fails, the child never starts. Failure to schedule
-the return from `on` replaces the saved child result. Handle these errors
-with `upon_error` or catch the error at `this_thread::sync_wait`.
-The [scheduler integration tests](../../tests/integration/io_context/io_context_scheduler_test.cpp)
-cover both directions and a rejected join.
+For `bexec::starts_on`, `bexec::on` and a deferred `bexec::counting_scope::join()`,
+wrap each bnio scheduler used for a scheduling step in an application
+adapter. These algorithms consume the step internally and expect an empty
+`set_value()` to proceed. For example, the adapter can map zero to
+`set_value()`, a nonzero code to `set_error(ec)` and forward `set_stopped()`.
+Apply the same rule when supplying a bnio return scheduler through the
+receiver environment.
 
-The scheduler is passed to stream factories such as
-`socket.async_read(scheduler, buffer)`.
+Pass the original bnio scheduler to stream factories such as
+`socket.async_read(post, buffer)`.
 
 The defer scheduler routes every submission it initiates — `schedule()` and
 all I/O operations — through the shared queues, bypassing the worker-local
@@ -252,10 +255,11 @@ accept loop whose re-arms should rotate across all workers.
 
 ## 2. Operation types
 
-The high-level operation families are all ordinary senders. They differ only in
-what work they start and what value they send on success.
+Each sender in this table starts its `set_value` arguments with a
+`std::error_code`. The last column lists the remaining arguments, with
+`()` meaning the status is the only argument.
 
-| Operation family | Common APIs | Successful `set_value` |
+| Operation family | Common APIs | Arguments after `ec` |
 |------------------|-------------|-------------------------|
 | Scheduling | `bexec::schedule(scheduler)` | `()` |
 | TCP accept | `tcp_acceptor::async_accept(...)` | `tcp_socket` |
@@ -960,7 +964,7 @@ The matching concepts describe the operations a scheduler can provide:
 
 | Concept | Meaning |
 |---------|---------|
-| `bexec::scheduler<Scheduler>` | `Scheduler` provides the standard scheduler interface. |
+| `bexec::scheduler<Scheduler>` | A copy-constructible, equality-comparable handle whose `schedule()` returns a sender. The concept leaves the value signature open. |
 | `bnio::reads_bytes<Scheduler, Source, Buffer>` | `async_read(scheduler, source, buffer)` returns a sender. |
 | `bnio::writes_bytes<Scheduler, Sink, Buffer>` | `async_write(scheduler, sink, buffer)` returns a sender. |
 | `bnio::accepts_connections<Scheduler, Acceptor>` | `async_accept(scheduler, acceptor)` returns a sender. |
