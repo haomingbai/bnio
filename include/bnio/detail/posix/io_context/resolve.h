@@ -15,6 +15,7 @@
 #include <type_traits>
 #include <utility>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 template <io_context::schedule_kind Kind, class Receiver>
@@ -93,5 +94,6 @@ class resolve_sender {
 };
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_RESOLVE_H_

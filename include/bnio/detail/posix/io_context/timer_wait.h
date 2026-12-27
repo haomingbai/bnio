@@ -15,6 +15,7 @@
 #include <type_traits>
 #include <utility>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 template <class Receiver>
@@ -84,5 +85,6 @@ class timer_wait_sender {
 };
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_TIMER_WAIT_H_

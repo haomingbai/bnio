@@ -9,6 +9,7 @@
 
 #include <utility>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 // Try the owner's member first so it can retain its buffer adapter. Native
@@ -41,5 +42,6 @@ struct buffer_operation {
 };
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_IO_CONTEXT_CPO_OPERATION_H_

@@ -1,6 +1,6 @@
 /**
  * @file native_context.h
- * @brief Platform-native context type alias.
+ * @brief Platform-native context types and worker startup error mapping.
  */
 
 #pragma once
@@ -8,6 +8,8 @@
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_CONTEXT_H_
 
 #include <bnio/io_context/config.h>
+
+#include <system_error>
 
 #if defined(BNIO_HAS_IO_CONTEXT_POSIX)
 #if defined(BNIO_HAS_IO_CONTEXT_LINUX)
@@ -26,6 +28,7 @@
 #error "bnio::detail::native_context requires a POSIX platform."
 #endif
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 #if defined(BNIO_HAS_IO_CONTEXT_LINUX)
@@ -42,6 +45,12 @@ using native_io_operation_base =
 using native_task_queue_state =
     async_io::linux_native::io_uring_task_queue_state;
 
+// Only a failed queue_init() at the high-level run() boundary is mapped.
+// The native context still exposes the kernel's original negative errno.
+[[nodiscard]] inline std::error_code map_native_open_error(int) noexcept {
+  return std::make_error_code(std::errc::not_enough_memory);
+}
+
 #elif defined(BNIO_HAS_IO_CONTEXT_BSD)
 
 template <class Request>
@@ -54,8 +63,14 @@ using native_operation_base = async_io::bsd_native::kqueue_operation_base;
 using native_io_operation_base = async_io::bsd_native::kqueue_io_operation_base;
 using native_task_queue_state = async_io::bsd_native::kqueue_task_queue_state;
 
+[[nodiscard]] inline std::error_code map_native_open_error(
+    int open_result) noexcept {
+  return std::error_code(-open_result, std::generic_category());
+}
+
 #endif
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_CONTEXT_H_

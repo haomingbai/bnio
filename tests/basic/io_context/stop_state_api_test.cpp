@@ -5,15 +5,33 @@
 //     delivers queued work inline before returning.
 
 #include <bnio/bnio.h>
+#include <bnio/detail/posix/io_context/native_context.h>
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cerrno>
 #include <memory>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 namespace {
+
+TEST(StopStateApiTest, native_open_error_mapping_matches_the_backend) {
+#if defined(BNIO_HAS_IO_CONTEXT_LINUX)
+  EXPECT_EQ(bnio::detail::map_native_open_error(-EIO),
+            std::errc::not_enough_memory);
+#elif defined(BNIO_HAS_IO_CONTEXT_BSD)
+  EXPECT_EQ(bnio::detail::map_native_open_error(-EIO),
+            std::error_code(EIO, std::generic_category()));
+#endif
+}
+
+TEST(StopStateApiTest, native_task_state_opens_its_shared_wake_channel) {
+  bnio::detail::native_task_queue_state state;
+  EXPECT_EQ(state.open_wake_channel(), 0);
+  EXPECT_TRUE(state.wake_channel_.is_open());
+}
 
 struct counts {
   std::atomic<int> completed{0};

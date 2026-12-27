@@ -23,6 +23,7 @@
 #include <utility>
 
 namespace ssl_tunnel {
+/** @cond BNIO_DETAIL */
 namespace detail {
 
 inline constexpr std::size_t k_obfuscated_queue_capacity = 64 * 1024;
@@ -307,6 +308,7 @@ class obfuscated_read_sender {
 };
 
 }  // namespace detail
+/** @endcond */
 
 /**
  * Stream adapter that carries inner TLS bytes in fixed-size cells. Each cell
@@ -316,39 +318,52 @@ class obfuscated_read_sender {
  */
 class obfuscated_stream {
  public:
+  /** Number of bytes in an encoded cell. */
   static constexpr std::size_t frame_size = detail::k_cell_size;
+  /** Maximum payload carried by one encoded cell. */
   static constexpr std::size_t frame_payload_size = detail::k_cell_payload_size;
+  /** Storage type for one encoded cell. */
   using cell_type = std::array<std::byte, frame_size>;
 
+  /** Creates an empty obfuscated transport state. */
   obfuscated_stream()
       : state_(std::make_shared<detail::obfuscated_stream_state>()) {}
 
   obfuscated_stream(const obfuscated_stream&) = delete;
   obfuscated_stream& operator=(const obfuscated_stream&) = delete;
+  /** Moves the transport state. */
   obfuscated_stream(obfuscated_stream&&) noexcept = default;
+  /** Moves the transport state. */
   obfuscated_stream& operator=(obfuscated_stream&&) noexcept = default;
 
+  /** Returns this transport as the next TLS layer. */
   [[nodiscard]] obfuscated_stream& next_layer() noexcept { return *this; }
+  /** Returns this transport as the next TLS layer. */
   [[nodiscard]] const obfuscated_stream& next_layer() const noexcept {
     return *this;
   }
+  /** Returns this transport as the lowest TLS layer. */
   [[nodiscard]] obfuscated_stream& lowest_layer() noexcept { return *this; }
+  /** Returns this transport as the lowest TLS layer. */
   [[nodiscard]] const obfuscated_stream& lowest_layer() const noexcept {
     return *this;
   }
 
+  /** Sends payload through the cell encoder. */
   template <class Scheduler>
   [[nodiscard]] auto async_write_some(Scheduler&&, bnio::const_buffer buffer,
                                       int = 0) {
     return detail::obfuscated_write_sender(state_, buffer);
   }
 
+  /** Receives decoded payload from the cell stream. */
   template <class Scheduler>
   [[nodiscard]] auto async_read_some(Scheduler&&, bnio::mutable_buffer buffer,
                                      int = 0) {
     return detail::obfuscated_read_sender(state_, buffer);
   }
 
+  /** Creates a data, close or cover-traffic cell. */
   [[nodiscard]] cell_type make_cell() noexcept {
     cell_type cell{};
     if (!state_) return cell;
@@ -370,37 +385,46 @@ class obfuscated_stream {
     return cell;
   }
 
+  /** Decodes one complete cell received from the outer TLS stream. */
   [[nodiscard]] std::error_code accept_cell(
       std::span<const std::byte> cell) noexcept {
     if (!state_) return std::make_error_code(std::errc::not_connected);
     return state_->accept_cell(cell, frame_size, frame_payload_size);
   }
 
+  /** Stores a terminal transport error and wakes a pending read. */
   void fail(std::error_code error) noexcept {
     if (state_) state_->fail(error);
   }
 
+  /** Requests a close cell on the next write. */
   void request_close() noexcept {
     if (state_) state_->local_close = true;
   }
 
+  /** Returns whether both sides have exchanged a close cell. */
   [[nodiscard]] bool close_complete() const noexcept {
     return state_ && state_->close_sent && state_->remote_close;
   }
 
+  /** Returns bytes waiting to be encoded. */
   [[nodiscard]] std::size_t pending_bytes() const noexcept {
     return state_ ? state_->send_queue.size() : 0;
   }
 
+  /** Returns the count of data cells sent. */
   [[nodiscard]] std::uint64_t sent_data() const noexcept {
     return state_ ? state_->sent_data : 0;
   }
+  /** Returns the count of empty cover-traffic cells sent. */
   [[nodiscard]] std::uint64_t sent_padding() const noexcept {
     return state_ ? state_->sent_padding : 0;
   }
+  /** Returns the count of data cells received. */
   [[nodiscard]] std::uint64_t received_data() const noexcept {
     return state_ ? state_->received_data : 0;
   }
+  /** Returns the count of empty cover-traffic cells received. */
   [[nodiscard]] std::uint64_t received_padding() const noexcept {
     return state_ ? state_->received_padding : 0;
   }

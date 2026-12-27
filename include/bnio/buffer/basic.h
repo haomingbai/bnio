@@ -17,6 +17,7 @@
 
 namespace bnio {
 
+/** @cond BNIO_DETAIL */
 namespace detail {
 
 template <class Storage>
@@ -37,6 +38,7 @@ concept buffer_container =
     };
 
 }  // namespace detail
+/** @endcond */
 
 /**
  * Non-owning view over mutable contiguous bytes; copying or moving captures

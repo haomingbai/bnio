@@ -18,8 +18,10 @@
 
 namespace ssl_tunnel {
 
+/** Owns one client or server session for the nested TLS tunnel example. */
 class chat_session {
  public:
+  /** Creates the outer TCP/TLS and inner TLS stream owners. */
   chat_session(bnio::io_context& context, options config,
                bnio::tcp_socket socket, bnio::ssl::context& outer_context,
                bnio::ssl::context& inner_context);
@@ -27,7 +29,9 @@ class chat_session {
   chat_session(const chat_session&) = delete;
   chat_session& operator=(const chat_session&) = delete;
 
+  /** Begins TLS handshakes and the session tasks. */
   void start() noexcept;
+  /** Returns whether the session completed successfully. */
   [[nodiscard]] bool succeeded() const noexcept { return succeeded_; }
 
  private:

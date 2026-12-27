@@ -16,6 +16,7 @@
 #include <bnio/async_io/socket_view.h>
 #include <bnio/ip.h>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 /** Creates one objectized nonblocking stream receive request. */
@@ -135,5 +136,6 @@ namespace bnio::detail {
 }
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_BSD_IO_CONTEXT_NATIVE_IO_FACTORIES_H_

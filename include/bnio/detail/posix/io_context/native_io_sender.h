@@ -17,6 +17,7 @@
 #include <type_traits>
 #include <utility>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 struct poll_request : native_poll_request {
@@ -143,5 +144,6 @@ template <schedule_kind Kind, class Request>
 }
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_SENDER_H_

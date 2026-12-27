@@ -18,6 +18,8 @@
 #include <bnio/async_io/ip/tcp.h>
 #elif defined(BNIO_HEADER_TEST_IP_UDP)
 #include <bnio/async_io/ip/udp.h>
+#elif defined(BNIO_HEADER_TEST_LINUX_OPERATION_BASE)
+#include <bnio/async_io/linux/io_uring_context_base/operation_base.h>
 #elif defined(BNIO_HEADER_TEST_LINUX_IO_URING_CONTEXT)
 #include <bnio/async_io/linux/io_uring_context.h>
 #elif defined(BNIO_HEADER_TEST_LINUX_SOCKET_ADDRESS)
@@ -28,6 +30,8 @@
 #include <bnio/async_io/local/protocol.h>
 #elif defined(BNIO_HEADER_TEST_LOCAL_SOCKET_VIEW)
 #include <bnio/async_io/local/socket_view.h>
+#elif defined(BNIO_HEADER_TEST_BSD_OPERATION_BASE)
+#include <bnio/async_io/bsd/kqueue_context_base/operation_base.h>
 #elif defined(BNIO_HEADER_TEST_BSD_KQUEUE_CONTEXT)
 #include <bnio/async_io/bsd/kqueue_context.h>
 #elif defined(BNIO_HEADER_TEST_BSD_KQUEUE_HELPER)

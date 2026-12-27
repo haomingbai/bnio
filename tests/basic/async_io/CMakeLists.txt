@@ -62,12 +62,16 @@ bnio_add_basic_async_io_header_test(local_protocol
 bnio_add_basic_async_io_header_test(local_socket_view
                                     BNIO_HEADER_TEST_LOCAL_SOCKET_VIEW)
 if(BNIO_PLATFORM_LINUX)
+  bnio_add_basic_async_io_header_test(linux_operation_base
+                                      BNIO_HEADER_TEST_LINUX_OPERATION_BASE)
   bnio_add_basic_async_io_header_test(linux_io_uring_context
                                       BNIO_HEADER_TEST_LINUX_IO_URING_CONTEXT)
   bnio_add_basic_async_io_header_test(linux_socket_address
                                       BNIO_HEADER_TEST_LINUX_SOCKET_ADDRESS)
 endif()
 if(BNIO_PLATFORM_BSD)
+  bnio_add_basic_async_io_header_test(bsd_operation_base
+                                      BNIO_HEADER_TEST_BSD_OPERATION_BASE)
   bnio_add_basic_async_io_header_test(bsd_kqueue_context
                                       BNIO_HEADER_TEST_BSD_KQUEUE_CONTEXT)
   bnio_add_basic_async_io_header_test(bsd_kqueue_helper

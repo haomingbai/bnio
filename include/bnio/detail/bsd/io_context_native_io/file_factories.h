@@ -14,6 +14,7 @@
 #include <bnio/async_io/random_access_file.h>
 #include <bnio/buffer/basic.h>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 /** Creates one streaming read request; advances the kernel file position. */
@@ -49,5 +50,6 @@ namespace bnio::detail {
 }
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_BSD_IO_CONTEXT_NATIVE_IO_FILE_FACTORIES_H_

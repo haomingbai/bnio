@@ -9,6 +9,7 @@
 
 #include <bnio/detail/posix/io_context/class.h>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 // Only defer bypasses the worker-local queues. Dispatch decides whether
@@ -31,5 +32,6 @@ struct schedule_policy {
 };
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_SCHEDULE_POLICY_H_

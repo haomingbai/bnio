@@ -19,6 +19,7 @@
 #include <type_traits>
 #include <utility>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 // Read/write direction, handle family and request preparation are fixed
@@ -215,5 +216,6 @@ template <schedule_kind Kind, auto MakeRequest, class Handle, class Buffer,
 }
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_POSIX_IO_CONTEXT_TRANSFER_ALL_H_

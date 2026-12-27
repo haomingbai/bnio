@@ -70,6 +70,8 @@ endfunction()
 
 bnio_add_basic_io_context_header_test(buffer BNIO_HEADER_TEST_BUFFER)
 bnio_add_basic_io_context_header_test(io_context BNIO_HEADER_TEST_IO_CONTEXT)
+bnio_add_basic_io_context_header_test(native_context
+                                      BNIO_HEADER_TEST_NATIVE_CONTEXT)
 bnio_add_basic_io_context_header_test(io_context_cpo
                                       BNIO_HEADER_TEST_IO_CONTEXT_CPO)
 bnio_add_basic_io_context_header_test(ip BNIO_HEADER_TEST_IP)

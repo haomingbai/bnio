@@ -27,13 +27,25 @@ extern "C" int __wrap_io_uring_queue_init_params(unsigned entries,
                                                  io_uring_params* params) {
   entrant->creating.release();
   entrant->proceed.acquire();
-  if (entrant->fail_open) return -ENOMEM;
+  // Distinguish the raw negative errno from io_context::run()'s mapping.
+  if (entrant->fail_open) return -EIO;
   entrant->open_result =
       __real_io_uring_queue_init_params(entries, ring, params);
   return entrant->open_result;
 }
 
 namespace {
+
+TEST(RingOpenStopTest, native_queue_init_preserves_the_kernel_error) {
+  startup state{true};
+  state.proceed.release();
+  entrant = &state;
+  bnio::detail::native_context worker;
+  const int result = worker.queue_init({});
+  entrant = nullptr;
+  EXPECT_EQ(result, -EIO);
+  EXPECT_FALSE(worker.is_open());
+}
 
 void check_ring_open(bool request_stop, bool fail_open) {
   bnio::io_context_options options;

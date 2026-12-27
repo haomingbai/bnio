@@ -157,17 +157,38 @@ class BNIO_EXPORT kqueue_io_operation_base : public kqueue_operation_base {
   [[nodiscard]] virtual int perform_io() noexcept { return 0; }
 };
 
+/** Stop phases shared by all workers in a group. */
 using stop_transition = bnio::async_io::stop_transition;
 
+/** Shared queues specialized for the native intrusive links. */
 using kqueue_queue_base =
     async_io::detail::task_queue_state<kqueue_operation_base,
                                        kqueue_io_operation_base,
                                        &kqueue_io_operation_base::io_next>;
+/** Private queues and wake channel of one worker. */
 using kqueue_local_task_queue_state = kqueue_queue_base::local_state;
+/** Registry of sleeping workers protected by its own mutex. */
 using kqueue_worker_state_list =
     async_io::detail::worker_state_list<kqueue_local_task_queue_state>;
 
+/**
+ * Shared worker queues, wake pipe, timer hooks and stop-transition state.
+ */
 struct BNIO_EXPORT kqueue_task_queue_state : kqueue_queue_base {
+  /**
+   * Opens the shared pipe used to notify kqueue workers.
+   *
+   * The result is retained so every worker observes the same startup error.
+   *
+   * @return 0 on success or a negative errno on failure.
+   * @see bnio::base::wake_channel::open()
+   */
+  int open_wake_channel() noexcept {
+    wake_open_error = wake_channel_.open();
+    return wake_open_error;
+  }
+
+  /** Wakes all workers after the shared stop transition. */
   void wake_all_sleeping() noexcept;
   /** Failure opening the shared pipe, recorded before workers start. */
   int wake_open_error = 0;

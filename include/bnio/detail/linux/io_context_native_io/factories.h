@@ -12,6 +12,7 @@
 #include <bnio/async_io/socket_view.h>
 #include <bnio/ip.h>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 // Network (IP) factories — keyed on the generic views.
@@ -128,5 +129,6 @@ namespace bnio::detail {
 }
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FACTORIES_H_

@@ -87,17 +87,33 @@ class BNIO_EXPORT io_uring_io_operation_base : public io_uring_operation_base {
   io_uring_io_operation_base* io_prev = nullptr;
 };
 
+/** Stop phases shared by all workers in a group. */
 using stop_transition = bnio::async_io::stop_transition;
 
+/** Shared queues specialized for the native intrusive links. */
 using io_uring_queue_base =
     async_io::detail::task_queue_state<io_uring_operation_base,
                                        io_uring_io_operation_base,
                                        &io_uring_operation_base::next>;
+/** Private queues and wake channel of one worker. */
 using io_uring_local_task_queue_state = io_uring_queue_base::local_state;
+/** Registry of sleeping workers protected by its own mutex. */
 using io_uring_worker_state_list =
     async_io::detail::worker_state_list<io_uring_local_task_queue_state>;
 
+/**
+ * Shared worker queues, eventfd, timer hooks and stop-transition state.
+ */
 struct BNIO_EXPORT io_uring_task_queue_state : io_uring_queue_base {
+  /**
+   * Opens the shared eventfd wake channel.
+   *
+   * @return 0 on success or a negative errno on failure.
+   * @see bnio::base::wake_channel::open()
+   */
+  int open_wake_channel() noexcept { return wake_channel_.open(); }
+
+  /** Signals the shared eventfd once for all workers at shutdown. */
   void wake_all_sleeping() noexcept;
   /** Leave the terminal notification readable for late one-shot polls. */
   [[nodiscard]] bool drain_shared_wake() noexcept;

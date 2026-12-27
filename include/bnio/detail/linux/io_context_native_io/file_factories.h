@@ -11,6 +11,7 @@
 #include <bnio/async_io/random_access_file.h>
 #include <bnio/buffer/basic.h>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::detail {
 
 [[nodiscard]] inline auto make_stream_file_read_request(
@@ -40,5 +41,6 @@ namespace bnio::detail {
 }
 
 }  // namespace bnio::detail
+/** @endcond */
 
 #endif  // BNIO_DETAIL_LINUX_IO_CONTEXT_NATIVE_IO_FILE_FACTORIES_H_

@@ -67,10 +67,12 @@ enum class schedule_kind {
   defer,
 };
 
+/** @cond BNIO_DETAIL */
 template <schedule_kind Kind, class Receiver>
 class resolve_operation;
 template <schedule_kind Kind>
 struct schedule_policy;
+/** @endcond */
 }  // namespace detail
 
 /**
