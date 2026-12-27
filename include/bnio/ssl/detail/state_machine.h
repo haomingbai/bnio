@@ -7,12 +7,12 @@
 #ifndef BNIO_SSL_DETAIL_STATE_MACHINE_H_
 #define BNIO_SSL_DETAIL_STATE_MACHINE_H_
 
+#include <bnio/common/manual_storage.h>
 #include <bnio/common/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/common.h>
 
 #include <atomic>
-#include <bexec/detail/manual_variant.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/scheduler.hpp>
@@ -132,8 +132,9 @@ class operation_base {
                               std::declval<child_receiver<false>>()));
   using post_operation_type = decltype(bexec::connect(
       std::declval<post_sender_type>(), std::declval<post_receiver>()));
-  using child_operations_type = bexec::detail::manual_variant<bexec::type_list<
-      read_operation_type, write_operation_type, post_operation_type>>;
+  using child_operations_type =
+      bnio::detail::manual_variant<read_operation_type, write_operation_type,
+                                   post_operation_type>;
 
   // Only one child is outstanding. Its completion either acquires the
   // idle driver or publishes one action for the current driver to pick up

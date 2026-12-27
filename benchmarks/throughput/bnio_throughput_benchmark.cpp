@@ -224,8 +224,8 @@ struct sender_value_type<bexec::type_list<std::tuple<>>> {
 };
 
 template <class Sender>
-using sender_value_type_t = typename sender_value_type<
-    bexec::detail::sender_value_tuple_list_t<Sender, bexec::empty_env>>::type;
+using sender_value_type_t = typename sender_value_type<bexec::value_types_of_t<
+    Sender, bexec::empty_env, std::tuple, bexec::type_list>>::type;
 
 template <class Sender>
 class sender_awaiter {

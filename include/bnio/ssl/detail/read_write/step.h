@@ -7,12 +7,12 @@
 #ifndef BNIO_SSL_DETAIL_READ_WRITE_STEP_H_
 #define BNIO_SSL_DETAIL_READ_WRITE_STEP_H_
 
+#include <bnio/common/manual_storage.h>
 #include <bnio/common/status_value.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/detail/read_write/state.h>
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/detail/manual_variant.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <cstddef>
@@ -113,8 +113,8 @@ class step_operation {
   using write_operation_type =
       decltype(bexec::connect(std::declval<write_sender_type>(),
                               std::declval<child_receiver<false>>()));
-  using child_operations_type = bexec::detail::manual_variant<
-      bexec::type_list<read_operation_type, write_operation_type>>;
+  using child_operations_type =
+      bnio::detail::manual_variant<read_operation_type, write_operation_type>;
 
   step_operation(State* state, Receiver&& receiver) noexcept(
       std::is_nothrow_move_constructible_v<Receiver>)

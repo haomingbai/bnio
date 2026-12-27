@@ -20,6 +20,7 @@ function(bnio_add_header_directory group directory prefix)
 endfunction()
 
 add_subdirectory(async_io)
+add_subdirectory(common)
 
 if(BNIO_PLATFORM_LINUX)
   add_subdirectory(base)

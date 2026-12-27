@@ -7,6 +7,7 @@
 #ifndef BNIO_SSL_DETAIL_HANDSHAKE_RETRY_H_
 #define BNIO_SSL_DETAIL_HANDSHAKE_RETRY_H_
 
+#include <bnio/common/manual_storage.h>
 #include <bnio/ssl/base/errors.h>
 #include <bnio/ssl/context.h>
 #include <bnio/ssl/detail/common.h>
@@ -16,7 +17,6 @@
 #include <bnio/ssl/handshake_pause.h>
 
 #include <bexec/completion_signatures.hpp>
-#include <bexec/detail/manual_lifetime.hpp>
 #include <bexec/operation_state.hpp>
 #include <bexec/receiver.hpp>
 #include <bexec/sender.hpp>
@@ -185,7 +185,7 @@ class handshake_retry_operation
 
   // Declared last: it owns the factory child operation, which refers back to
   // this operation state.
-  bexec::detail::manual_lifetime<retry_operation_type> child_operation_;
+  bnio::detail::manual_lifetime<retry_operation_type> child_operation_;
 };
 
 /**
