@@ -370,8 +370,8 @@ example builds a server and a client):
   verification report.
 - `release-packages.md` — release package installation and checksum
   verification.
-- `maintaince.md` — naming, base-layer rules, test, and documentation
-  conventions.
+- `maintaince.md` — naming, base-layer rules, layering boundaries, size
+  guidelines, testing, documentation, and commit-sync workflow.
 - `roadmap.md` — next milestone (QUIC).
 - `design/architecture.md` — architecture overview and layer index.
 - `design/architecture/layers.md` — layer overview and ownership model.

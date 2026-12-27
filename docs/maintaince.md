@@ -114,3 +114,81 @@
   `-EACCES` as covered error paths.
 - Add compile coverage for new `prep_*` wrappers without submitting those SQEs
   to the kernel.
+
+## Layering and Dependency Boundaries
+
+- **Strictly downward dependencies.** Dependencies flow strictly downward:
+  Layer 3 (`bnio`, `io_context`, owning sockets, `ssl`, `io_context_cpo`) →
+  Layer 2 (`bnio::async_io`) → Layer 1 (`bnio::base`) → system APIs
+  (`liburing`, `kqueue`, POSIX, OpenSSL).
+- **No cross-layer `detail/` or `src/` penetration:**
+  - Never `#include` a lower layer's private `src/` headers across layer
+    boundaries (for example, `src/posix/*.cpp` must not include
+    `../async_io/...`).
+  - Higher layers must not depend on a lower layer's `detail/` headers or
+    `detail::` namespace. When a lower-layer primitive is consumed by a higher
+    layer, promote it to an explicit, documented header of that lower layer
+    while keeping ownership responsibilities in the appropriate layer.
+  - Keep the intentional shared-state bridge between `io_context` and native
+    workers (`task_queue_state`) behind narrow methods on that state rather
+    than leaking backend `#if` branches into `src/posix/`.
+- **No external `detail::` dependencies.** Depend only on `bexec`'s public
+  API; never `#include <bexec/detail/...>` or reference `bexec::detail::*`.
+  Internal non-movable storage and helper primitives belong under
+  `bnio::detail` (for example, under `include/bnio/common/`).
+- **Protocol, transport, and platform isolation:**
+  - Keep generic Layer 3 algorithms (such as `transfer_all`) and TLS state
+    machines (`ssl/detail/`) decoupled from concrete socket types, concrete
+    `tcp::stream`, and raw POSIX socket flags (`MSG_NOSIGNAL`) via traits or
+    `requires`-based feature detection.
+  - Keep `src/posix/` free of `#if defined(BNIO_HAS_IO_CONTEXT_LINUX)` and
+    `BNIO_HAS_IO_CONTEXT_BSD` conditionals; isolate platform selection to
+    backend adapters and `detail/posix/io_context/native_context.h`.
+  - Keep `detail/posix/io_context/class.h` free of unused upper-layer includes
+    (such as `io_context_cpo.h`).
+  - Prefer narrow helper methods over adding `friend` declarations across
+    classes. Respect `BNIO_EXPORT`, `CXX_VISIBILITY_PRESET hidden`, and
+    `VISIBILITY_INLINES_HIDDEN YES` when evolving exported types.
+- **Include hygiene.** Always use angle-bracket includes (`<bnio/...>`) for
+  headers under `include/bnio/` rather than mixing `"bnio/..."` and
+  `<bnio/...>`. Every header under `include/bnio/` must be self-contained and
+  covered by the `tests/basic/*/header_self_contained_test.cpp` targets.
+
+## File, Class, and Function Size Guidelines
+
+- **Functions and methods.** Keep functions focused and flat — aim for
+  ≤ 40–50 lines and nesting depth ≤ 3 using early returns (guard clauses).
+  Split multi-phase routines or nested loops once a function approaches
+  ~50–60 lines.
+- **Files and classes.** Aim to keep focused `.cpp` and header files under
+  ~300–400 lines. When a class or header grows past ~400–500 lines or
+  accumulates repetitive forwarding boilerplate, split by cohesive
+  responsibility or extract shared traits or helpers.
+- **Avoid parallel duplication.** Do not maintain duplicate operation or
+  state-machine implementations across layers or backends when a shared
+  request or trait abstraction can hold the invariant once.
+- **Concurrency and lifetime invariants.** Document atomic memory orders, lock
+  acquisition order, and self-destruction or reentrancy hazards inline at the
+  critical lines.
+
+## Commit and Documentation Sync Workflow
+
+- **Small, incremental steps.** Break architectural cleanups and refactors
+  into small, self-contained logical points and land them one point at a time.
+- **Paired `refractor` + `docs` commits.** For each refactor point, make two
+  separate commits in Conventional Commit style matching repository history:
+  1. `refractor(<scope>): <imperative summary>` — code refactor, header and
+     CMake adjustments, and accompanying unit, regression, and header
+     self-containment tests.
+  2. `docs(<scope>): <imperative summary>` — synchronized documentation
+     updates aligned deeply with the new implementation.
+- **Deep documentation alignment.** Do not write superficial notes. Update
+  every affected document so prose, diagrams, header trees, namespace maps,
+  and inline Doxygen comments accurately reflect the actual code
+  (`docs/project-structure.md`, `docs/design/architecture/*.md`,
+  `docs/design/lifecycle.md`, `docs/usage/index.md`,
+  `docs/abi-compatibility.md`, and header Doxygen comments).
+- **Verification before committing.** Run `scripts/check-format.sh` (or
+  `scripts/format.sh`), `scripts/check-doc.sh`, and relevant CTest targets
+  (including `bnio.basic.*.header.*` and `BUILD_SHARED_LIBS=ON` builds when
+  touching public headers or exported types).
