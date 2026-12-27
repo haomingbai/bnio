@@ -8,13 +8,17 @@ resolution, timers, and composed writes are all built in.
 > share the same `io_context`, TCP, UDP, DNS, timer, and TLS APIs. TLS needs
 > OpenSSL ≥ 1.1.1. To build without TLS, set `-DBNIO_ENABLE_SSL=OFF`.
 
-## Upgrading to 0.6
+## Upgrading to 0.7
 
-Rebuild the library and its consumers together. Use `bnio::buffer(storage)`
-for a fixed view and `bnio::dynamic_buffer(storage)` for a resizable byte
-container. Pass owning containers as lvalues and keep them alive through
-completion. Local protocol owner aliases now live under `bnio::local`.
-See the [buffer guide](docs/usage/index.md) for element and lifetime rules.
+Rebuild the library and its consumers together. The TLS stream template now
+lives in `bnio::ssl::stream` (`bnio::ssl::tcp::stream` remains as a
+compatibility alias), Layer 2 native request contracts live under
+`bnio::async_io::linux_native` and `bnio::async_io::bsd_native`, and the
+default `FETCH` and release builds now pin bexec `v0.4.0` while manual
+builds continue to support bexec `v0.3.0` (`BNIO_BEXEC_MIN_VERSION=0.3.0`).
+Direct scheduling delivers status through `set_value(std::error_code)`; see
+the [scheduler adapter example](docs/examples.md#scheduler_adapter) when
+composing with `bexec::starts_on`, `bexec::on`, or deferred scope joins.
 
 ---
 
