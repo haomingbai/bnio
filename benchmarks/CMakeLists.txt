@@ -1,4 +1,8 @@
 if(BNIO_PLATFORM_LINUX OR BNIO_PLATFORM_BSD)
   add_subdirectory(throughput)
   add_subdirectory(timer_churn)
+  add_subdirectory(single_conn)
+  add_subdirectory(local_stream)
+  add_subdirectory(udp_echo)
+  add_subdirectory(scheduler_dispatch)
 endif()
