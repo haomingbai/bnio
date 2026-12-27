@@ -85,6 +85,11 @@ finishes. The [usage guide](docs/usage/index.md) covers the sender/receiver
 model in depth, and [examples](docs/examples.md) has TCP, TLS, DNS, and HTTP
 samples (including a small `mini_curl`).
 
+Direct scheduling delivers the status as `set_value(std::error_code)`.
+For `bexec::starts_on`, `bexec::on` and deferred scope joins, the
+[scheduler adapter example](docs/examples.md#scheduler_adapter) shows
+how to choose which statuses let the next step run.
+
 ---
 
 ## Using bnio

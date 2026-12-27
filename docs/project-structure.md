@@ -390,8 +390,8 @@ the `basic`, `integration`, and `stress` CTest labels.
 
 ## Examples (`examples/`)
 
-The default build includes 12 example directories and 14 executables.
-Both TLS examples build a server and a client.
+The default build on Linux and BSD includes 13 example directories and
+15 executables. Both TLS examples build a server and a client.
 
 - `examples/dns_lookup/` — DNS resolution (`bnio_dns_lookup`).
 - `examples/echo_server/` — TCP echo server whose SIGINT/SIGTERM handler
@@ -406,6 +406,13 @@ Both TLS examples build a server and a client.
   - `mini_curl/` subdirectory — client, connection, receivers, redirect,
     transfer, output, operation_registry, and request headers.
 - `examples/poll_fd/` — descriptor polling on stdin (`bnio_poll_fd`).
+- [`examples/scheduler_adapter/`](../examples/scheduler_adapter/scheduler_adapter.cpp)
+  — `bnio_scheduler_adapter` shows two [application policies](usage/index.md#scheduler-adapters)
+  for using bnio schedulers with `bexec::starts_on`, `bexec::on` and
+  `bexec::simple_counting_scope::join()`. The wrapper adapts only the
+  scheduling step. Direct bnio operations still deliver the status as data.
+  The program checks a round trip and rejected scheduling without network I/O.
+  See the [run instructions](examples.md#scheduler_adapter).
 - `examples/ssl_dynamic_cert/` — per-SNI TLS certificate selection with a
   paused handshake (`bnio_ssl_dynamic_cert_server`,
   `bnio_ssl_dynamic_cert_client`).
@@ -455,8 +462,8 @@ Both TLS examples build a server and a client.
 - `design/io_uring-setup.md` — io_uring setup flags and optimization.
 - `design/timer.md` — timer subsystem design.
 - `usage.md` → redirects to `usage/index.md`.
-- `usage/index.md` — usage guide (sender/receiver, operations, local sockets,
-  TLS, buffers, DNS, CPOs, submission modes, coroutines).
+- `usage/index.md` — usage guide (sender/receiver, scheduler adapters, operations,
+  local sockets, TLS, buffers, DNS, CPOs, submission modes, coroutines).
 - `examples.md` — runnable example walkthrough.
 - `build.md` — build, install, consumption, packaging (DEB/RPM), and coverage.
 - `benchmark/index.md` — benchmark overview and entry point.
@@ -473,3 +480,5 @@ Both TLS examples build a server and a client.
 - `cmake/bnio.pc.in` — relocatable pkg-config metadata template.
 - `tests/packaging/` — source, installed-CMake, and pkg-config consumers.
 - `scripts/` — project helper commands (format, check-doc, benchmark).
+- `scripts/test_examples.sh` — smoke tests for built examples, including
+  the scheduler adapter.

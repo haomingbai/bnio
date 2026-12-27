@@ -55,6 +55,50 @@ before completing; use `async_write_some(...)` when an example or application
 needs to observe and retry short writes manually. On TLS streams,
 `async_read()` and `async_read_some()` both report one plaintext read.
 
+## scheduler_adapter
+
+[This standalone program](../examples/scheduler_adapter/scheduler_adapter.cpp)
+uses two `io_context` queues on one thread. It needs a working native
+backend and makes no network requests. Build and run it from the repository
+root.
+
+```sh
+cmake --build build --target bnio_scheduler_adapter
+./build/examples/scheduler_adapter/bnio_scheduler_adapter
+```
+
+To run just this case through the example test script, use
+`BUILD_DIR=build bash scripts/test_examples.sh scheduler_adapter`.
+Set `BUILD_DIR` to your build directory if it is elsewhere.
+
+Follow `scheduler_adapter::schedule()` to see where the application
+[chooses how to interpret the status](usage/index.md#scheduler-adapters).
+Both policies keep the original queue and forward receiver cancellation.
+The program checks the following cases and exits with zero when they pass.
+
+- **Stopped target.** `rejected_start()` passes an adapted post scheduler
+  to `starts_on`. The `as_error` receiver delivers
+  `set_error(operation_canceled)` and the child stays idle.
+- **Deferred join.** `deferred_join()` holds an association while starting
+  `simple_counting_scope::join()`. Releasing it after stopping the caller
+  forces a rejected scheduling step. Without the association the join
+  would finish inline and never use the scheduler.
+- **Round trip.** `round_trip(false)` runs the target's defer queue first.
+  `on` saves the child completion and obtains the caller's adapted post
+  scheduler from `return_to::get_env()`. Delivery waits for `caller.run()`.
+  In `round_trip(true)` the child stops the caller before returning.
+  The failed return replaces the saved completion with the cancellation
+  code. The child has already run on the target.
+- **Throwing policy.** `throwing_start()` uses `then` to throw
+  `std::system_error`. The target still rejects the child. The example
+  checks the code after `this_thread::sync_wait` rethrows the exception.
+
+When compiling this example translation unit with `-fno-exceptions`,
+only `rejected_start()` and `deferred_join()` are enabled. Both exercise
+the nonthrowing mapping directly. The full `on` implementation uses
+exception handling during setup, and the throwing policy requires
+exception support as well.
+
 ## mini_curl
 
 `examples/mini_curl/` contains a compact HTTP/HTTPS client that demonstrates

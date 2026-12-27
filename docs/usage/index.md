@@ -54,11 +54,11 @@ A minimal receiver handles the two completion channels bnio senders emit:
 struct read_receiver {
   // set_value carries the result. The leading std::error_code distinguishes
   // the outcomes that the operation can report itself:
-  //   ec == {}       → success
+  //   ec == {}       → no I/O error, check the byte count
   //   ec == canceled → cancelled by a non-token source: io_context::stop()
   //                    aborting the operation, a timer object-API
   //                    cancellation, or a kernel-level cancel
-  //   ec == <other>  → recoverable I/O failure (errno-derived)
+  //   ec == <other>  → I/O error, interpreted by the caller
   void set_value(std::error_code ec, std::size_t n) noexcept {
     if (ec) {
       // Failure or non-token cancellation. Write-all/read-all senders
@@ -103,23 +103,27 @@ int main() {
 }
 ```
 
-`set_value(ec, ...)` is the universal result exit: success, recoverable
-failure, and every non-token cancellation — `io_context::stop()` aborting
-inflight I/O or not-yet-executed queued work, `steady_timer` object-API
-cancellation, and kernel-level `ECANCELED` — all flow through it, with the
-leading `std::error_code` distinguishing the case. `set_stopped()` is
-reserved exclusively for cooperative cancellation: it is emitted if and only
-if the operation observed, at `start()` or at the delivery point of queued
-work, that the stop token visible in its receiver environment is cancelled —
-including tokens forwarded or injected by composite sender algorithms
-(`when_all`, `sync_wait`, repeat-style loops) in the standard cascading way.
-`set_stopped()` carries no payload; operations cancelled through the stop
-token report no byte counts. bnio's native operations are `noexcept`, and the
-sender/receiver contract uses only these two completion channels:
-`set_value(ec, ...)` and `set_stopped()`. `set_error` is not part of the
-contract — no bnio `completion_signatures` include it, and no bnio receiver
-implements it. Receivers may also expose `get_env()` when they need to
-provide stop tokens or other receiver environment queries.
+### Why I/O status travels with the value
+
+A short read may contain a complete line or only part of a fixed-size frame.
+At EOF a file copy may be finished, while a parser still waiting for a
+header has a truncated message. After a short write, the byte count tells
+the caller where to resume. Even `operation_canceled` can mean an expected
+shutdown for a server or a missed delivery for its client.
+
+bnio keeps the status and any progress together in `set_value(ec, ...)`
+so the application can make that decision. A zero code tells you that the
+operation reported no I/O error. Check the count against your protocol.
+Read-all and write-all operations can report a nonzero code alongside the
+bytes already transferred. A context abort, timer cancellation through
+the object API and kernel-level `ECANCELED` also travel as values.
+
+An observed stop request from the receiver's token has its own channel,
+`set_stopped()`, with no status or byte count. The token may come from
+the caller or from an enclosing algorithm such as `when_all`. Receivers
+expose the token through `get_env()`. The I/O and schedule senders here
+use only these two channels. An application adapter can introduce
+`set_error` when its policy needs it.
 
 Value signatures describe the actual arguments. For example,
 `set_value_t(std::error_code, std::size_t)` accepts a receiver with only
@@ -220,38 +224,115 @@ Rules that follow from the table:
   `set_stopped()` (source-breaking change; previously cancellation was
   reported through `set_value` only).
 
-Schedulers are lightweight handles produced by `io_context`:
+### Direct scheduling
+
+An `io_context` provides three lightweight scheduler handles.
 
 ```cpp
 bnio::io_context ctx;
 
-auto post = ctx.get_post_scheduler();       // schedule() always posts.
+auto post = ctx.get_post_scheduler();       // Queue accepted work.
 auto dispatch = ctx.get_dispatch_scheduler(); // schedule() may run inline.
-auto defer = ctx.get_defer_scheduler();     // schedule() and I/O always go to the shared queue.
+auto defer = ctx.get_defer_scheduler();     // Use the shared queue.
 ```
 
-A direct `bexec::schedule(post)` sends `set_value(std::error_code)`.
-The code is zero when the turn runs and `operation_canceled` when shutdown
-rejects or aborts it. A `bexec::then` continuation receives either code and
-can decide how to proceed. An observed receiver stop request sends
-`set_stopped()` and skips the continuation.
+A direct schedule sender delivers `set_value(std::error_code)`. The code
+is zero when the turn runs and `operation_canceled` if shutdown rejects
+or aborts it. A `then` continuation runs for **both** codes.
+Here the application chooses to return a boolean. Token cancellation
+skips the continuation.
 
-For `bexec::starts_on`, `bexec::on` and a deferred `bexec::counting_scope::join()`,
-wrap each bnio scheduler used for a scheduling step in an application
-adapter. These algorithms consume the step internally and expect an empty
-`set_value()` to proceed. For example, the adapter can map zero to
-`set_value()`, a nonzero code to `set_error(ec)` and forward `set_stopped()`.
-Apply the same rule when supplying a bnio return scheduler through the
-receiver environment.
+```cpp
+auto turn = bexec::schedule(post) | bexec::then([](std::error_code ec) noexcept {
+    return !ec;
+});
+```
 
-Pass the original bnio scheduler to stream factories such as
-`socket.async_read(post, buffer)`.
+The [direct scheduling tests](../../tests/integration/io_context/io_context_scheduler_test.cpp)
+also combine a continuation and raw schedule senders with `when_all`.
+After `ctx.stop()` drains a context with no workers, a new external
+submission completes inline. A Phase 1 `request_stop()` alone still
+allows work to queue. For queued work on a live context, keep a worker
+driving `ctx.run()`. The private loop in
+`bexec::this_thread::sync_wait` drives only its own scheduler.
 
 The defer scheduler routes every submission it initiates — `schedule()` and
 all I/O operations — through the shared queues, bypassing the worker-local
 queues entirely, so any worker can take the work. Use it where pinning work
 to the publishing worker's connection affinity is undesirable, such as an
 accept loop whose re-arms should rotate across all workers.
+
+### Scheduler adapters
+
+`bexec::scheduler` checks that a copy-constructible, equality-comparable
+handle produces a sender. That sender can carry data. Algorithms such as
+`starts_on`, `on` and deferred scope joins consume the schedule completion
+internally. They need a P2300 scheduling step with
+zero arguments on `set_value()`. Only that signal advances the step.
+`set_error(E)` and `set_stopped()` end it. A generic execution library
+cannot infer a scheduling decision from a `std::error_code` value.
+
+Wrap the handle at the point where your application makes that decision.
+The [runnable adapter](../../examples/scheduler_adapter/scheduler_adapter.cpp)
+stores a bnio scheduler and a stateless policy. The entire scheduling
+customization is a pipe expression.
+
+```cpp
+template <class Base, class Policy>
+struct scheduler_adapter {
+    Base base;
+    [[no_unique_address]] Policy policy;
+
+    auto schedule() const noexcept(noexcept(base.schedule() | policy)) {
+        return base.schedule() | policy;
+    }
+    bool operator==(const scheduler_adapter& other) const noexcept {
+        return base == other.base;
+    }
+};
+```
+
+**Policy A** uses the example's `as_error{}` closure. Its sender connects
+the original sender to a receiver that forwards `get_env()` and
+`set_stopped()`. The receiver turns a zero code into `set_value()` and
+a nonzero code into `set_error(ec)`. This adds no allocation or extra
+queue entry. A `bexec::upon_error` handler on the adapted schedule can now
+accept a `std::error_code` directly. A handler on the full algorithm
+also needs to accept any setup or child errors, including
+`std::exception_ptr`.
+
+```cpp
+auto target = scheduler_adapter{defer, as_error{}};
+auto work = bexec::starts_on(target, bexec::just(42));
+```
+
+**Policy B** uses a throwing continuation. A normal `void` return produces
+`set_value()`. If the callable throws, `then` delivers the exception as
+`set_error(std::exception_ptr)`. A waiting caller can catch the original
+`std::system_error` and inspect `code()`.
+
+```cpp
+auto as_exception = bexec::then([](std::error_code ec) {
+    if (ec) throw std::system_error(ec);
+});
+auto throwing_target = scheduler_adapter{post, as_exception};
+```
+
+Choose the adapter at each scheduling site.
+
+| Algorithm | Where to supply a wrapped bnio scheduler | What happens on rejection |
+|-----------|------------------------------------------|---------------------------|
+| `bexec::starts_on(target, child)` | The target argument | The child never starts. |
+| `bexec::on(target, child)` | The target argument and any bnio scheduler returned by the receiver's `get_scheduler` query | A rejected target skips the child. A rejected return replaces the saved result after the child may already have run. |
+| `bexec::simple_counting_scope::join()` and `bexec::counting_scope::join()` | The receiver environment, even if the scope might be empty | An empty scope completes inline. A deferred join reports rejection when the last association is released. |
+
+For example, a receiver can return
+`bexec::env_with_scheduler{scheduler_adapter{post, as_error{}}}` from
+`get_env()`. Keep the contexts and connected operation alive through final
+delivery. Continue passing the original handle to I/O factories such as
+`socket.async_read(post, buffer)`. The wrapper only supplies `schedule()`.
+See the [example walkthrough](../examples.md#scheduler_adapter) for how to
+drive both queues and test the shutdown paths.
 
 ## 2. Operation types
 

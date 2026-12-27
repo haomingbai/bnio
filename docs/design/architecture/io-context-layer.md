@@ -219,12 +219,11 @@ the context, which builds `native_io_sender<Kind, Request>`,
 
 #### Stream Level
 
-The `set_value` column lists only the success payload. Every sender's actual
-signature is `set_value(std::error_code, <payload>)` — the leading `ec` is
-empty on success and carries a recoverable error or `operation_canceled`
-otherwise. See the note below the Scheduler Level table for the full contract.
+Stream senders deliver `set_value(ec, ...)`. The last column describes
+the payload that follows the status. The caller interprets both together,
+including partial transfers. See the [completion rules](#completion-arbitration-design).
 
-| Factory | Owner | `set_value` (success payload) |
+| Factory | Owner | Arguments after `ec` |
 |---------|-------|-------------------------------|
 | `socket.async_read(scheduler, buffer, flags)` | `tcp_socket` | `size_t` total bytes read until buffer full or EOF |
 | `socket.async_read_some(scheduler, buffer, flags)` | `tcp_socket` | `size_t` bytes read by one operation |
@@ -246,11 +245,12 @@ otherwise. See the note below the Scheduler Level table for the full contract.
 
 #### Scheduler Level
 
-The `set_value` column lists only the success payload. The actual signature is
-`set_value(std::error_code, <payload>)`.
+A schedule sender delivers just the leading `std::error_code`. In the table,
+`()` means that the value contains no further arguments.
 
-| Factory | Lowest-Layer Parameter | `set_value` (success payload) |
+| Factory | Lowest-Layer Parameter | Arguments after `ec` |
 |---------|------------------------|-------------------------------|
+| `bexec::schedule(scheduler)` | dispatch, post or defer scheduler | `()` |
 | `scheduler.async_read(view, buffer, flags)` | `stream_socket_view` | `size_t` total bytes read until buffer full or EOF |
 | `scheduler.async_read_some(view, buffer, flags)` | `stream_socket_view` | `size_t` bytes read by one operation |
 | `scheduler.async_write(view, buffer, flags)` | `stream_socket_view` | `size_t` total bytes written |
@@ -271,23 +271,53 @@ The `set_value` column lists only the success payload. The actual signature is
 | `scheduler.async_write_some(file, buffer, offset)` | `random_access_file` | `size_t` bytes written by one positioned operation |
 | `scheduler.async_poll(descriptor, mask)` | `descriptor_view` | `unsigned` ready-event mask |
 
-All senders complete with `set_value(std::error_code, ...)` as the universal
-result exit: the leading `ec` distinguishes success (`ec == {}`), recoverable
-failure (`ec == <errno-derived>`), and every non-token cancellation
-(`ec == operation_canceled`): `io_context::stop()` aborting inflight I/O or
-not-yet-executed queued work, `steady_timer` object-API cancellation, and
-kernel-level `ECANCELED`. `set_stopped()` is reserved exclusively for
-cooperative cancellation: it is emitted if and only if the operation
-observed, at `start()` or at the delivery point of queued work, that the stop
-token visible in its receiver environment is cancelled — including tokens
-forwarded or injected by composite sender algorithms. When the stop token is
-cancelled and the context is stopping at the same time, the token wins and
-the operation completes with `set_stopped()`. Already-completed results are
-delivered unchanged by a stop. Write-all/read-all senders report the bytes
-transferred so far through the `set_value(operation_canceled, ...)` payload;
-`set_stopped()` carries no payload. The bnio sender/receiver contract uses
-only these two completion channels; `set_error` is not part of it — no bnio
-`completion_signatures` include it, and no bnio receiver implements it.
+The bnio senders in these tables report results through
+`set_value(std::error_code, ...)`. The leading `ec` carries zero, an I/O
+error or a cancellation status. Context shutdown can abort inflight I/O
+or queued work with `operation_canceled`. Timer cancellation through the
+object API and kernel-level `ECANCELED` also use the value channel.
+Write-all and read-all senders include the bytes transferred so far.
+
+The other channel, `set_stopped()`, carries no payload. An operation uses
+it when it observes a stop request through its receiver environment,
+including tokens forwarded or injected by composite sender algorithms.
+An observed token request takes priority over context shutdown at the
+operation's arbitration point. A later request leaves the result intact.
+
+#### Scheduling policy belongs to the application
+
+A short read can finish a message or leave a frame incomplete. EOF can
+terminate a stream cleanly or reveal a truncated frame. After a short write,
+the caller may need the byte count to resume. Keeping the status and payload
+together lets the protocol make those decisions. The same principle applies
+to scheduling. A service shutting down may expect `operation_canceled`,
+while a task that required a particular worker may need to report it.
+
+The `bexec::scheduler` concept leaves a schedule sender's value signature
+open. Direct composition preserves the status as data. For example,
+`bexec::schedule(post) | bexec::then(f)` calls `f(ec)` even when the
+status is `operation_canceled`. Token cancellation skips `f`.
+An algorithm that consumes a scheduling step internally can proceed only on
+`set_value()`. It propagates `set_error(E)` or `set_stopped()` from that step.
+An application that uses bnio for such a step wraps the scheduler and
+adapts the sender returned by `schedule()`.
+
+| Algorithm | Where the application supplies the adapter |
+|-----------|-------------------------------------------|
+| `bexec::starts_on` | The target scheduler. Rejection prevents the child from starting. |
+| `bexec::on` | Wrap each bnio scheduler, whether it is the target or the receiver environment's return scheduler. Return rejection replaces the stored completion, even if the child already ran. |
+| `bexec::simple_counting_scope::join()` or `bexec::counting_scope::join()` | The receiver environment's scheduler, checked at connection even for an empty scope. A deferred join schedules delivery when the final association is released. |
+
+In the [example source](../../../examples/scheduler_adapter/scheduler_adapter.cpp),
+`scheduler_adapter::schedule()` returns `base.schedule() | policy`.
+The `as_error` policy wraps the receiver, forwards its environment and
+maps a nonzero code to `set_error(ec)` directly. The other policy throws
+`std::system_error` inside `then`, which reports
+`set_error(std::exception_ptr)`. Both map zero to
+`set_value()` and preserve token cancellation through `set_stopped()`.
+Keep the original scheduler for I/O factories. See the
+[adapter guide](../../usage/index.md#scheduler-adapters) and
+[run instructions](../../examples.md#scheduler_adapter).
 
 #### Completion Arbitration Design
 
@@ -313,12 +343,14 @@ operation; the abort machinery itself is untouched.
   `execute()` arbitration delivers `set_stopped()` — at that point the
   token necessarily wins. Write-all does this inline
   (`detail/posix/io_context/transfer_all.h`).
-- **Schedule observes once, in order.** The schedule sender's completion
-  arbitrates token → `context_->is_stopped()` → `set_value({})` at its
-  single observation point (`detail/posix/io_context/class.h:176`), so
-  "queued CPU work drained at stop delivers
-  `set_value(operation_canceled)`" and "the token wins the race" hold
-  together at one point.
+- **Schedule observes once, in order.** Inline dispatch, rejected publication
+  and queued delivery all call the same
+  [`complete()`](../../../include/bnio/detail/posix/io_context/class.h).
+  It checks the receiver token first, then `context_->is_stopped()`, and
+  sends a zero status if neither is set. A Phase 1 `request_stop()` alone
+  can still leave external submissions queued. The stop drain completes
+  them with `operation_canceled` unless it observes token cancellation.
+  Once publication is closed, rejected submissions complete inline.
 - **Timers stage the channel; `execute()` maps it.** The timer-wait
   `start()` token pre-check stages `timer_completion_kind::stopped`
   (`detail/posix/io_context/timer_wait.h:24`); `abort_pending_timer_waits()`
