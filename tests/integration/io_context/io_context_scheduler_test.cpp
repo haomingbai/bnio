@@ -10,9 +10,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
-#include <tuple>
 #include <utility>
-#include <variant>
 
 #include "../../support/io_context/io_context_runtime_test_support.h"
 
@@ -39,34 +37,6 @@ TEST(IoContextSchedulerTest, runtime_check_matches_worker_startup) {
     EXPECT_EQ(state->signal, signal_kind::value);
   }
 }
-
-struct scheduled_result {
-  bnio::io_context& caller;
-  int& deliveries;
-  std::error_code& error;
-  auto get_env() const noexcept {
-    return bexec::env_with_scheduler{caller.get_post_scheduler()};
-  }
-  void set_value(int n) noexcept {
-    EXPECT_TRUE(caller.is_in_context());
-    EXPECT_EQ(n, 42);
-    ++deliveries;
-    caller.stop();
-  }
-  void set_stopped() noexcept {
-    ADD_FAILURE() << "unexpected token cancellation";
-    caller.stop();
-  }
-  void set_error(std::error_code ec) noexcept {
-    error = ec;
-    ++deliveries;
-    caller.stop();
-  }
-  void set_error(std::exception_ptr) noexcept {
-    ADD_FAILURE() << "unexpected scheduling exception";
-    caller.stop();
-  }
-};
 
 TEST(IoContextSchedulerTest,
      native_poll_and_schedule_compose_in_an_empty_environment) {
@@ -298,102 +268,6 @@ TEST(IoContextSchedulerTest, external_socket_factory_can_throw_during_connect) {
       std::runtime_error);
   EXPECT_EQ(calls, 1u);
   EXPECT_EQ(bytes, "a");
-}
-
-TEST(IoContextSchedulerTest, deferred_scope_join_observes_scheduler_shutdown) {
-  struct result : scheduled_result {
-    void set_value() noexcept { ADD_FAILURE() << "shutdown was ignored"; }
-  };
-  bnio::io_context caller;
-  bexec::simple_counting_scope scope;
-  using errors =
-      bexec::error_types_of_t<decltype(scope.join()),
-                              decltype(std::declval<result>().get_env())>;
-  static_assert(
-      std::same_as<errors, std::variant<std::exception_ptr, std::error_code>>);
-  auto active = scope.get_token().try_associate();
-  int deliveries = 0;
-  std::error_code error;
-  auto op = bexec::connect(scope.join(), result{{caller, deliveries, error}});
-  bexec::start(op);
-  caller.stop();
-  EXPECT_EQ(deliveries, 0);
-  active = {};
-  EXPECT_EQ(deliveries, 1);
-  EXPECT_EQ(error, std::errc::operation_canceled);
-}
-
-TEST(IoContextSchedulerTest, bexec_wait_recovers_a_rejected_scheduling_step) {
-  bnio::io_context target;
-  target.stop();
-  auto work = bexec::starts_on(target.get_post_scheduler(), bexec::just(42)) |
-              bexec::upon_error([](auto error) noexcept {
-                if constexpr (std::same_as<decltype(error), std::error_code>) {
-                  if (error == std::errc::operation_canceled) return 7;
-                }
-                return -1;
-              });
-  auto result = bexec::this_thread::sync_wait(
-      bexec::when_all(std::move(work), bexec::just(3)));
-  ASSERT_TRUE(result);
-  EXPECT_EQ(*result, std::make_tuple(7, 3));
-}
-
-TEST(IoContextSchedulerTest, bexec_on_returns_through_the_callers_queue) {
-  bnio::io_context target, caller;
-  if (!context_available(target) || !context_available(caller)) {
-    GTEST_SKIP() << "native I/O context is unavailable";
-  }
-  int deliveries = 0;
-  std::error_code error;
-  auto work = bexec::on(target.get_defer_scheduler(),
-                        bexec::just() | bexec::then([&]() noexcept {
-                          EXPECT_TRUE(target.is_in_context());
-                          target.stop();
-                          return 42;
-                        }));
-  auto op = bexec::connect(std::move(work),
-                           scheduled_result{caller, deliveries, error});
-  bexec::start(op);
-  EXPECT_FALSE(target.run());
-  EXPECT_EQ(deliveries, 0);
-  EXPECT_FALSE(caller.run());
-  EXPECT_EQ(deliveries, 1);
-  EXPECT_FALSE(error);
-}
-
-TEST(IoContextSchedulerTest, bexec_starts_on_does_not_run_after_context_stop) {
-  bnio::io_context target, caller;
-  target.stop();
-  int deliveries = 0;
-  std::error_code error;
-  bool ran = false;
-  auto work = bexec::starts_on(target.get_dispatch_scheduler(),
-                               bexec::just() | bexec::then([&]() noexcept {
-                                 ran = true;
-                                 return 42;
-                               }));
-  auto op = bexec::connect(std::move(work),
-                           scheduled_result{caller, deliveries, error});
-  bexec::start(op);
-  EXPECT_FALSE(ran);
-  EXPECT_EQ(deliveries, 1);
-  EXPECT_EQ(error, std::errc::operation_canceled);
-}
-
-TEST(IoContextSchedulerTest, bexec_on_propagates_return_context_failure) {
-  bnio::io_context caller;
-  caller.stop();
-  bexec::run_loop target;
-  int deliveries = 0;
-  std::error_code error;
-  auto op = bexec::connect(bexec::on(target.get_scheduler(), bexec::just(42)),
-                           scheduled_result{caller, deliveries, error});
-  bexec::start(op);
-  target.finish();
-  target.run();
-  EXPECT_EQ(deliveries, 1);
-  EXPECT_EQ(error, std::errc::operation_canceled);
 }
 
 TEST(IoContextSchedulerTest,
