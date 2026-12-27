@@ -33,57 +33,36 @@ if(BNIO_PLATFORM_BSD)
   bnio_add_basic_async_io_test(bsd_socket_address bsd_socket_address_test.cpp)
 endif()
 
-function(bnio_add_basic_async_io_header_test name definition)
-  add_executable(bnio_basic_async_io_header_${name}_test
-                 header_self_contained_test.cpp)
-  target_compile_definitions(bnio_basic_async_io_header_${name}_test
-                             PRIVATE ${definition})
-  target_link_libraries(bnio_basic_async_io_header_${name}_test PRIVATE
-                        bnio::bnio)
-  bnio_add_gtest(bnio_basic_async_io_header_${name}_test
-                 bnio.basic.async_io.header.${name})
+if(BNIO_PLATFORM_LINUX OR BNIO_PLATFORM_BSD)
+  bnio_add_basic_async_io_test(request_operation request_operation_test.cpp)
+endif()
+
+bnio_add_header_test(async_io async_io async_io.h)
+foreach(name IN ITEMS address buffer_view config descriptor_view dns
+                      random_access_file socket_view stop_transition
+                      tcp_endpoint time)
+  bnio_add_header_test(async_io ${name} async_io/${name}.h)
+endforeach()
+bnio_add_header_directory(async_io async_io/detail "")
+foreach(directory IN ITEMS dns ip local)
+  bnio_add_header_directory(async_io async_io/${directory} ${directory}_)
+endforeach()
+
+function(bnio_add_backend_headers platform backend)
+  set(root async_io/${platform})
+  foreach(name IN ITEMS ${backend}_context ${backend}_context_base
+                        ${backend}_operations socket_address)
+    bnio_add_header_test(async_io ${platform}_${name} ${root}/${name}.h)
+  endforeach()
+  foreach(directory IN ITEMS detail ${backend}_context_base ${backend}_operations)
+    bnio_add_header_directory(async_io ${root}/${directory} ${platform}_)
+  endforeach()
 endfunction()
 
-bnio_add_basic_async_io_header_test(async_io BNIO_HEADER_TEST_ASYNC_IO)
-bnio_add_basic_async_io_header_test(address BNIO_HEADER_TEST_ADDRESS)
-bnio_add_basic_async_io_header_test(buffer_view BNIO_HEADER_TEST_BUFFER_VIEW)
-bnio_add_basic_async_io_header_test(descriptor_view
-                                    BNIO_HEADER_TEST_DESCRIPTOR_VIEW)
-bnio_add_basic_async_io_header_test(dns BNIO_HEADER_TEST_DNS)
-bnio_add_basic_async_io_header_test(task_queue BNIO_HEADER_TEST_TASK_QUEUE)
-bnio_add_basic_async_io_header_test(ip_address BNIO_HEADER_TEST_IP_ADDRESS)
-bnio_add_basic_async_io_header_test(ip_endpoint BNIO_HEADER_TEST_IP_ENDPOINT)
-bnio_add_basic_async_io_header_test(ip_native_family BNIO_HEADER_TEST_IP_NATIVE_FAMILY)
-bnio_add_basic_async_io_header_test(ip_tcp BNIO_HEADER_TEST_IP_TCP)
-bnio_add_basic_async_io_header_test(ip_udp BNIO_HEADER_TEST_IP_UDP)
-bnio_add_basic_async_io_header_test(local_endpoint
-                                    BNIO_HEADER_TEST_LOCAL_ENDPOINT)
-bnio_add_basic_async_io_header_test(local_protocol
-                                    BNIO_HEADER_TEST_LOCAL_PROTOCOL)
-bnio_add_basic_async_io_header_test(local_socket_view
-                                    BNIO_HEADER_TEST_LOCAL_SOCKET_VIEW)
 if(BNIO_PLATFORM_LINUX)
-  bnio_add_basic_async_io_header_test(linux_context
-                                      BNIO_HEADER_TEST_LINUX_CONTEXT)
-  bnio_add_basic_async_io_header_test(linux_file_request
-                                      BNIO_HEADER_TEST_LINUX_FILE_REQUEST)
-  bnio_add_basic_async_io_header_test(linux_operation_base
-                                      BNIO_HEADER_TEST_LINUX_OPERATION_BASE)
-  bnio_add_basic_async_io_header_test(linux_io_uring_context
-                                      BNIO_HEADER_TEST_LINUX_IO_URING_CONTEXT)
-  bnio_add_basic_async_io_header_test(linux_socket_address
-                                      BNIO_HEADER_TEST_LINUX_SOCKET_ADDRESS)
+  bnio_add_backend_headers(linux io_uring)
 endif()
 if(BNIO_PLATFORM_BSD)
-  bnio_add_basic_async_io_header_test(bsd_operation_base
-                                      BNIO_HEADER_TEST_BSD_OPERATION_BASE)
-  bnio_add_basic_async_io_header_test(bsd_kqueue_context
-                                      BNIO_HEADER_TEST_BSD_KQUEUE_CONTEXT)
-  bnio_add_basic_async_io_header_test(bsd_kqueue_helper
-                                      BNIO_HEADER_TEST_BSD_KQUEUE_HELPER)
-  bnio_add_basic_async_io_header_test(bsd_socket_address
-                                      BNIO_HEADER_TEST_BSD_SOCKET_ADDRESS)
+  bnio_add_backend_headers(bsd kqueue)
+  bnio_add_header_test(async_io bsd_kqueue_helper async_io/bsd/kqueue_helper.h)
 endif()
-bnio_add_basic_async_io_header_test(socket_view BNIO_HEADER_TEST_SOCKET_VIEW)
-bnio_add_basic_async_io_header_test(tcp_endpoint BNIO_HEADER_TEST_TCP_ENDPOINT)
-bnio_add_basic_async_io_header_test(time BNIO_HEADER_TEST_TIME)

@@ -14,6 +14,7 @@
 #include <bnio/async_io/local/socket_view.h>
 #include <bnio/async_io/random_access_file.h>
 #include <bnio/async_io/socket_view.h>
+#include <bnio/buffer/basic.h>
 #include <bnio/ip.h>
 
 /** @cond BNIO_DETAIL */

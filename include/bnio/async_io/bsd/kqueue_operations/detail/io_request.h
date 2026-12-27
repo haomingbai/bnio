@@ -1,6 +1,6 @@
 /**
  * @file io_request.h
- * @brief Internal kqueue I/O request types.
+ * @brief Internal sender and receiver adapter for kqueue requests.
  */
 
 #pragma once
@@ -8,91 +8,19 @@
 #define BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_DETAIL_IO_REQUEST_H_
 
 #include <bnio/async_io/bsd/kqueue_context_base.h>
+#include <bnio/async_io/bsd/kqueue_operations/request_operation.h>
 #include <bnio/common/error_code.h>
 #include <bnio/common/stop_requested.h>
 
 #include <bexec/completion_signatures.hpp>
 #include <bexec/receiver.hpp>
-#include <cerrno>
+#include <concepts>
 #include <system_error>
 #include <type_traits>
 #include <utility>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::async_io::bsd_native::detail {
-
-/** Returns whether the result is a transient would-block (-EAGAIN or
- *  -EWOULDBLOCK) requiring another readiness round. */
-[[nodiscard]] inline bool should_wait(int result) noexcept {
-  return result == -EAGAIN || result == -EWOULDBLOCK;
-}
-
-/** Returns whether the operation must wait after @p result, preferring the
- *  request's own should_wait() when it provides one. */
-template <class Request>
-[[nodiscard]] bool should_wait(Request& request, int result) noexcept {
-  if constexpr (requires { request.should_wait(result); }) {
-    return request.should_wait(result);
-  } else {
-    return should_wait(result);
-  }
-}
-
-/** Concept that detects whether a request can perform an immediate nonblocking
- *  I/O call before registering with kqueue for readiness. */
-template <class Request>
-concept has_start_io = requires(Request& req) {
-  { req.start_io() } -> std::convertible_to<int>;
-};
-
-/** Concept that detects whether a request can skip its first native I/O call
- *  and park on readiness instead. */
-template <class Request>
-concept has_start_deferred = requires(Request& req) {
-  { req.start_deferred() } -> std::convertible_to<int>;
-};
-
-/** Adapts a request to kevent registration and the post-readiness syscall.
- *  A poll has no data syscall. Positioned files and connect must still start
- *  on the submitting thread when the optional eager probe is disabled. */
-template <class Request>
-class kqueue_request_operation : public kqueue_io_operation_base {
- public:
-  void prepare(kqueue_helper& helper) noexcept override {
-    request_.prepare(helper);
-  }
-
-  [[nodiscard]] bool owns_io_step() const noexcept override {
-    return has_start_io<Request>;
-  }
-
-  [[nodiscard]] int perform_io() noexcept override {
-    if constexpr (has_start_io<Request>) return request_.perform_io();
-    return 0;
-  }
-
- protected:
-  /** Constructs the request in the operation. */
-  template <class R>
-  explicit kqueue_request_operation(R&& request) noexcept(
-      std::is_nothrow_constructible_v<Request, R>)
-      : request_(std::forward<R>(request)) {}
-
-  /** Runs mandatory setup even when optional probing is disabled. */
-  [[nodiscard]] bool try_complete(bool eager) noexcept {
-    if constexpr (has_start_io<Request>) {
-      if constexpr (has_start_deferred<Request>) {
-        result = eager ? request_.start_io() : request_.start_deferred();
-      } else {
-        result = request_.start_io();
-      }
-      return !detail::should_wait(request_, result);
-    }
-    return false;
-  }
-
-  /** Retains the native request across readiness notifications. */
-  Request request_;
-};
 
 /** Operation for a request whose native call is attempted before readiness.
  *
@@ -202,5 +130,6 @@ class kqueue_ready_io_sender {
 };
 
 }  // namespace bnio::async_io::bsd_native::detail
+/** @endcond */
 
 #endif  // BNIO_ASYNC_IO_BSD_KQUEUE_OPERATIONS_DETAIL_IO_REQUEST_H_

@@ -10,6 +10,7 @@
 #include <bnio/async_io/bsd/kqueue_operations/core.h>
 #include <bnio/async_io/bsd/kqueue_operations/file.h>
 #include <bnio/async_io/bsd/kqueue_operations/poll.h>
+#include <bnio/async_io/bsd/kqueue_operations/request_operation.h>
 #include <bnio/async_io/bsd/kqueue_operations/resolve.h>
 #include <bnio/async_io/bsd/kqueue_operations/socket.h>
 

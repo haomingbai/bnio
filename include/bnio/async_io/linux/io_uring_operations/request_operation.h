@@ -1,16 +1,17 @@
 /**
- * @file io_uring_request_operation.h
+ * @file request_operation.h
  * @brief SQE preparation and optional nonblocking completion of one request.
  */
 
 #pragma once
-#ifndef BNIO_ASYNC_IO_LINUX_DETAIL_IO_URING_REQUEST_OPERATION_H_
-#define BNIO_ASYNC_IO_LINUX_DETAIL_IO_URING_REQUEST_OPERATION_H_
+#ifndef BNIO_ASYNC_IO_LINUX_IO_URING_OPERATIONS_REQUEST_OPERATION_H_
+#define BNIO_ASYNC_IO_LINUX_IO_URING_OPERATIONS_REQUEST_OPERATION_H_
 
 #include <bnio/async_io/linux/io_uring_context_base/operation_base.h>
 #include <bnio/base/linux/submission_queue_entry.h>
 
 #include <algorithm>
+#include <bexec/completion_signatures.hpp>
 #include <bexec/receiver.hpp>
 #include <cerrno>
 #include <cstddef>
@@ -18,7 +19,10 @@
 #include <type_traits>
 #include <utility>
 
-namespace bnio::async_io::linux_native::detail {
+namespace bnio::async_io::linux_native {
+
+/** @cond BNIO_DETAIL */
+namespace detail {
 
 /** Translates a signed native result to a byte count for sockets and files. */
 struct byte_result {
@@ -35,14 +39,26 @@ struct byte_result {
   }
 };
 
-/** Adapts one optionally eager request to the io_uring worker interface. */
+}  // namespace detail
+/** @endcond */
+
+/**
+ * Adapts one request to the io_uring worker interface.
+ *
+ * @tparam Request Supplies prepare(sqe) and optionally start_io(bool).
+ * The derived operation handles admission and terminal delivery. Its request
+ * stays at a stable address from SQE preparation through completion, including
+ * any retries. Keep borrowed descriptors and buffers alive for that interval.
+ */
 template <class Request>
 class io_uring_request_operation : public io_uring_io_operation_base {
  public:
+  /** Prepares one SQE in place, rebinding request-owned storage on retry. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept override {
     request_.prepare(sqe);
   }
 
+  /** Resubmits a transient would-block CQE through the worker I/O queue. */
   [[nodiscard]] bool rearm_on_eagain() const noexcept override { return true; }
 
  protected:
@@ -52,7 +68,11 @@ class io_uring_request_operation : public io_uring_io_operation_base {
       std::is_nothrow_constructible_v<Request, R>)
       : request_(std::forward<R>(request)) {}
 
-  /** Returns true when the initial step produced a terminal result. */
+  /**
+   * Runs required validation and, when @p eager is true, an optional probe.
+   * Returns true for a terminal signed result. A missing probe or a
+   * would-block result requests submission to the ring.
+   */
   [[nodiscard]] bool try_complete(bool eager) noexcept {
     if constexpr (requires { request_.start_io(eager); }) {
       result = request_.start_io(eager);
@@ -65,6 +85,6 @@ class io_uring_request_operation : public io_uring_io_operation_base {
   Request request_;
 };
 
-}  // namespace bnio::async_io::linux_native::detail
+}  // namespace bnio::async_io::linux_native
 
-#endif  // BNIO_ASYNC_IO_LINUX_DETAIL_IO_URING_REQUEST_OPERATION_H_
+#endif  // BNIO_ASYNC_IO_LINUX_IO_URING_OPERATIONS_REQUEST_OPERATION_H_

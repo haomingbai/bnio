@@ -4,12 +4,12 @@
  */
 
 #pragma once
-#ifndef BNIO_ASYNC_IO_LINUX_DETAIL_SOCKET_REQUEST_H_
-#define BNIO_ASYNC_IO_LINUX_DETAIL_SOCKET_REQUEST_H_
+#ifndef BNIO_ASYNC_IO_LINUX_IO_URING_OPERATIONS_SOCKET_REQUEST_H_
+#define BNIO_ASYNC_IO_LINUX_IO_URING_OPERATIONS_SOCKET_REQUEST_H_
 
 #include <bnio/async_io/buffer_view.h>
-#include <bnio/async_io/linux/detail/io_uring_request_operation.h>
 #include <bnio/async_io/linux/io_uring_operations/helpers.h>
+#include <bnio/async_io/linux/io_uring_operations/request_operation.h>
 #include <bnio/async_io/linux/socket_address.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -20,7 +20,10 @@
 #include <system_error>
 #include <utility>
 
-namespace bnio::async_io::linux_native::detail {
+namespace bnio::async_io::linux_native {
+
+/** @cond BNIO_DETAIL */
+namespace detail {
 
 /** Normalizes a socket probe result. Interrupted calls fall back to the ring.
  */
@@ -30,25 +33,29 @@ inline int immediate_socket_result(ssize_t result) noexcept {
   return error == EINTR ? -EAGAIN : -error;
 }
 
+}  // namespace detail
+/** @endcond */
+
 /** One receive on a connected datagram or stream socket. */
-class receive_request : public byte_result {
+class io_uring_receive_request : public detail::byte_result {
  public:
   /** Borrows the descriptor and writable buffer. */
-  receive_request(int descriptor, buffer_view buffer, int flags) noexcept
+  io_uring_receive_request(int descriptor, buffer_view buffer,
+                           int flags) noexcept
       : descriptor_(descriptor), buffer_(buffer), flags_(flags) {}
 
   /** Prepares a recv SQE with the caller’s flags. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
-    sqe.prep_recv(descriptor_, buffer_.data, bounded_io_size(buffer_.size),
-                  flags_);
+    sqe.prep_recv(descriptor_, buffer_.data,
+                  detail::bounded_io_size(buffer_.size), flags_);
   }
 
   /** Tries recv with MSG_DONTWAIT when eager. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!eager) return -EAGAIN;
-    return immediate_socket_result(::recv(descriptor_, buffer_.data,
-                                          bounded_io_size(buffer_.size),
-                                          flags_ | MSG_DONTWAIT));
+    return detail::immediate_socket_result(
+        ::recv(descriptor_, buffer_.data, detail::bounded_io_size(buffer_.size),
+               flags_ | MSG_DONTWAIT));
   }
 
  private:
@@ -58,14 +65,14 @@ class receive_request : public byte_result {
 };
 
 /** One send on a connected datagram or stream socket. */
-class send_request : public byte_result {
+class io_uring_send_request : public detail::byte_result {
  public:
   /** Borrows the descriptor and payload, bounding the SQE length. */
-  send_request(int descriptor, const void* data, std::size_t size,
-               int flags) noexcept
+  io_uring_send_request(int descriptor, const void* data, std::size_t size,
+                        int flags) noexcept
       : descriptor_(descriptor),
         data_(data),
-        size_(bounded_io_size(size)),
+        size_(detail::bounded_io_size(size)),
         flags_(flags) {}
 
   /** Prepares a send SQE with the caller’s flags. */
@@ -76,7 +83,7 @@ class send_request : public byte_result {
   /** Tries send with MSG_DONTWAIT when eager. */
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!eager) return -EAGAIN;
-    return immediate_socket_result(
+    return detail::immediate_socket_result(
         ::send(descriptor_, data_, size_, flags_ | MSG_DONTWAIT));
   }
 
@@ -87,13 +94,17 @@ class send_request : public byte_result {
   int flags_;
 };
 
-/** Datagram receive with operation-owned address and message storage. */
+/**
+ * Datagram receive with operation-owned address and message storage.
+ * @tparam Endpoint An ip::endpoint or local::endpoint, borrowed through
+ * completion. A successful receive updates it with the decoded peer.
+ */
 template <class Endpoint>
-class receive_from_request : public byte_result {
+class io_uring_receive_from_request : public detail::byte_result {
  public:
   /** Borrows a buffer and destination for the decoded peer address. */
-  receive_from_request(int descriptor, buffer_view buffer, Endpoint& endpoint,
-                       int flags) noexcept
+  io_uring_receive_from_request(int descriptor, buffer_view buffer,
+                                Endpoint& endpoint, int flags) noexcept
       : descriptor_(descriptor),
         buffer_(buffer),
         endpoint_(&endpoint),
@@ -102,7 +113,7 @@ class receive_from_request : public byte_result {
   /** Binds the recvmsg vectors after the request reaches its final address. */
   void prepare(bnio::base::submission_queue_entry& sqe) noexcept {
     remote_address_ = {};
-    buffer_entry_ = {buffer_.data, bounded_io_size(buffer_.size)};
+    buffer_entry_ = {buffer_.data, detail::bounded_io_size(buffer_.size)};
     message_ = {};
     message_.msg_name = &remote_address_;
     message_.msg_namelen = sizeof(remote_address_);
@@ -115,8 +126,8 @@ class receive_from_request : public byte_result {
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!eager) return -EAGAIN;
     message_.msg_namelen = sizeof(remote_address_);
-    return immediate_socket_result(::recvfrom(
-        descriptor_, buffer_.data, bounded_io_size(buffer_.size),
+    return detail::immediate_socket_result(::recvfrom(
+        descriptor_, buffer_.data, detail::bounded_io_size(buffer_.size),
         flags_ | MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&remote_address_),
         &message_.msg_namelen));
   }
@@ -136,7 +147,8 @@ class receive_from_request : public byte_result {
         *endpoint_ = *endpoint;
       }
     }
-    byte_result::set_value(std::forward<Receiver>(receiver), ec, result, flags);
+    detail::byte_result::set_value(std::forward<Receiver>(receiver), ec, result,
+                                   flags);
   }
 
  private:
@@ -158,15 +170,15 @@ class receive_from_request : public byte_result {
 };
 
 /** Datagram send with an owned copy of the native destination. */
-class send_to_request : public byte_result {
+class io_uring_send_to_request : public detail::byte_result {
  public:
   /** Copies the endpoint and borrows the payload. */
   template <class Endpoint>
-  send_to_request(int descriptor, const void* data, std::size_t size,
-                  const Endpoint& endpoint, int flags) noexcept
+  io_uring_send_to_request(int descriptor, const void* data, std::size_t size,
+                           const Endpoint& endpoint, int flags) noexcept
       : descriptor_(descriptor),
         data_(data),
-        size_(bounded_io_size(size)),
+        size_(detail::bounded_io_size(size)),
         flags_(flags),
         remote_address_(endpoint) {}
 
@@ -185,7 +197,7 @@ class send_to_request : public byte_result {
   [[nodiscard]] int start_io(bool eager) noexcept {
     if (!remote_address_.valid()) return -EINVAL;
     if (!eager) return -EAGAIN;
-    return immediate_socket_result(
+    return detail::immediate_socket_result(
         ::sendto(descriptor_, data_, size_, flags_ | MSG_DONTWAIT,
                  remote_address_.data(), remote_address_.size()));
   }
@@ -201,7 +213,7 @@ class send_to_request : public byte_result {
 };
 
 /** Submission-only accept on a listening descriptor. */
-class accept_request {
+class io_uring_accept_request {
  public:
   /** Reports the accepted descriptor or a stopped completion. */
   using completion_signatures =
@@ -209,7 +221,7 @@ class accept_request {
                                    bexec::set_stopped_t()>;
 
   /** Stores the listener and native accept flags. */
-  accept_request(int descriptor, int flags) noexcept
+  io_uring_accept_request(int descriptor, int flags) noexcept
       : descriptor_(descriptor), flags_(flags) {}
 
   /** Prepares accept without requesting a peer address. */
@@ -231,7 +243,7 @@ class accept_request {
 };
 
 /** Submission-only connect with an owned destination address. */
-class connect_request {
+class io_uring_connect_request {
  public:
   /** Reports connection status or a stopped completion. */
   using completion_signatures =
@@ -239,11 +251,13 @@ class connect_request {
                                    bexec::set_stopped_t()>;
 
   /** Encodes an IP destination. */
-  connect_request(int descriptor, const ip::endpoint& endpoint) noexcept
+  io_uring_connect_request(int descriptor,
+                           const ip::endpoint& endpoint) noexcept
       : descriptor_(descriptor), address_(endpoint) {}
 
   /** Encodes a local socket destination. */
-  connect_request(int descriptor, const local::endpoint& endpoint) noexcept
+  io_uring_connect_request(int descriptor,
+                           const local::endpoint& endpoint) noexcept
       : descriptor_(descriptor), address_(endpoint) {}
 
   /** Validates the destination before handing the connect to the ring. */
@@ -268,5 +282,5 @@ class connect_request {
   socket_address address_;
 };
 
-}  // namespace bnio::async_io::linux_native::detail
-#endif  // BNIO_ASYNC_IO_LINUX_DETAIL_SOCKET_REQUEST_H_
+}  // namespace bnio::async_io::linux_native
+#endif  // BNIO_ASYNC_IO_LINUX_IO_URING_OPERATIONS_SOCKET_REQUEST_H_

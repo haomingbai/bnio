@@ -1,4 +1,4 @@
-#include <bnio/async_io/linux/detail/file_request.h>
+#include <bnio/async_io/linux/io_uring_operations/file_request.h>
 #include <gtest/gtest.h>
 #include <poll.h>
 #include <sys/mman.h>
@@ -66,7 +66,7 @@ TEST(IoUringRunLoopTest, nowait_hint_belongs_to_the_current_worker) {
 #if defined(MFD_CLOEXEC)
 TEST(IoUringRunLoopTest, unsupported_nowait_probes_back_off_then_retry) {
   using bnio::async_io::random_access_file;
-  using bnio::async_io::linux_native::detail::read_request;
+  using bnio::async_io::linux_native::io_uring_read_request;
   io_uring_task_queue_state tasks;
   io_uring_context worker;
   if (!queue_init_shared_or_skip(worker, tasks, {})) {
@@ -76,7 +76,7 @@ TEST(IoUringRunLoopTest, unsupported_nowait_probes_back_off_then_retry) {
   const int fd = ::memfd_create("bnio-nowait", MFD_CLOEXEC);
   if (fd < 0) GTEST_SKIP() << "memfd is unavailable";
   char byte = 0;
-  read_request request(random_access_file(fd), {&byte, 1}, 0);
+  io_uring_read_request request(random_access_file(fd), {&byte, 1}, 0);
   // A failed syscall sets errno. An omitted probe leaves it alone.
   errno = 0;
   if (request.start_io(true) != -EAGAIN || errno != EOPNOTSUPP) {
@@ -86,7 +86,7 @@ TEST(IoUringRunLoopTest, unsupported_nowait_probes_back_off_then_retry) {
 
   struct probe {
     io_uring_context& worker;
-    read_request& request;
+    io_uring_read_request& request;
     int fd;
     int& attempts;
     void set_value(std::error_code ec) noexcept {
@@ -98,9 +98,10 @@ TEST(IoUringRunLoopTest, unsupported_nowait_probes_back_off_then_retry) {
         EXPECT_EQ(result, -EAGAIN);
       }
       char data = 0;
-      read_request invalid(random_access_file(fd), {&data, 1}, UINT64_MAX);
+      io_uring_read_request invalid(random_access_file(fd), {&data, 1},
+                                    UINT64_MAX);
       EXPECT_EQ(invalid.start_io(true), -EOVERFLOW);
-      read_request other(random_access_file(-1), {&data, 1}, 0);
+      io_uring_read_request other(random_access_file(-1), {&data, 1}, 0);
       EXPECT_EQ(other.start_io(true), -EBADF);
       (void)worker.stop();
     }

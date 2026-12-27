@@ -13,13 +13,13 @@
 
 #if defined(BNIO_HAS_IO_CONTEXT_POSIX)
 #if defined(BNIO_HAS_IO_CONTEXT_LINUX)
-#include <bnio/async_io/linux/detail/io_uring_request_operation.h>
 #include <bnio/async_io/linux/io_uring_context_base.h>
 #include <bnio/async_io/linux/io_uring_operations/poll.h>
+#include <bnio/async_io/linux/io_uring_operations/request_operation.h>
 #elif defined(BNIO_HAS_IO_CONTEXT_BSD)
 #include <bnio/async_io/bsd/kqueue_context_base.h>
-#include <bnio/async_io/bsd/kqueue_operations/detail/io_request.h>
 #include <bnio/async_io/bsd/kqueue_operations/poll.h>
+#include <bnio/async_io/bsd/kqueue_operations/request_operation.h>
 #else
 #error \
     "bnio::detail::native_context: POSIX platform requires Linux or BSD backend."
@@ -35,7 +35,7 @@ namespace bnio::detail {
 
 template <class Request>
 using native_request_operation =
-    async_io::linux_native::detail::io_uring_request_operation<Request>;
+    async_io::linux_native::io_uring_request_operation<Request>;
 using native_poll_request = async_io::linux_native::io_uring_poll_request;
 using native_context = async_io::linux_native::io_uring_context;
 using native_context_options = async_io::linux_native::io_uring_context_options;
@@ -55,7 +55,7 @@ using native_task_queue_state =
 
 template <class Request>
 using native_request_operation =
-    async_io::bsd_native::detail::kqueue_request_operation<Request>;
+    async_io::bsd_native::kqueue_request_operation<Request>;
 using native_poll_request = async_io::bsd_native::kqueue_poll_request;
 using native_context = async_io::bsd_native::kqueue_context;
 using native_context_options = async_io::bsd_native::kqueue_context_options;
