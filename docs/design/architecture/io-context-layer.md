@@ -21,7 +21,7 @@ cohesive `detail` state objects rather than defining all internal data inline:
 | State / Detail Type | Header | Responsibility |
 |---------------------|--------|----------------|
 | `detail::native_context` and related aliases | `detail/posix/io_context/native_context.h` | Select the native context, options, operation bases, and shared task state. |
-| platform task queue state | `async_io/{linux,bsd}/.../operation_base.h` | Shared CPU/I/O queues, passive-timer callback, awake/running worker counts, suspend worker-state list, submit lock, and the two-phase stop state (`stop_requested`, tri-state `life_state`, Phase-2 completion hook). |
+| platform task queue state | `async_io/linux/io_uring_context_base/operation_base.h`, `async_io/bsd/kqueue_context_base/operation_base.h` | Shared CPU/I/O queues, passive-timer callback, awake/running worker counts, suspend worker-state list, submit lock, and the two-phase stop state (`stop_requested`, tri-state `life_state`, Phase-2 completion hook). |
 | `detail::timer_state_data` | `detail/posix/io_context/timer_types.h` | Intrusive timer heap/list and the non-blocking passive-timer callback state. |
 
 The aggregate `detail/posix/io_context/native_io.h` is included after the complete
@@ -235,6 +235,16 @@ including partial transfers. See the [completion rules](#completion-arbitration-
 | `socket.async_receive_from(scheduler, buffer, endpoint, flags)` | `udp::socket` | one datagram byte count |
 | `socket.async_send(scheduler, buffer, flags)` | connected `udp::socket` | one datagram byte count |
 | `socket.async_receive(scheduler, buffer, flags)` | connected `udp::socket` | one datagram byte count |
+| `socket.async_read(scheduler, buffer, flags)` | `local::stream_socket` | `size_t` total bytes read until buffer full or EOF |
+| `socket.async_read_some(scheduler, buffer, flags)` | `local::stream_socket` | `size_t` bytes read by one operation |
+| `socket.async_write(scheduler, buffer, flags)` | `local::stream_socket` | `size_t` total bytes written |
+| `socket.async_write_some(scheduler, buffer, flags)` | `local::stream_socket` | `size_t` bytes written by one operation |
+| `acceptor.async_accept(scheduler, flags)` | `local::stream_acceptor` | `local::stream_socket` new connection |
+| `socket.async_connect(scheduler, endpoint)` | `local::stream_socket` | `()` |
+| `socket.async_send_to(scheduler, buffer, endpoint, flags)` | `local::datagram_socket` | one datagram byte count |
+| `socket.async_receive_from(scheduler, buffer, endpoint, flags)` | `local::datagram_socket` | one datagram byte count |
+| `socket.async_send(scheduler, buffer, flags)` | connected `local::datagram_socket` | one datagram byte count |
+| `socket.async_receive(scheduler, buffer, flags)` | connected `local::datagram_socket` | one datagram byte count |
 | `stream.async_handshake(scheduler, type)` | `ssl::stream` | `()` |
 | `stream.async_handshake(scheduler, type, factory)` | `ssl::stream` | `()` after any callback-driven retries |
 | `stream.async_read(scheduler, buffer, flags)` | `ssl::stream` | `size_t` plaintext bytes read by one operation |
@@ -261,6 +271,11 @@ A schedule sender delivers just the leading `std::error_code`. In the table,
 | `scheduler.async_receive(view, buffer, flags)` | `datagram_socket_view` | one datagram byte count |
 | `scheduler.async_send_to(view, buffer, endpoint, flags)` | `datagram_socket_view` | one datagram byte count |
 | `scheduler.async_receive_from(view, buffer, endpoint, flags)` | `datagram_socket_view` | one datagram byte count |
+| `scheduler.async_read(view, buffer, flags)` / `async_read_some(...)` | `local::stream_socket_view` | `size_t` total / one-attempt bytes read |
+| `scheduler.async_write(view, buffer, flags)` / `async_write_some(...)` | `local::stream_socket_view` | `size_t` total / one-attempt bytes written |
+| `scheduler.async_accept(view, flags)` / `async_connect(view, endpoint)` | `local::stream_socket_view` | native fd / `()` |
+| `scheduler.async_send(view, buffer, flags)` / `async_receive(...)` | `local::datagram_socket_view` | one datagram byte count |
+| `scheduler.async_send_to(view, buffer, endpoint, flags)` / `async_receive_from(...)` | `local::datagram_socket_view` | one datagram byte count |
 | `scheduler.async_read(descriptor, buffer)` | `descriptor_view` | `size_t` total bytes read until buffer full or EOF, advancing the kernel file position |
 | `scheduler.async_read_some(descriptor, buffer)` | `descriptor_view` | `size_t` bytes read by one streaming operation |
 | `scheduler.async_write(descriptor, buffer)` | `descriptor_view` | `size_t` total bytes written, advancing the kernel file position |
@@ -270,6 +285,7 @@ A schedule sender delivers just the leading `std::error_code`. In the table,
 | `scheduler.async_write(file, buffer, offset)` | `random_access_file` | `size_t` total bytes written at `offset` |
 | `scheduler.async_write_some(file, buffer, offset)` | `random_access_file` | `size_t` bytes written by one positioned operation |
 | `scheduler.async_poll(descriptor, mask)` | `descriptor_view` | `unsigned` ready-event mask |
+| `scheduler.async_resolve(query, result)` / `async_resolve(host, service, result)` | `dns_query` / `string_view` | `size_t` resolved endpoint count |
 
 The bnio senders in these tables report results through
 `set_value(std::error_code, ...)`. The leading `ec` carries zero, an I/O
@@ -351,9 +367,11 @@ operation; the abort machinery itself is untouched.
   can still leave external submissions queued. The stop drain completes
   them with `operation_canceled` unless it observes token cancellation.
   Once publication is closed, rejected submissions complete inline.
-- **Timers stage the channel; `execute()` maps it.** The timer-wait
-  `start()` token pre-check stages `timer_completion_kind::stopped`
-  (`detail/posix/io_context/timer_wait.h:24`); `abort_pending_timer_waits()`
+- **Timers stage the channel; `execute()` maps it.** `timer_wait_operation::start()`
+  (`detail/posix/io_context/timer_wait.h`) checks the stop token and calls
+  `io_context::start_timer_wait_locked()` (`src/posix/io_context_timer.cpp`),
+  which stages `timer_completion_kind::stopped` (or `start()` delivers
+  `set_stopped()` inline if the wait is rejected); `abort_pending_timer_waits()`
   on context stop and the timer object API stage `::canceled`. `execute()`
   maps stopped → `set_stopped()` and canceled →
   `set_value(operation_canceled)`. Timer aborts do not re-check the token:
@@ -394,6 +412,10 @@ implementation:
 | `detail/posix/io_context/options.h` | `io_context_options` and the selected native context options. |
 | `detail/posix/io_context/{timer_types,steady_timer}.h` | Timer slots, queues, state, and public `steady_timer`. |
 | `detail/posix/io_context/native_io.h` | Scheduler/context forwarding, backend request factories and the local stream write specialization of `transfer_traits`. |
+| `detail/posix/io_context/file_factories.h` | Selects the platform file request factories. |
+| `detail/posix/io_context/{stream_file_io,random_access_file_io}.h` | Context/scheduler streaming and positioned file I/O forwarding. |
+| `detail/posix/io_context/resolve.h` | CPU-queued POSIX DNS resolution sender (`resolve_sender` / `resolve_operation`). |
+| `detail/posix/io_context/schedule_policy.h` | Per-`schedule_kind` dispatch to local/shared or deferred publish primitives. |
 | `detail/posix/io_context/timer_wait.h` | Shared timer wait sender. |
 | `detail/posix/io_context/transfer_all.h` | Whole-buffer state, loop and default `transfer_traits<Handle, Writing>` error policy. |
 | `detail/posix/io_context/native_io_sender.h` | Shared admission, queue routing and terminal delivery. |
@@ -506,8 +528,8 @@ The state contains:
 | Field | Purpose |
 |-------|---------|
 | scheduler/context pointer | Creates each next child sender against the same provider. |
-| sink handle | IP or local stream socket view, `descriptor_view`, or `random_access_file`. |
-| buffer | Original non-owning `const_buffer`; caller storage must outlive the composed operation. |
+| handle | IP or local stream socket view, `descriptor_view`, or `random_access_file`. |
+| buffer | Original non-owning `mutable_buffer` (reads) or `const_buffer` (writes); caller storage must outlive the composed operation. |
 | flags or offset | Socket flags, or the `random_access_file` starting offset (streaming descriptor state tracks no offset). |
 | transferred | Number of bytes successfully written so far. |
 | done | Predicate observed by `repeat_until` after each child completion. |
@@ -696,6 +718,10 @@ auto cpo_sender = bnio::async_read(scheduler, socket, buffer);
 | `bnio::async_read_some(provider, stream, buf)` | `stream.async_read_some(provider, buf)` or lowest-layer fallback | `io_context_cpo.h` |
 | `bnio::async_write(provider, stream, buf)` | `stream.async_write(provider, buf)` or lowest-layer fallback | `io_context_cpo.h` |
 | `bnio::async_write_some(provider, stream, buf)` | `stream.async_write_some(provider, buf)` or lowest-layer fallback | `io_context_cpo.h` |
+| `bnio::async_send(provider, socket, buf[, flags])` | `socket.async_send(provider, buf[, flags])` or lowest-layer fallback | `io_context_cpo.h` |
+| `bnio::async_receive(provider, socket, buf[, flags])` | `socket.async_receive(provider, buf[, flags])` or lowest-layer fallback | `io_context_cpo.h` |
+| `bnio::async_send_to(provider, socket, buf, ep[, flags])` | `socket.async_send_to(provider, buf, ep[, flags])` or lowest-layer fallback | `io_context_cpo.h` |
+| `bnio::async_receive_from(provider, socket, buf, ep[, flags])` | `socket.async_receive_from(provider, buf, ep[, flags])` or lowest-layer fallback | `io_context_cpo.h` |
 | `bnio::async_accept` | `acceptor.async_accept(provider)` or lowest-layer fallback | `io_context_cpo.h` |
 | `bnio::async_connect` | `stream.async_connect(provider, ep)` or lowest-layer fallback | `io_context_cpo.h` |
 | `bnio::async_read(provider, descriptor, buf)` | `provider.async_read(descriptor, buf)` (streaming) | `io_context_cpo.h` |
@@ -707,6 +733,7 @@ auto cpo_sender = bnio::async_read(scheduler, socket, buffer);
 | `bnio::async_write(provider, file, buf, offset)` | `provider.async_write(file, buf, offset)` (positioned) | `io_context_cpo.h` |
 | `bnio::async_write_some(provider, file, buf, offset)` | `provider.async_write_some(file, buf, offset)` (positioned) | `io_context_cpo.h` |
 | `bnio::async_poll` | `provider.async_poll(descriptor, mask)` | `io_context_cpo.h` |
+| `bnio::async_resolve` | `provider.async_resolve(query, result_view)` | `io_context_cpo.h` |
 | `bnio::ssl::async_handshake` | `stream.async_handshake(provider, type[, factory])` | `ssl/cpo.h` or `ssl.h` |
 | `bnio::ssl::async_shutdown` | `stream.async_shutdown(provider)` | `ssl/cpo.h` or `ssl.h` |
 

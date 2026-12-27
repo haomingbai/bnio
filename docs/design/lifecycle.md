@@ -18,6 +18,7 @@ graph TB
         O4["tcp_socket → socket fd"]
         O5["tcp_acceptor → socket fd"]
         O5b["udp::socket → socket fd"]
+        O5c["local::stream_socket / stream_acceptor / datagram_socket → AF_UNIX fd"]
         O6["ssl::context → SSL_CTX*"]
         O7["ssl::stream → SSL* + BIO* + NextLayer"]
         O8["io_context → native workers + timer heap"]
@@ -847,7 +848,7 @@ lifetime is outside the contract.
 ### Performance overhead
 
 Measured on macOS (Apple Silicon, 18 logical cores, kqueue) with the
-internal schedule-throughput harness (report in `.artifacts/lock-bench/`):
+internal schedule-throughput harness:
 1M empty `schedule()` tasks per run, 5 runs per cell, 1–128 concurrent
 submitters, 1–2 workers, pre-allocated operation pools (no hot-path
 allocation). Regression vs. the lock-free baseline (negative = faster):

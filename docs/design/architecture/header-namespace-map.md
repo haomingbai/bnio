@@ -2,7 +2,9 @@
 
 ```
 bnio/bnio.h  (umbrella)
+├── bnio/io_context/config.h
 ├── bnio/io_context.h
+│   ├── bnio/io_context/config.h
 │   ├── detail/posix/io_context/class.h
 │   ├── bnio/io_context_cpo.h
 │   │   └── io_context_cpo/{instances, concepts, operation, datagram, read,
@@ -19,16 +21,17 @@ bnio/bnio.h  (umbrella)
 │   ├── detail/posix/io_context/{options,
 │   │                      timer_types, steady_timer}.h
 │   └── detail/posix/io_context/native_io.h
-│       ├── detail/posix/io_context/{timer_wait, stream_file_io,
+│       ├── detail/posix/io_context/{resolve, timer_wait, stream_file_io,
 │       │                            random_access_file_io}.h
+│       │   └── detail/posix/io_context/file_factories.h  (via stream/random_access_file_io.h)
+│       │       └── detail/{linux,bsd}/io_context_native_io/file_factories.h
 │       ├── detail/posix/io_context/transfer_all.h
 │       ├── async_io/local/socket_view.h
 │       ├── detail/posix/io_context/{native_io_sender, schedule_policy}.h
-│       ├── detail/linux/io_context_native_io/{factories, file_factories}.h
-│       │   └── async_io/linux/io_uring_operations/{socket_request,
-│       │                                           file_request}.h
-│       └── detail/bsd/io_context_native_io/{factories, file_factories}.h
-│           └── async_io/bsd/kqueue_operations/{socket, file}.h
+│       ├── detail/linux/io_context_native_io/factories.h
+│       │   └── async_io/linux/io_uring_operations/socket_request.h
+│       └── detail/bsd/io_context_native_io/factories.h
+│           └── async_io/bsd/kqueue_operations/socket.h
 ├── bnio/ip.h
 ├── bnio/buffer.h
 │   └── buffer/{basic, dynamic, dynamic_string, dynamic_byte_vector, holders}.h
@@ -153,7 +156,7 @@ bnio
 │   │   └── io_uring_*_operation          concrete I/O operations
 │   └── bsd_native                        BSD-specific event loop
 │       ├── socket_address                BSD-native sockaddr storage
-│       ├── kqueue_context                platform event-loop owner
+│       ├── kqueue_context                platform event-loop owner (non-movable)
 │       ├── kqueue_context_options        context configuration
 │       ├── kqueue_operation_base         intrusive CPU operation node
 │       ├── kqueue_io_operation_base      readiness operation node
@@ -162,9 +165,14 @@ bnio
 │       └── kqueue_task_queue_state       shared queues, pipe open result and stop hooks
 ├── io_context                            Layer 3: high-level async context
 │   ├── operation_base                    intrusive shared-I/O node
-│   ├── basic_scheduler<Kind>             dispatch/post scheduler handles
-│   └── schedule_sender<Kind>             scheduler sender types
+│   ├── basic_scheduler<Kind>             dispatch/post/defer scheduler handles
+│   ├── schedule_sender<Kind>             scheduler sender types
+│   └── join_sender                       shutdown-barrier sender returned by join()
 ├── detail                                Layer 3 internals
+│   ├── empty_error_code                  shared empty std::error_code sentinel
+│   ├── set_status_value                  by-value status completion helper
+│   ├── stop_requested                    shared receiver stop-token query
+│   ├── schedule_kind / schedule_policy   dispatch/post/defer queue-routing policy
 │   ├── manual_lifetime<T>                one immovable child in inline storage
 │   ├── manual_variant<Ts...>             shared space for mutually exclusive children
 │   ├── open_socket / assign_socket / close_socket   private POSIX ownership helpers
@@ -186,6 +194,9 @@ bnio
 │   ├── socket                            RAII UDP datagram socket owner
 │   └── make_resolve_query                UDP-transport dns_query factory
 ├── local
+│   ├── endpoint (= async_io::local::endpoint)
+│   ├── stream_protocol                   AF_UNIX stream tag + owner typedefs
+│   ├── datagram_protocol                 AF_UNIX datagram tag + owner typedef
 │   ├── stream_socket                     RAII AF_UNIX stream socket owner
 │   ├── stream_acceptor                   RAII AF_UNIX listening socket owner
 │   └── datagram_socket                   RAII AF_UNIX datagram socket owner

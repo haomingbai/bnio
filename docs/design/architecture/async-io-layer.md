@@ -185,6 +185,8 @@ public:
     int post(io_uring_operation_base& op) noexcept;
     void publish_io(io_uring_io_operation_base& op) noexcept;
     void run() noexcept;
+    [[nodiscard]] int enter_run_error() const noexcept;
+    [[nodiscard]] int run_error() const noexcept;
     int stop() noexcept;
     [[nodiscard]] bool is_in_context() const noexcept;
 };
@@ -399,6 +401,7 @@ struct io_uring_context_options {
     unsigned sqpoll_thread_cpu = 0;
     unsigned sqpoll_idle_ms = 1000;
     int event_fd = -1;
+    unsigned cpu_batch_interval = 0;
 };
 ```
 
@@ -429,6 +432,10 @@ public:
     virtual void prepare(base::submission_queue_entry& sqe) noexcept = 0;
     virtual void complete_submit_error(int result) noexcept = 0;
     virtual void complete_submit_stopped() noexcept = 0;
+    [[nodiscard]] virtual bool rearm_on_eagain() const noexcept { return false; }
+
+    io_uring_io_operation_base* io_next = nullptr;
+    io_uring_io_operation_base* io_prev = nullptr;
 };
 
 // Selected members, including those inherited from io_uring_queue_base.

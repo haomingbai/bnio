@@ -188,8 +188,9 @@ void kqueue_context::begin_wait() noexcept {
   run_state_.waiting.store(true, std::memory_order_release);
   if (global_state_ == nullptr) return;
   {
-    std::lock_guard<std::mutex> guard(global_state_->workers.lock);
-    kqueue_link_local_state(global_state_->workers, &local_state_);
+    kqueue_worker_state_list& suspend = global_state_->workers;
+    std::lock_guard<std::mutex> guard(suspend.lock);
+    suspend.link(&local_state_);
   }
   global_state_->awake_workers.fetch_sub(1, std::memory_order_acq_rel);
 }
@@ -206,8 +207,9 @@ it alone cannot establish that the worker is on the list.
 void kqueue_context::end_wait() noexcept {
   if (global_state_ != nullptr) {
     {
-      std::lock_guard<std::mutex> guard(global_state_->workers.lock);
-      kqueue_unlink_local_state(global_state_->workers, &local_state_);
+      kqueue_worker_state_list& suspend = global_state_->workers;
+      std::lock_guard<std::mutex> guard(suspend.lock);
+      suspend.unlink(&local_state_);
     }
     global_state_->awake_workers.fetch_add(1, std::memory_order_acq_rel);
   }
@@ -259,22 +261,16 @@ On kqueue both fds are registered with `EVFILT_READ | EV_CLEAR` in
 separate user-data sentinels.
 
 ```cpp
-bool kqueue_task_queue_state::wake_one_sleeping() noexcept {
-  kqueue_worker_state_list& suspend = workers;
-  std::lock_guard<std::mutex> guard(suspend.lock);
+// Inherited from async_io::detail::task_queue_state by both backends.
+bool task_queue_state::wake_one_sleeping() noexcept {
+  std::lock_guard guard(workers.lock);
+  // worker_state_list::unlink() advances cursor when its node unlinks, so
+  // cursor is always a live sleeper or null (restart at head).
+  auto* target = workers.cursor ? workers.cursor : workers.head;
+  if (!target) return false;
 
-  // Validate the cursor is still in the list, else restart from the head.
-  kqueue_local_task_queue_state* start = suspend.head;
-  if (suspend.cursor != nullptr) {
-    kqueue_local_task_queue_state* scan = start;
-    while (scan != nullptr && scan != suspend.cursor) scan = scan->next;
-    if (scan != nullptr) start = suspend.cursor;
-    else suspend.cursor = nullptr;
-  }
-  if (start == nullptr) return false;
-
-  (void)start->wake_channel_.wake();   // directed: only this worker wakes
-  suspend.cursor = start->next;        // rotate for fairness
+  (void)target->wake_channel_.wake();   // directed: only this worker wakes
+  workers.cursor = target->next;        // rotate for fairness
   return true;
 }
 ```
@@ -416,9 +412,10 @@ void kqueue_context::unregister_local_state() noexcept {
   // Unlink from the suspend list if the worker is still linked there (a
   // run() that exits through the normal wait path already unlinked in
   // end_wait()).
-  std::lock_guard<std::mutex> guard(global_state_->workers.lock);
-  if (kqueue_local_state_in_list(global_state_->workers, &local_state_)) {
-    kqueue_unlink_local_state(global_state_->workers, &local_state_);
+  kqueue_worker_state_list& suspend = global_state_->workers;
+  std::lock_guard<std::mutex> guard(suspend.lock);
+  if (suspend.contains(&local_state_)) {
+    suspend.unlink(&local_state_);
   }
 }
 ```
@@ -491,9 +488,9 @@ between inflight requests, unconfirmed SQEs and the unprepared remainder.
   per-publish or per-wake path.
 - **Round-robin fairness via cursor.** The suspend list keeps a `cursor` so
   `wake_one_sleeping()` resumes after the last woken worker. Head insertion
-  never invalidates it (existing node addresses do not move), and the cursor's
-  validation scan handles the only invalidation case — the cursor's node being
-  unregistered.
+  never invalidates it (existing node addresses do not move), and
+  `worker_state_list::unlink()` advances `cursor = node->next` whenever the
+  cursor's node unlinks, keeping directed wakeups O(1) even under churn.
 - **Non-atomic local queue.** Because no remote thread ever reads the local
   CPU queue, its head is a plain pointer. Push and pop are single
   read-modify-write of one pointer with no atomics or fences.

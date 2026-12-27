@@ -6,13 +6,13 @@ Design document and implementation record. Status: approved (2026-10-07);
 
 - `include/bnio/async_io/local/` — `endpoint`, `stream_protocol` /
   `datagram_protocol`, and the local socket views.
-- `include/bnio/local.h`, `include/bnio/local/{socket,acceptor,async_operations}.h`
+- `include/bnio/local.h`, `include/bnio/local/{protocol,socket,acceptor,async_operations}.h`
   — `bnio::local::stream_socket`, `stream_acceptor`, `datagram_socket`, and
   their sender factories.
 - `src/posix/local.cpp` — POSIX owner implementations;
   `src/async_io/posix/local_endpoint.cpp` — endpoint conversion.
-- `src/async_io/{linux,bsd}/socket_address.cpp` — native `sockaddr_un`
-  encode/decode for each backend.
+- `src/async_io/posix/socket_address.cpp` — shared native `sockaddr_un`
+  encode/decode for both backends.
 - Tests: `tests/basic/async_io/local_endpoint_test.cpp`,
   `tests/basic/async_io/{linux,bsd}_local_socket_address_test.cpp`,
   `tests/integration/io_context/local_*_test.cpp`, and

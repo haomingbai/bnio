@@ -34,7 +34,8 @@ This repository is a CMake-based C++20 async I/O library.
 - `base/config.h` — base-layer compile-time knobs.
 - `base/descriptor.h` — shared POSIX `O_NONBLOCK` setup via `fcntl(2)`.
 - `base/socket.h` — local and peer socket address queries.
-- `base/wake_channel.h` — selects the Linux eventfd or BSD pipe wrapper.
+- `base/wake_channel.h` — selects the Linux eventfd (`base/linux/wake_channel.h`)
+  or BSD pipe (`base/bsd/wake_channel.h`) wrapper.
 - `base/linux/ring.h` — RAII `io_uring` owner.
 - `base/linux/submission_queue_entry.h` — non-owning `io_uring_sqe` view.
 - `base/linux/completion_queue_entry.h` — non-owning `io_uring_cqe` view.
@@ -66,6 +67,9 @@ This repository is a CMake-based C++20 async I/O library.
 - `dns/resolve.h` — DNS resolution sender.
 - `dns/types.h` — DNS low-level types and flags.
 - `time.h` — clock, duration, and time_point aliases.
+- `detail/receiver_operation.h` — shared startup, stop-token arbitration, and
+  raw `(error_code, int, unsigned)` delivery base for native operations and
+  poll receivers.
 - `detail/task_queue.h` — local and shared intrusive queues, the sleeper
   registry and the detached CPU batch executor. Both native queue states
   inherit `drain_cpu_all()` and `drain_io_stopped()` from this header.
@@ -133,6 +137,8 @@ This repository is a CMake-based C++20 async I/O library.
   and retry after readiness.
 - `bsd/kqueue_operations/detail/io_request.h` — internal sender and
   receiver adapter for standalone kqueue requests.
+- `bsd/kqueue_operations/detail/native_io.h` — shared `bounded_io_size` and
+  nonblocking descriptor helpers for kqueue operations.
 - `bsd/kqueue_operations/core.h` — post, nop, and raw operations.
 - `bsd/kqueue_operations/file.h` — aggregate for streaming and positioned
   file read/write operations.
@@ -153,12 +159,16 @@ This repository is a CMake-based C++20 async I/O library.
 High-level async runtime, stream owners, and buffer types.
 
 - `io_context.h` — public platform-neutral `io_context` umbrella.
+- `io_context/config.h` — `BNIO_HAS_IO_CONTEXT*` and `BNIO_HAS_SSL`
+  feature-detection macros.
 - `common/error_code.h` — shared empty `std::error_code` sentinel for async-I/O
   completion hot paths (internal implementation detail).
 - `common/layers.h` — `bnio::get_next_layer` and `bnio::get_lowest_layer`
   forward to the corresponding stream members, preserving references.
 - `common/manual_storage.h` — aligned inline storage for immovable child
   operation states in TLS senders and stress tests.
+- `common/status_value.h` — `bnio::detail::set_status_value()` helper that
+  delivers status-in-value completions by value.
 - `detail/posix/io_context/class.h` — the shared `io_context` class definition and
   scheduler surface. The public umbrella supplies CPOs separately.
 - `detail/posix/io_context/native_context.h` — selects the native context,
@@ -176,8 +186,14 @@ High-level async runtime, stream owners, and buffer types.
   composes one-step operations for IP and local sockets, streaming
   descriptors and positioned files. The default `transfer_traits<Handle,
   Writing>` passes through the native error.
+- `detail/posix/io_context/file_factories.h` — selects the platform file
+  request factories under `detail/{linux,bsd}/io_context_native_io/`.
 - `detail/posix/io_context/stream_file_io.h` and `random_access_file_io.h` —
   context/scheduler file I/O forwarding definitions, split by access kind.
+- `detail/posix/io_context/resolve.h` — CPU-queued POSIX DNS resolution
+  sender (`resolve_sender` / `resolve_operation`).
+- `detail/posix/io_context/schedule_policy.h` — per-`schedule_kind` dispatch
+  to local/shared or deferred publish primitives.
 - `detail/posix/io_context/native_io_sender.h` — shared stop checks, queue
   selection and completion for socket, file and poll requests.
 - `detail/{linux,bsd}/io_context_native_io/` — adapters from high-level
@@ -295,6 +311,12 @@ High-level async runtime, stream owners, and buffer types.
     `params.cpp`, `probe.cpp`, `wake_channel.cpp`.
 - `src/base/bsd/` — base-layer BSD method implementations:
   - `kqueue.cpp`, `event.cpp`, `event_list_view.cpp`, `wake_channel.cpp`.
+- `src/async_io/` — internal run-loop helpers shared by Linux and BSD:
+  - `cpu_batch.h` — shared worker phase loop (`run_worker`) and periodic
+    CPU-batch limiter (`run_cpu_batches`).
+  - `io_batch.h` — shared `can_take_next_io_batch()` stop-boundary check.
+  - `wait_deadline.h` — shared deadline clamping, timespec conversion, and
+    pre-sleep timer snapshot (`wait_deadline`).
 - `src/async_io/posix/` — POSIX-shared async_io implementations:
   - `address.cpp` — IP values and bounded parsing for both backends.
   - `tcp_endpoint.cpp`, `local_endpoint.cpp` — IP and local endpoint values.
@@ -340,9 +362,9 @@ the `basic`, `integration`, and `stress` CTest labels.
 - `tests/basic/async_io/` — layer-2 unit tests: address, buffer_view,
   descriptor_view, dns_query, socket_view, tcp_endpoint, time,
   `local_endpoint`, Linux/BSD `socket_address` and `local_socket_address`,
-  io_uring/kqueue operation traits, Linux raw CQE and endpoint delivery,
-  kqueue helper, and header
-  self-containment.
+  `cpu_batch`, `io_batch`, `request_operation`, io_uring/kqueue operation
+  traits, Linux raw CQE and endpoint delivery, kqueue helper and wait-queue
+  tail logic, and header self-containment.
 - `tests/basic/base/` — Linux SQE, CQE, params, probe and header tests,
   plus POSIX descriptor tests shared with BSD.
 - `tests/basic/base_bsd/` — BSD base-layer header and POSIX descriptor tests.
@@ -353,7 +375,8 @@ the `basic`, `integration`, and `stress` CTest labels.
   timer state, stop-state API, header self-containment, SSL callbacks,
   handshake pause/retry and custom transports with and without write flags.
 - `tests/integration/async_io/` — io_uring and kqueue run-loop, sender, CQE
-  dispatch, EAGAIN re-arm, error routing, SQ-full, UDP, and DNS tests.
+  dispatch, EAGAIN re-arm, error routing, SQ-full, submit/teardown ordering,
+  I/O batch stop-boundary, UDP, and DNS tests.
 - `tests/integration/base/` — Linux ring and wake-channel integration tests.
 - `tests/integration/base_bsd/` — BSD kqueue and wake-channel integration
   tests.
@@ -385,6 +408,8 @@ the `basic`, `integration`, and `stress` CTest labels.
   `kqueue_context_test_support.h`.
 - `tests/support/io_context/` — loopback, runtime, general context, and SSL
   test support headers.
+- `tests/support/ring_error.h` — shared ring-availability errno helper for
+  Linux tests.
 - `tests/packaging/` — `consumer.cpp` plus `source/`, `cmake/`, and
   `pkgconfig/` consumer projects used by packaging tests.
 
@@ -478,7 +503,11 @@ The default build on Linux and BSD includes 13 example directories and
   local source tree, or FetchContent.
 - `cmake/bnioConfig.cmake.in` — installed CMake package configuration.
 - `cmake/bnio.pc.in` — relocatable pkg-config metadata template.
+- `cmake/cpack.cmake` — component-based CPack DEB/RPM packaging rules.
+- `cmake/googletest.cmake` — test-only GoogleTest dependency resolution.
 - `tests/packaging/` — source, installed-CMake, and pkg-config consumers.
-- `scripts/` — project helper commands (format, check-doc, benchmark).
+- `scripts/` — project helper commands (`format.sh`, `check-format.sh`,
+  `check-doc.sh`, `doc_coverage_report.sh`, `test.sh`, `benchmark.sh`,
+  `timer_benchmark.sh`, `coverage_summary.py`, `ctest_annotations.py`).
 - `scripts/test_examples.sh` — smoke tests for built examples, including
   the scheduler adapter.

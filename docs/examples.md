@@ -312,12 +312,13 @@ bnio_ssl_dynamic_cert_server [port] [mode]
 - Bit 1 selects how the certificate is installed: `0` = lazy per-SNI
   `ssl::context`, `1` = generic/shared `ssl::context`.
 
-The server installs an SNI callback that pauses the handshake, looks up the
-offered name, and resumes through `async_handshake(scheduler,
-handshake_type::server, factory)`. It switches the connection to the selected
-context with `stream.set_context()`, echoes one message, then stops. Unknown
-SNI names are rejected. A 15-second watchdog aborts a run with no completed
-connection.
+The server installs a certificate callback (`set_cert_callback`) that reads
+the offered SNI name via `stream.servername()`, pauses the handshake with
+`cert_result::retry`, and resumes through
+`async_handshake(scheduler, handshake_type::server, factory)`. It switches the
+connection to the selected context with `stream.set_context()`, echoes one
+message, then stops. Unknown SNI names are rejected. A 15-second watchdog
+aborts a run with no completed connection.
 
 Client usage:
 

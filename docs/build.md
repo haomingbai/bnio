@@ -44,10 +44,13 @@ with `ctest --test-dir build -R '<case name>' --output-on-failure`.
 | Option                         | Default      | Description                                  |
 | ------------------------------ | ------------ | -------------------------------------------- |
 | `BUILD_SHARED_LIBS`            | `OFF`        | Build `bnio` as a shared library             |
+| `BNIO_PLATFORM_LINUX`          | `ON` on Linux | Build the Linux io_uring backend            |
+| `BNIO_PLATFORM_BSD`            | `ON` on Darwin/FreeBSD | Build the BSD kqueue backend       |
 | `BNIO_BUILD_TESTS`             | top-level    | Build GoogleTest tests and enable CTest      |
 | `BNIO_BUILD_EXAMPLES`          | top-level    | Build example executables                    |
 | `BNIO_BUILD_BENCHMARKS`        | `OFF`        | Build bnio/Asio benchmark pairs and fetch Asio |
-| `BNIO_BUILD_ASIO_EXAMPLES`     | `OFF`        | Build Asio examples and fetch Asio           |
+| `BNIO_BUILD_ASIO_EXAMPLES`     | `OFF`        | Resolve Asio for standalone Asio examples    |
+| `BNIO_ENABLE_WARNINGS`         | `ON`         | Enable compiler warnings for bnio targets    |
 | `BNIO_INSTALL`                 | top-level    | Generate installation and package files      |
 | `BNIO_PACKAGE`                 | `OFF`        | Generate CPack DEB/RPM packaging rules       |
 | `BNIO_ENABLE_SSL`              | `ON` on POSIX | Build OpenSSL support and TLS examples and tests |
@@ -218,6 +221,7 @@ packaging via `cmake/cpack.cmake`):
 ```sh
 cmake -S . -B build-pkg \
   -DCMAKE_BUILD_TYPE=Release \
+  -DBUILD_SHARED_LIBS=ON \
   -DBNIO_INSTALL=ON \
   -DBNIO_PACKAGE=ON \
   -DBNIO_BEXEC_PROVIDER=FIND_PACKAGE \

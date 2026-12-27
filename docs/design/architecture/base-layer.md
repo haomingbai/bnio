@@ -49,8 +49,11 @@ public:
 
     int queue_init(unsigned entries, unsigned flags = 0) noexcept;
     int queue_init_params(unsigned entries, params& p) noexcept;
+    int enable() noexcept;
     void queue_exit() noexcept;
 
+    int register_sync_cancel(io_uring_sync_cancel_reg& request) noexcept;
+    int sqring_wait() noexcept;
     int submit() noexcept;
     int submit_and_wait(unsigned wait_nr) noexcept;
 

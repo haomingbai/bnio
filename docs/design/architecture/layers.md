@@ -70,8 +70,8 @@ are **non-owning references**:
 | Layer | Non-owning Views | RAII Owners |
 |-------|-----------------|-------------|
 | Layer 1 (`base`) | `submission_queue_entry`, `completion_queue_entry`, `event`, `event_list_view` | `ring`, `probe`, `kqueue` |
-| Layer 2 (`async_io`) | `buffer_view`, `descriptor_view`, `stream_socket_view`, `datagram_socket_view` | `linux_native::io_uring_context`, `bsd_native::kqueue_context` |
-| Layer 3 (`io_context`) | `mutable_buffer`, `const_buffer`, `dynamic_string_buffer` | `tcp::socket`, `tcp::acceptor`, `udp::socket`, `ssl::context`, `ssl::stream`, `io_context` |
+| Layer 2 (`async_io`) | `buffer_view`, `descriptor_view`, `random_access_file`, `stream_socket_view`, `datagram_socket_view`, `local::stream_socket_view`, `local::datagram_socket_view` | `linux_native::io_uring_context`, `bsd_native::kqueue_context` |
+| Layer 3 (`io_context`) | `mutable_buffer`, `const_buffer`, `dynamic_string_buffer`, `dynamic_byte_vector_buffer` | `tcp::socket`, `tcp::acceptor`, `udp::socket`, `local::stream_socket`, `local::stream_acceptor`, `local::datagram_socket`, `ssl::context`, `ssl::stream`, `io_context` |
 
 Layer 2 provides non-owning views and value types. Each native worker of
 `io_context` owns a Layer 2 event loop for its platform. Layer 3 socket owners
@@ -97,7 +97,7 @@ an unspecified IP protocol reports `EAFNOSUPPORT` before creating an fd.
 graph LR
     L3["io_context"] -->|"uses"| L2["async_io"]
     L2 -->|"uses"| L1["base"]
-    L1 -->|"uses"| LIB["liburing"]
+    L1 -->|"uses"| LIB["liburing / kqueue / POSIX"]
     L3 -->|"uses"| SSL["OpenSSL"]
     L2 -->|"uses"| LIB2["Linux: liburing<br/>(linux_native operations)"]
     L2 --> BSD["BSD: kqueue<br/>(bsd_native operations)"]

@@ -33,9 +33,11 @@ construction and issuer selection do not have to happen on the same thread.
 
 When `SINGLE_ISSUER` is requested, `queue_init()` also requests
 `R_DISABLED`. A disabled ring accepts no submissions. At the start of
-`io_uring_context::run()`, the run-loop thread calls
-`io_uring_enable_rings()` before preparing or submitting any SQE. Under the
-kernel issuer rules, that enabling thread becomes the designated issuer.
+`io_uring_context::run()`, the run-loop thread calls `ring::enable()`
+(`io_uring_enable_rings()` on liburing ≥ 2.4, or `io_uring_register` with
+`IORING_REGISTER_ENABLE_RINGS` on 2.1–2.3) before preparing or submitting any
+SQE. Under the kernel issuer rules, that enabling thread becomes the
+designated issuer.
 
 This handoff matters for every lazily registered high-level worker:
 `io_context` can be constructed on one thread and `run()` can later create and
@@ -66,10 +68,10 @@ need the old unrestricted-submitter behaviour can explicitly set
 
 ## Kernel Feature Probing
 
-`queue_init()` now calls `ring_.queue_init_params()` instead of
-`ring_.queue_init()`.  After a successful init, `params.features()` is
-available for future use (e.g. detecting `IORING_FEAT_NODROP`,
-`IORING_FEAT_FAST_POLL`).
+`queue_init()` calls `ring_.queue_init_params()` instead of
+`ring_.queue_init()`. After a successful init, `params.features()` is saved
+and exposed via `io_uring_context::kernel_features()` (e.g. for testing
+`IORING_FEAT_NODROP` or `IORING_FEAT_FAST_POLL`).
 
 ## SQPOLL Option
 
