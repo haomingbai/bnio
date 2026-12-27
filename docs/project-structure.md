@@ -76,8 +76,8 @@ This repository is a CMake-based C++20 async I/O library.
 - `linux/io_uring_context_base.h` — umbrella for context, operation bases, and options.
 - `linux/io_uring_context_base/context.h` — `io_uring_context` class definition.
 - `linux/io_uring_context_base/operation_base.h` — intrusive CPU/I/O
-  operation bases, shared queues, and the two-phase stop state
-  (`stop_requested`, `life_state`, Phase-2 hook).
+  operation bases and shared queues with the eventfd initializer
+  `open_wake_channel()` and two-phase stop hooks.
 - `linux/io_uring_context_base/options.h` — `io_uring_context_options`.
 - `linux/io_uring_operations.h` — umbrella for concrete operation types.
 - `linux/io_uring_operations/core.h` — nop, timeout, and internal operations.
@@ -98,8 +98,8 @@ This repository is a CMake-based C++20 async I/O library.
 - `bsd/kqueue_context_base.h` — umbrella for context, operation bases, and options.
 - `bsd/kqueue_context_base/context.h` — `kqueue_context` class definition.
 - `bsd/kqueue_context_base/operation_base.h` — intrusive CPU/I/O operation
-  bases, shared queues, and the two-phase stop state (`stop_requested`,
-  `life_state`, Phase-2 hook).
+  bases, shared queues, and the two-phase stop hooks. `open_wake_channel()`
+  records the shared pipe result in `wake_open_error` for worker startup.
 - `bsd/kqueue_context_base/options.h` — `kqueue_context_options`.
 - `bsd/kqueue_helper.h` — readiness registration builder used by passive I/O operations.
 - `bsd/kqueue_operations.h` — umbrella for concrete kqueue operation types.
@@ -127,8 +127,9 @@ High-level async runtime, stream owners, and buffer types.
   completion hot paths (internal implementation detail).
 - `detail/posix/io_context/class.h` — the shared `io_context` class definition and
   scheduler surface.
-- `detail/posix/io_context/native_context.h` — aliases the selected native context,
-  options, operation bases, and task-queue state.
+- `detail/posix/io_context/native_context.h` — selects the native context,
+  options, operation bases and task-queue state. `map_native_open_error()`
+  translates a failed `queue_init()` for `io_context::run()`.
 - `detail/posix/io_context/options.h` — `io_context_options` and the selected native
   context options.
 - `detail/posix/io_context/timer_types.h` and `steady_timer.h` — timer operations,
@@ -332,8 +333,8 @@ the `basic`, `integration`, and `stress` CTest labels.
 
 ## Examples (`examples/`)
 
-All 11 example directories build CMake targets (12 executables; the SSL
-example builds a server and a client):
+The default build includes 12 example directories and 14 executables.
+Both TLS examples build a server and a client.
 
 - `examples/dns_lookup/` — DNS resolution (`bnio_dns_lookup`).
 - `examples/echo_server/` — TCP echo server whose SIGINT/SIGTERM handler
@@ -351,6 +352,9 @@ example builds a server and a client):
 - `examples/ssl_dynamic_cert/` — per-SNI TLS certificate selection with a
   paused handshake (`bnio_ssl_dynamic_cert_server`,
   `bnio_ssl_dynamic_cert_client`).
+- `examples/ssl_tunnel/` — nested TLS chat with a custom stream adapter
+  (`bnio_ssl_tunnel_server`, `bnio_ssl_tunnel_client`). The session owns the
+  connected operations while the adapter queues bytes for the outer stream.
 - `examples/tcp_client/` — TCP client with timeout
   (`bnio_tcp_client`).
 - `examples/timer_cancel/` — timer cancellation

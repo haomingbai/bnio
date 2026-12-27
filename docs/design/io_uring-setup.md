@@ -95,9 +95,12 @@ struct io_uring_context_options {
   /// SQPOLL idle timeout in milliseconds before the kernel thread parks.
   unsigned sqpoll_idle_ms = 1000;
 
-  /// Wake eventfd: negative creates and owns one; otherwise it is a borrowed
-  /// descriptor that must stay valid until queue_exit() or destruction.
+  /// Retained for source compatibility. The worker uses its own eventfd
+  /// and the shared eventfd opened by the task queue state.
   int event_fd = -1;
+
+  /// Zero keeps CPU priority until an empty batch.
+  unsigned cpu_batch_interval = 0;
 };
 ```
 
@@ -110,6 +113,7 @@ more than CPU efficiency.
 When a kernel rejects the optional task-run/issuer flags with `-EINVAL`, the
 library retries after removing `IORING_SETUP_COOP_TASKRUN`,
 `IORING_SETUP_SINGLE_ISSUER`, and `IORING_SETUP_R_DISABLED`. An explicitly
-requested `IORING_SETUP_SQPOLL` is retained. Other errors, including SQPOLL
-permission failures, are propagated instead of silently changing the requested
-execution mode.
+requested `IORING_SETUP_SQPOLL` is retained. Native `queue_init()` returns
+the final negative errno, including SQPOLL permission failures. The high-level
+`io_context::run()` maps a failed ring open to `not_enough_memory`. Failures
+enabling the ring or installing wake polls occur later and keep their errno.

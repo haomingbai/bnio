@@ -93,6 +93,7 @@ shown below, including the backend's own pipe status.
 
 ```cpp
 struct kqueue_task_queue_state {
+  int open_wake_channel() noexcept;
   [[nodiscard]] bool drain_cpu_all() noexcept;
   [[nodiscard]] bool drain_io_stopped() noexcept;
   std::atomic<kqueue_operation_base*> cpu_head;      // shared MPSC CPU queue
@@ -101,15 +102,20 @@ struct kqueue_task_queue_state {
   std::atomic<std::size_t> running_workers;          // worker slots admitted by io_context::run()
   kqueue_worker_state_list workers;                  // sleeping workers (directed-wake targets)
   std::atomic<int> stop_requested;                   // Phase-1 stop request
-  int wake_open_error;                               // shared pipe open result, set before workers start
   using complete_stop_fn = void (*)(void*) noexcept;
   complete_stop_fn complete_stop;                    // idempotent Phase-2 hook
   void* complete_stop_owner;
   std::atomic<int> life_state;                       // stop-transition state: 0 none, 1 aborting, 2 stopping
   bnio::base::wake_channel wake_channel_;            // stop hint + native notify_one_waiter
   std::mutex submit_lock;                            // publish/Phase-2 publication serialization
+  int wake_open_error;                               // shared pipe result, set before workers start
 };
 ```
+
+`io_context` calls `open_wake_channel()` once at construction. The BSD
+state saves the result for wake-filter registration. The Linux state
+forwards the eventfd open result without storing it. A worker never
+replaces this shared wake source while a stop writer can be using it.
 
 Under the shutdown mutex, `io_context::run()` checks whether a joiner
 has sealed entry. If entry is still open, it increments `running_workers`

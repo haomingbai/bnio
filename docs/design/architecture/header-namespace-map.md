@@ -92,7 +92,7 @@ bnio
 │   │   ├── io_uring_context              platform event-loop owner (non-movable)
 │   │   ├── io_uring_context_options      context configuration
 │   │   ├── io_uring_operation_base       intrusive operation node
-│   │   ├── io_uring_task_queue_state     shared queues + two-phase stop/wake state
+│   │   ├── io_uring_task_queue_state     shared queues, eventfd and stop hooks
 │   │   └── io_uring_*_operation          concrete I/O operations
 │   └── bsd_native                        BSD-specific event loop
 │       ├── socket_address                BSD-native sockaddr storage
@@ -100,13 +100,14 @@ bnio
 │       ├── kqueue_context_options        context configuration
 │       ├── kqueue_operation_base         intrusive CPU operation node
 │       ├── kqueue_io_operation_base      readiness operation node
-│       └── kqueue_task_queue_state       shared queues + two-phase stop/wake state
+│       └── kqueue_task_queue_state       shared queues, pipe open result and stop hooks
 ├── io_context                            Layer 3: high-level async context
 │   ├── operation_base                    intrusive shared-I/O node
 │   ├── basic_scheduler<Kind>             dispatch/post scheduler handles
 │   └── schedule_sender<Kind>             scheduler sender types
 ├── detail                                Layer 3 internals
 │   ├── native_task_queue_state           selected native worker group's queue state
+│   ├── map_native_open_error             queue_init failure to run() error code
 │   ├── timer_state_data                  timer heap/list + passive timeout state
 │   └── *_write_all_state                 layer-2 sender compositions
 ├── ip

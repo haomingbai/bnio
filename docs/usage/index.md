@@ -832,7 +832,7 @@ Lifecycle and introspection methods:
 | Member | Meaning |
 |--------|---------|
 | `is_open()` | Always true for the compiled POSIX backend; native backend failure is reported by `run()`, not here. |
-| `run()` | Drives one worker on the calling thread. Returns success on normal shutdown, `operation_canceled` on rejected entry or the native error on startup or fatal worker failure. A worker error alone leaves the group open. |
+| `run()` | Drives one worker on the calling thread. Returns success on normal shutdown, `operation_canceled` on rejected entry, `not_enough_memory` on Linux ring-open failure, or the specific error for other startup and fatal worker failures. A worker error alone leaves the group open. |
 | `request_stop()` | Records the request and signals the shared wake channel. Lock-free and the only signal-safe context operation. |
 | `stop()` | Requests stop and checks for workers under the lifecycle mutex. With no worker, it also completes Phase 2 and drains shared queues inline. |
 | `join()` | Returns a sender. Starting it drives shutdown and waits for worker cleanup and all callbacks of accepted work before delivering `set_value()`. |

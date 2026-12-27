@@ -609,8 +609,10 @@ worker or drain callback would wait for that same callback to finish.
 Until the barrier seals entry, `run()` acquires a slot before checking for
 stop. If a stop request arrived before entry or during a successful native
 open, the caller drains shared work and returns `operation_canceled`.
-Linux maps a failed ring open to `not_enough_memory`. BSD reports the
-error from opening the kqueue or setting up its private wake pipe.
+Both native `queue_init()` functions return negative errno on failure.
+Only the high-level caller maps that result. Linux reports
+`not_enough_memory` for a failed ring open. BSD preserves the errno from
+opening the kqueue or setting up its private wake pipe in the generic category.
 If shutdown raced the failure, the last worker's handoff still covers the
 queued work. Without a stop request, a later `run()` can retry the open.
 
@@ -740,8 +742,9 @@ resources alive until completion and stop resubmitting work on shutdown.
 
 After `queue_init()` succeeds, the worker still has to install its wake
 sources. Linux may also need to enable the ring. On BSD the shared pipe
-opens once when the high-level context is constructed. Each worker checks
-that result and registers its wake filters before it counts as awake.
+opens once when the high-level context calls `open_wake_channel()` at
+construction. Each worker checks `wake_open_error` and registers its
+wake filters before it counts as awake.
 An earlier deadline published during registration can therefore still
 wake a sleeper if the new worker never starts.
 

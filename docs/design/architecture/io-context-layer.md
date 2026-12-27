@@ -119,12 +119,21 @@ struct io_context_options {
 };
 ```
 
-`concurrency_hint` is advisory; it does not reserve workers or create a native
-context. Every call to `run()` constructs one native context, attaches the
-shared group state, and inserts its worker at the head of the worker list.
+`concurrency_hint` is advisory. The constructor opens the shared wake
+channel through `native_task_queue_state::open_wake_channel()`. Linux
+returns the eventfd open result directly. BSD saves the pipe result for
+every worker to check at entry. An admitted `run()` that passes the stop
+check constructs a native context and attaches the shared group state.
+The worker joins the suspend list when it prepares to sleep.
 This preserves **one thread, one uring/kqueue** without a construction-time
 primary context. Work may be started before `run()` because it first enters the
 shared queues.
+
+Only a negative `queue_init()` result goes through
+`detail::map_native_open_error()` in `native_context.h`. It maps Linux ring
+open failures to `not_enough_memory` and preserves the BSD errno in the
+generic category. Errors after a successful queue open come from
+`run_error()` on both backends, including wake registration failures.
 
 `enable_immediate_io` (default `true`) selects the eager immediate-completion
 mode (see "Eager Immediate-Completion Toggle" below). It is read once at

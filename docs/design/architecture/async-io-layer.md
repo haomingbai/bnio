@@ -196,8 +196,9 @@ This supplies low-load progress while busy workloads form batches naturally.
 
 Wake channels come from two places: a per-worker channel opened by
 `queue_init()` (`local_state()->wake_channel_`) for directed wakeups, and the
-shared channel owned by the task queue state
-(`io_uring_task_queue_state::wake_channel_`). `wake_all_sleeping()` writes once.
+shared channel owned by the task queue state. Call
+`io_uring_task_queue_state::open_wake_channel()` before starting workers.
+It returns the eventfd open result directly. `wake_all_sleeping()` writes once.
 While the context is active, a shared wake CQE drains that counter.
 The worker re-arms the poll before blocking. Once `stopping` is published
 the counter stays readable
@@ -359,6 +360,7 @@ public:
 
 // Selected members, including those inherited from io_uring_queue_base.
 struct io_uring_task_queue_state {
+    int open_wake_channel() noexcept;
     [[nodiscard]] bool drain_cpu_all() noexcept;
     [[nodiscard]] bool drain_io_stopped() noexcept;
     std::atomic<io_uring_operation_base*> cpu_head;
@@ -447,9 +449,10 @@ allocating the event buffer. A caller can correct the options and retry.
 `queue_init()` opens the kqueue and prepares both ends of its private
 wake pipe for nonblocking use. A partial failure closes the new resources
 and returns the negative errno. A native caller binding shared state must
-also open its wake channel before `run()` and observe the
-[shared state lifetime](../lifecycle.md#native-shared-state-lifetime).
-On entry the worker checks every required registration.
+also call `kqueue_task_queue_state::open_wake_channel()` before `run()` and
+observe the [shared state lifetime](../lifecycle.md#native-shared-state-lifetime).
+The method records the pipe result in `wake_open_error`. On entry each
+worker checks that result before registering the shared and local filters.
 A failed registration triggers a drain before `run()` returns. Read
 `enter_run_error()` afterwards to obtain the negative errno. Both native
 backends also provide `run_error()`, which includes fatal errors during
