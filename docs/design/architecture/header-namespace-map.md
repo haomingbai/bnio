@@ -90,6 +90,8 @@ bnio
 │   ├── linux_native                      Linux-specific event loop
 │   │   ├── socket_address                Linux-native sockaddr storage
 │   │   ├── io_uring_context              platform event-loop owner (non-movable)
+│   │   │   ├── try_skip_nowait_probe     consume a matching worker-local skip
+│   │   │   └── record_nowait_unsupported remember EOPNOTSUPP for one fd and direction
 │   │   ├── io_uring_context_options      context configuration
 │   │   ├── io_uring_operation_base       intrusive operation node
 │   │   ├── io_uring_task_queue_state     shared queues, eventfd and stop hooks

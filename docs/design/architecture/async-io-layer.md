@@ -103,6 +103,8 @@ public:
     void queue_exit() noexcept;
     [[nodiscard]] bool is_open() const noexcept;
     [[nodiscard]] unsigned kernel_features() const noexcept;
+    [[nodiscard]] static bool try_skip_nowait_probe(int fd, bool write) noexcept;
+    static void record_nowait_unsupported(int fd, bool write) noexcept;
     void set_global_state(io_uring_task_queue_state* state) noexcept;
 
     // Sender factories
@@ -408,6 +410,19 @@ shared channel used for the stop hint and as a fallback when nobody is
 suspended. CPU-task fetching (`fetch_cpu_task()` → local → shared) and
 the suspend worker-state list are shared with the kqueue backend;
 see [`worker-scheduling.md`](worker-scheduling.md).
+
+### Linux file probes
+
+The file request validates its offset first. An eligible eager probe calls
+`io_uring_context::try_skip_nowait_probe(fd, write)`. A matching hint
+consumes one skip and sends this request to the ring. If the syscall
+returns `EOPNOTSUPP`, `record_nowait_unsupported(fd, write)` sets the next
+31 skips on the active worker. A different descriptor or direction clears
+the hint. A non-eager request neither probes nor consumes a skip.
+
+The existing current-context pointer selects the worker. Each context
+owns its own hint and resets the budget on `queue_init()`. A nested run
+therefore preserves the outer budget. The hint never owns a descriptor.
 
 ### `bsd_native::kqueue_context` — Passive Readiness Event Loop
 

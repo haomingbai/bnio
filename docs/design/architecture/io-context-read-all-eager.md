@@ -56,6 +56,9 @@ direction on the next probe clears the hint, as does queue initialization.
 A reused descriptor can therefore miss an optimization, but gets its own
 kernel request. The worker stores no file handle, data or result. Outside
 a worker there is no hint. Transient errors such as `EAGAIN` never arm it.
+The request calls `try_skip_nowait_probe()` only after offset validation
+and the eager check. Only `record_nowait_unsupported()` starts a new skip
+budget. Both helpers use the worker currently running on this thread.
 
 Layer 2 owns [Linux SQE preparation](../../../include/bnio/async_io/linux/detail/io_uring_request_operation.h)
 and [BSD readiness and retry](../../../include/bnio/async_io/bsd/kqueue_operations/detail/io_request.h).

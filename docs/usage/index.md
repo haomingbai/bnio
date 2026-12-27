@@ -825,7 +825,9 @@ The option allows a nonblocking first attempt where supported. It never
 guarantees immediate completion. A Linux worker that sees `EOPNOTSUPP` for
 a file's `RWF_NOWAIT` probe temporarily sends matching operations directly
 to io_uring. It checks the offset on every request and retries the probe
-after at most 31 such operations.
+after at most 31 matching eligible attempts on that worker. A change of
+descriptor number or read/write direction clears the hint. Calls outside
+a worker do not share it.
 
 Lifecycle and introspection methods:
 

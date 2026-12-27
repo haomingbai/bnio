@@ -74,7 +74,9 @@ This repository is a CMake-based C++20 async I/O library.
 - `local/socket_view.h` — non-owning local stream/datagram socket views.
 - `linux/io_uring_context.h` — umbrella for the Linux native context.
 - `linux/io_uring_context_base.h` — umbrella for context, operation bases, and options.
-- `linux/io_uring_context_base/context.h` — `io_uring_context` class definition.
+- `linux/io_uring_context_base/context.h` — `io_uring_context` and its
+  worker-local NOWAIT hint. File requests use `try_skip_nowait_probe()` and
+  `record_nowait_unsupported()` to access it.
 - `linux/io_uring_context_base/operation_base.h` — intrusive CPU/I/O
   operation bases and shared queues with the eventfd initializer
   `open_wake_channel()` and two-phase stop hooks.
@@ -94,6 +96,8 @@ This repository is a CMake-based C++20 async I/O library.
 - `linux/io_uring_operations/helpers.h` — operation traits and helpers.
 - `linux/socket_address.h` — Linux-native socket address storage and endpoint conversion.
 - `linux/detail/io_uring_receiver_operation.h` — receiver-based operation adapter.
+- `linux/detail/file_request.h` — file offset checks, optional NOWAIT
+  probes and streaming or positioned SQE preparation.
 - `bsd/kqueue_context.h` — umbrella for the BSD native context.
 - `bsd/kqueue_context_base.h` — umbrella for context, operation bases, and options.
 - `bsd/kqueue_context_base/context.h` — `kqueue_context` class definition.

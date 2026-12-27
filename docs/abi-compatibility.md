@@ -105,6 +105,14 @@ Record the SONAME, NEEDED entries, required symbol versions, and exported symbol
 count in the release metadata; do not compare against a hard-coded number from
 an older report. `ldd -r` must report no missing symbols on a supported target.
 
+Also compare the size and alignment of exported context types when changing
+inline helpers. Linux file requests compiled in a consumer consult the
+library's current worker pointer. The NOWAIT hint lives in the private
+fields of that `io_uring_context`. Moving it to a header-defined thread-local
+variable could change the class layout and give a hidden-visibility shared
+library and its consumer separate copies. Exercise the nested-worker probe
+test against the shared build as well as the static build.
+
 ## Release artifacts and package verification
 
 The release workflow produces two components per package format:
