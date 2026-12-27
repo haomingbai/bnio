@@ -96,6 +96,9 @@ This repository is a CMake-based C++20 async I/O library.
 - `linux/io_uring_operations/request_operation.h` — public
   `io_uring_request_operation<Request>` base for initial validation,
   optional probes, SQE preparation and retry.
+- `linux/io_uring_operations/raw_request_operation.h` —
+  `io_uring_raw_request_operation` checks cancellation and arguments, queues
+  valid requests and delivers the signed result and CQE flags.
 - `linux/io_uring_operations/file_request.h` — `io_uring_read_request`
   and `io_uring_write_request` share offset checks and NOWAIT probing in
   `io_uring_file_request`.
@@ -104,13 +107,14 @@ This repository is a CMake-based C++20 async I/O library.
 - `linux/io_uring_operations/core.h` — nop, timeout, and internal operations.
 - `linux/io_uring_operations/file.h` — aggregate for streaming and positioned
   file read/write operations.
-- `linux/io_uring_operations/stream_file.h` — streaming descriptor
-  read/write operations.
-- `linux/io_uring_operations/random_access_file.h` — positioned random-access
-  file read/write operations.
+- `linux/io_uring_operations/stream_file.h` — streaming read and write
+  adapters and dedicated `readv` and `writev` operations.
+- `linux/io_uring_operations/random_access_file.h` — positioned read and write
+  adapters and their vectored counterparts.
 - `linux/io_uring_operations/poll.h` — descriptor poll operations.
 - `linux/io_uring_operations/resolve.h` — DNS resolution operations.
-- `linux/io_uring_operations/socket.h` — socket accept/connect/read/write operations.
+- `linux/io_uring_operations/socket.h` — accept, connect, stream and datagram
+  adapters, plus dedicated `recvmsg` and `sendmsg` operations.
 - `linux/io_uring_operations/views.h` — view-based I/O operations.
 - `linux/io_uring_operations/helpers.h` — operation traits and helpers.
 - `linux/socket_address.h` — Linux-native socket address storage and endpoint conversion.
@@ -299,7 +303,9 @@ High-level async runtime, stream owners, and buffer types.
     checked native address conversion and synchronous socket operations.
 - `src/async_io/linux/` — Linux-specific async_io implementations:
   - `io_uring_context.cpp` — lifecycle and queue init/exit.
-  - `io_uring_context_cqe.cpp` — CQE dispatch.
+  - `io_uring_context_cqe.cpp` — CQE dispatch and ring retirement. The
+    collector handles synchronous cancellation, individual cancel SQEs and
+    completions that race shutdown.
   - `io_uring_context_run_loop.cpp` — main run loop.
   - `io_uring_context_io_tasks.cpp` — run-loop-only local/global I/O queue consumption and SQE preparation.
   - `io_uring_context_task_queue.cpp` — shared CPU/I/O publication, worker suspend-list registry, and wake channel I/O.
@@ -334,7 +340,8 @@ the `basic`, `integration`, and `stress` CTest labels.
 - `tests/basic/async_io/` — layer-2 unit tests: address, buffer_view,
   descriptor_view, dns_query, socket_view, tcp_endpoint, time,
   `local_endpoint`, Linux/BSD `socket_address` and `local_socket_address`,
-  io_uring/kqueue operation traits, kqueue helper, and header
+  io_uring/kqueue operation traits, Linux raw CQE and endpoint delivery,
+  kqueue helper, and header
   self-containment.
 - `tests/basic/base/` — Linux SQE, CQE, params, probe and header tests,
   plus POSIX descriptor tests shared with BSD.

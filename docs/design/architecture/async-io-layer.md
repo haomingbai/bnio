@@ -94,6 +94,43 @@ adapts a signed result to the sender's advertised completion, for example
 a byte count, an accepted descriptor or connection status. The high-level
 poll adapter provides this hook for the native poll request.
 
+#### Raw Linux socket and file operations
+
+Twelve operation classes use the same request types as the scheduler through
+[`io_uring_raw_request_operation<Request, Receiver, AbortResult>`](../../../include/bnio/async_io/linux/io_uring_operations/raw_request_operation.h).
+The adapter checks the receiver's stop token first. For a live operation,
+`try_complete(false)` validates destinations and offsets without an eager
+system call. The adapter posts validation errors to the CPU queue and
+publishes valid requests to the I/O queue. The worker prepares the SQE
+again on a transient `-EAGAIN`. The receiver gets
+`set_value(std::error_code, int result, unsigned flags)` with the signed
+result and flags from the final attempt. A context abort without a requested
+token supplies `AbortResult` and zero flags.
+
+| Operation names, omitting `io_uring_` and `_operation` | Request | AbortResult |
+| --- | --- | --- |
+| `accept` (both overloads) | `io_uring_accept_request` | −1 |
+| `connect` | `io_uring_connect_request` | 0 |
+| `recv`, `datagram_receive` | `io_uring_receive_request` | 0 |
+| `send`, `datagram_send` | `io_uring_send_request` | 0 |
+| `receive_from` | `io_uring_receive_from_request<ip::endpoint>` | 0 |
+| `send_to` | `io_uring_send_to_request` | 0 |
+| `read`, `random_access_read` | `io_uring_read_request` | 0 |
+| `write`, `random_access_write` | `io_uring_write_request` | 0 |
+
+The accept operation with a borrowed IP endpoint restores its address
+capacity before each `prepare_with_peer()` call. It decodes the peer only
+on success. A malformed peer resets the endpoint and leaves the accepted
+descriptor intact. The receive-from request owns its `msghdr`, `iovec` and
+address storage. If `update_remote_endpoint()` cannot decode the peer, it
+resets the output endpoint. The raw operation preserves the successful CQE.
+The typed sender reports `address_family_not_supported` and zero bytes.
+
+Streaming and positioned `readv` and `writev` borrow an array of vectors.
+`recvmsg` and `sendmsg` borrow a caller-supplied message. These six
+operations prepare their own SQEs and opt into would-block retries through
+the existing `io_uring_receiver_operation` base.
+
 ### `linux_native::io_uring_context` — Platform Event Loop
 
 Within `bnio::async_io::linux_native`, `io_uring_context` owns a `base::ring`
@@ -318,17 +355,25 @@ drains its queues run for real, so on kqueue too the drained operations
 are routed through the stop channel instead of being registered. See
 [`lifecycle.md`](../lifecycle.md) for the full teardown rules.
 
-On forced exit, including an unclean `queue_exit()`, `retire_ring()`
-first collects ready CQEs. For pending work it uses synchronous cancel
-registration when available. Registration leaves the submission queue
-untouched, so even a failed submit cannot replay user requests. After a
-fatal loop error the worker makes no further SQ submissions.
+On forced exit, including an unclean `queue_exit()`,
+[`retire_ring()`](../../../src/async_io/linux/io_uring_context_cqe.cpp)
+first collects ready CQEs. If requests remain, `cancel_inflight()` drives
+the same collector through two stages.
 
-With SQPOLL the worker normally queues cancellations behind the original
-requests. On a working ring this path also handles older kernels and
-requests that remain after synchronous cancellation. One cancellation
-at a time uses a null tag. The worker waits for both the acknowledgement
-and the original request's CQE. Other completions retain their results.
+1. `cancel_inflight_sync()` tries synchronous cancellation when supported
+   by liburing. It retries an interrupted registration and drains the CQ
+   even if registration fails. Registration leaves the SQ untouched. After
+   a fatal loop error the worker stops here to avoid replaying the SQ.
+2. On a working ring, `cancel_one_inflight()` targets the current list head.
+   SQPOLL normally starts here to put cancellation behind the original
+   requests. Only one cancel SQE with null user data can be outstanding.
+   The worker waits for both its acknowledgement and the target CQE, in
+   either order. Even `-ENOENT` or `-EALREADY` on the cancellation requires
+   accounting for the target.
+
+In both stages `finish_cancel_cqe()` routes a cancelled operation through
+the stop path. Concurrent completions retain their actual results, including
+accepted descriptors. Wake tags never identify user operations.
 
 The worker closes the ring before delivering these cancellations. If
 the ring cannot complete cancellation, it applies the fallback rules

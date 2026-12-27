@@ -75,3 +75,8 @@ the selected base whether the request already has a terminal result.
 Both validate explicit file offsets before any transfer, even when the
 optional probe is disabled. Only a streaming request can use the Linux
 current-position sentinel. A BSD regular-file call can block in `start()`.
+
+The table describes the scheduler path. The Linux
+[raw request adapter](async-io-layer.md#raw-linux-socket-and-file-operations)
+always calls `try_complete(false)` for a live operation. Even a ready
+socket waits for the worker and a file request consumes no NOWAIT skip.

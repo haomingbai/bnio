@@ -76,6 +76,13 @@ library exports and context layouts are unchanged. Rebuild all translation
 units that exchange senders or operation states. Private include paths have
 no compatibility guarantee.
 
+The Linux accept, connect and single-buffer operation templates embed a request
+through `io_uring_raw_request_operation`. Their base classes and member
+offsets can change even when their constructor signatures stay the same.
+Recompile code that stores or passes these states across library boundaries.
+The cancellation helpers live in the worker's implementation file and
+add no members to the exported context.
+
 The TLS class template is defined in `bnio::ssl`. The 0.6.x spelling
 `bnio::ssl::tcp::stream` imports `bnio::ssl::stream` with a using-declaration,
 so both spellings denote the same type in current headers. The defining

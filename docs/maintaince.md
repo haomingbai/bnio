@@ -171,7 +171,10 @@
   responsibility or extract shared traits or helpers.
 - **Avoid parallel duplication.** Do not maintain duplicate operation or
   state-machine implementations across layers or backends when a shared
-  request or trait abstraction can hold the invariant once.
+  request or trait abstraction can hold the invariant once. For a Linux
+  scalar operation, put validation and SQE preparation on the request.
+  Use `io_uring_raw_request_operation` for passive submission. Exercise
+  both a ready descriptor and a validation failure before the worker runs.
 - **Concurrency and lifetime invariants.** Document atomic memory orders, lock
   acquisition order, and self-destruction or reentrancy hazards inline at the
   critical lines.

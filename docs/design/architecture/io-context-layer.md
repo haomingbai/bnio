@@ -373,6 +373,10 @@ The alias `detail::native_request_operation<Request>` names a public
 Linux factories construct `io_uring_*_request` objects from the socket and
 file request headers. BSD factories use `kqueue_*_request` from the socket
 and file operation headers. Only Layer 2 uses its private receiver adapters.
+On Linux the scheduler and the raw native operations share request types.
+The scheduler calls the request's typed completion hook and selects the
+optional probe. The raw adapter always defers valid I/O to the ring.
+
 Detail headers are installable because public inline templates reference them.
 User code should normally include `bnio/io_context.h`, not the detail headers
 directly.

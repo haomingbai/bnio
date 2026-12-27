@@ -373,7 +373,9 @@ detail::native_operation_base                (intrusive node: next, result, flag
     = async_io::bsd_native::kqueue_operation_base       (BSD)
     ├── detail::native_io_operation_base        (io_context::operation_base)
     │     └── detail::native_request_operation<Request>  (platform alias)
-    │           └── detail::native_io_operation<Kind, Request, Receiver>
+    │           ├── detail::native_io_operation<Kind, Request, Receiver>
+    │           └── async_io::detail::receiver_operation<...>  (Linux raw requests)
+    │                 └── async_io::linux_native::io_uring_raw_request_operation<Request, Receiver, AbortResult>
     ├── detail::timer_operation_base
     ├── detail::resolve_operation<Kind, Receiver>
     └── io_context::schedule_sender<Kind>::operation<Receiver>
@@ -391,6 +393,14 @@ output endpoint remain borrowed through completion. Linux binds the pointers
 in a datagram `msghdr` during SQE preparation at the operation's final address.
 BSD retains the same request across readiness notifications. In both cases a
 receiver may destroy the operation as soon as it receives a terminal signal.
+
+The Linux raw accept operation borrows an optional IP endpoint. It owns
+the native address buffer and resets its capacity before each retry. The
+receive-from request owns the message, vector and peer address. Both decode
+the peer before calling the receiver. An error or abort leaves the caller's
+endpoint untouched. An undecodable peer on a successful CQE resets the
+endpoint and preserves the raw result. The [typed receive-from path](architecture/async-io-layer.md#raw-linux-socket-and-file-operations)
+reports a decoding error and zero bytes.
 
 Composite operations can own child operations. For example, the write-all
 sender uses `repeat_until` and submits a `native_io_operation` on each
@@ -589,6 +599,12 @@ collects the corresponding CQEs and closes the ring before delivering
 cancellation callbacks. An operation that finished concurrently keeps its
 actual result. An operation that never obtained an SQE needs no kernel
 cancellation. A request that is already running may delay shutdown.
+
+The [cancellation collector](architecture/async-io-layer.md#error-routing-and-delivery-guarantees)
+keeps the original operation linked until it observes its CQE or closes the
+ring. An acknowledgement for a cancel SQE alone cannot release the target.
+Only the retiring worker changes the inflight list. It stages terminal
+callbacks locally while the ring may still refer to the operation.
 
 On BSD,
 `kqueue_context::queue_exit()` (`src/async_io/bsd/kqueue_context.cpp`) keeps

@@ -56,6 +56,12 @@ in `native_context.h`. These public bases let the scheduler use one
 [initiation and delivery sequence](io-context-read-all-eager.md) while the
 worker retains its own submission or readiness protocol.
 
+On Linux, [raw socket and file operations](async-io-layer.md#raw-linux-socket-and-file-operations)
+share validation and SQE preparation with Layer 3. Their adapter passes
+the signed CQE result and flags to the receiver. Layer 3 chooses whether
+to try immediate I/O and asks the request to convert the result to a
+byte count, descriptor or status.
+
 ## The Ownership Dimension
 
 Each layer is further characterized by whether its types **own** resources or

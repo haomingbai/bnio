@@ -69,6 +69,23 @@ The build selects one of the two native branches shown above.
 requests and operation types. The factories also include `bnio/buffer/basic.h`
 to convert Layer 3 buffers into borrowed native arguments.
 
+The Linux native aggregate also supplies the passive operations. These
+headers share the request types used by the high-level factories above.
+
+```
+bnio/async_io/linux/io_uring_operations.h
+├── io_uring_operations/socket.h
+│   ├── socket_request.h
+│   └── raw_request_operation.h
+├── io_uring_operations/file.h
+│   └── {stream_file,random_access_file}.h
+│       ├── file_request.h
+│       └── raw_request_operation.h
+└── io_uring_operations/raw_request_operation.h
+    ├── io_uring_operations/request_operation.h
+    └── bnio/async_io/detail/receiver_operation.h
+```
+
 ```
 bnio/base.h
 ├── base/config.h
@@ -130,6 +147,7 @@ bnio
 │   │   ├── io_uring_operation_base       intrusive operation node
 │   │   ├── io_uring_task_queue_state     shared queues, eventfd and stop hooks
 │   │   ├── io_uring_request_operation<R> optional probe and SQE preparation
+│   │   ├── io_uring_raw_request_operation<R, Rcv, Abort> passive raw CQE adapter
 │   │   ├── io_uring_file_request         offset and NOWAIT policy
 │   │   ├── io_uring_*_request            socket, file and poll requests
 │   │   └── io_uring_*_operation          concrete I/O operations

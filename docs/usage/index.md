@@ -25,6 +25,15 @@ A request describes one attempt. The connected operation owns the request,
 and the caller keeps its buffers, descriptor and any output endpoint alive
 until completion. Headers and names under `detail` are private.
 
+On Linux, start a native socket or file operation with `bexec::start(op)`
+after binding the [worker's shared state](../design/lifecycle.md#native-shared-state-lifetime).
+Keep driving the worker until delivery. The raw receiver takes
+`set_value(std::error_code, int result, unsigned flags)` or `set_stopped()`.
+Check the error before interpreting the signed result. A successful accept
+can return descriptor zero. For a raw accept or receive-from operation,
+also check the output endpoint if the peer address is required. An
+unrecognized address clears the endpoint and preserves a successful CQE.
+
 For architecture background, see [`../design/architecture.md`](../design/architecture.md).
 For lifetime rules, see [`../design/lifecycle.md`](../design/lifecycle.md).
 For runnable examples, see [`../examples.md`](../examples.md).
