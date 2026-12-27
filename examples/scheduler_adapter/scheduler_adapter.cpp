@@ -4,6 +4,7 @@
 #include <bexec/counting_scope.hpp>
 #include <bexec/just.hpp>
 #include <bexec/on.hpp>
+#include <bexec/receiver.hpp>
 #if defined(__cpp_exceptions)
 #include <bexec/sync_wait.hpp>
 #endif
@@ -55,6 +56,7 @@ struct checked_sender {
                                    bexec::set_stopped_t()>;
 
   template <class Receiver>
+    requires bexec::receiver_of<Receiver, completion_signatures>
   auto connect(Receiver out) const
       noexcept(std::is_nothrow_move_constructible_v<Receiver>) {
     return bexec::connect(source, checked_receiver{std::move(out)});
@@ -185,6 +187,6 @@ int main() {
   if (!round_trip(false) || !round_trip(true)) return 2;
   std::puts("on returned to the caller. A stopped caller rejected the return.");
   if (!throwing_start()) return 3;
-  std::puts("sync_wait rethrew system_error for the stopped target");
+  std::puts("sync_wait rethrew system_error for the stopped target.");
 #endif
 }
