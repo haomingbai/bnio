@@ -52,9 +52,12 @@ IORING_SETUP_COOP_TASKRUN |
     IORING_SETUP_R_DISABLED
 ```
 
-The header spells these through liburing compatibility constants so that the
-default compiles against the supported liburing baseline; the three bits are
-the same values shown above.
+`<bnio/base/linux/setup_flags.h>` exposes the three bits as
+`bnio::base::io_uring_setup_coop_taskrun`,
+`bnio::base::io_uring_setup_single_issuer` and
+`bnio::base::io_uring_setup_r_disabled`. Each constant is zero when the
+system headers omit the flag. The context includes the disabled bit in
+its defaults only when the single-issuer bit is available.
 
 `io_uring_context` automatically adds `R_DISABLED` whenever callers request
 `SINGLE_ISSUER`, even if it was omitted from `setup_flags`. Applications that

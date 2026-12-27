@@ -49,16 +49,28 @@ The public umbrella uses selected native types. The low-level aggregates
 `bnio/base.h` and `bnio/async_io.h` are independent entry points for internal
 code. The Linux aggregate includes the raw io_uring operations.
 
+```
+bnio/base.h
+├── base/config.h
+├── base/{descriptor,socket}.h  (POSIX)
+├── base/linux/{completion_queue_entry,params,probe,ring,
+│               setup_flags,submission_queue_entry}.h  (Linux)
+└── base/bsd/{event,event_list_view,kqueue}.h  (BSD)
+```
+
 ## Namespace Map
 
 ```
 bnio
 ├── base                                  Layer 1: system call wrappers
+│   ├── set_descriptor_nonblocking        POSIX O_NONBLOCK setup
+│   ├── peer_address / local_address      native socket address queries
 │   ├── Linux:
 │   │   ├── ring                          io_uring RAII owner
 │   │   ├── submission_queue_entry        io_uring_sqe* non-owning view
 │   │   ├── completion_queue_entry        io_uring_cqe* non-owning view
 │   │   ├── params                        io_uring_params value type
+│   │   ├── io_uring_setup_*              optional setup flag values
 │   │   └── probe                         io_uring_probe RAII owner
 │   └── BSD:
 │       ├── kqueue                        kqueue fd RAII owner
@@ -73,6 +85,7 @@ bnio
 │   ├── datagram_socket_view              non-owning SOCK_DGRAM socket
 │   ├── ip
 │   │   ├── address                       IPv4/IPv6 address
+│   │   ├── native_family                 IP version to POSIX address family
 │   │   ├── endpoint                      address + port
 │   │   ├── tcp                           TCP protocol tag
 │   │   └── udp                           UDP protocol tag
@@ -109,6 +122,7 @@ bnio
 │   ├── basic_scheduler<Kind>             dispatch/post scheduler handles
 │   └── schedule_sender<Kind>             scheduler sender types
 ├── detail                                Layer 3 internals
+│   ├── open_socket / assign_socket / close_socket   private POSIX ownership helpers
 │   ├── native_task_queue_state           selected native worker group's queue state
 │   ├── map_native_open_error             queue_init failure to run() error code
 │   ├── timer_state_data                  timer heap/list + passive timeout state

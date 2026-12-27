@@ -22,8 +22,9 @@ graph TB
     end
 
     subgraph L1["Layer 1 — bnio::base"]
-        C1_linux["Linux: ring, submission_queue_entry<br/>completion_queue_entry, probe, params"]
+        C1_linux["Linux: ring, submission_queue_entry<br/>completion_queue_entry, probe, params, setup flags"]
         C1_bsd["BSD: kqueue, event, event_list_view"]
+        C1_posix["POSIX descriptor flags and socket address queries"]
     end
 
     subgraph SYS["System"]
@@ -60,9 +61,15 @@ are **non-owning references**:
 | Layer 3 (`io_context`) | `mutable_buffer`, `const_buffer`, `dynamic_string_buffer` | `tcp::socket`, `tcp::acceptor`, `udp::socket`, `ssl::context`, `ssl::tcp::stream`, `io_context` |
 
 Layer 2 provides non-owning views and value types. Each native worker of
-`io_context` owns a layer-2 event loop for its platform. Layer 3 socket
-owners delegate descriptor setup and cleanup to the shared POSIX helpers
-in layer 2.
+`io_context` owns a Layer 2 event loop for its platform. Layer 3 socket owners
+use private helpers in `src/posix/socket_helpers.h` for descriptor creation,
+adoption and cleanup. These helpers call `base::set_descriptor_nonblocking`
+to set `O_NONBLOCK` on adopted descriptors. BSD requests and the BSD wake
+pipe use the same Layer 1 operation.
+
+`async_io::ip::native_family` converts an IP version to a POSIX address
+family. DNS uses `AF_UNSPEC` to allow either version. A socket owner given
+an unspecified IP protocol reports `EAFNOSUPPORT` before creating an fd.
 
 ## Layer Dependency Graph
 

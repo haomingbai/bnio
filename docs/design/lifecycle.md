@@ -155,8 +155,11 @@ void bad() {
 ### Rule 4: `view()` returns a non-owning reference — do not outlive the owner
 
 `tcp_socket::view()`, `tcp_acceptor::view()`, and similar methods return
-non-owning views holding the owner's fd value. The view is valid only as long
-as the owner exists.
+non-owning views holding the owner's fd value. Keep the descriptor open
+and bound to the same resource while a view is in use. The Layer 3 socket
+helpers close a replaced descriptor during `assign()`. On failure to set
+`O_NONBLOCK`, they leave the owner closed and preserve the setup error for
+the accept sender. The Layer 1 flag operation never takes ownership.
 
 ```cpp
 // RIGHT — high-level stream API keeps the owner explicit
@@ -400,6 +403,8 @@ own unique resources:
 | `base::kqueue` | kqueue fd |
 | `tcp_socket` | socket file descriptor |
 | `tcp_acceptor` | socket file descriptor |
+| `udp::socket` | UDP socket file descriptor |
+| `local::stream_socket`, `local::stream_acceptor`, `local::datagram_socket` | AF_UNIX socket file descriptor |
 | `ssl::context` | `SSL_CTX*` |
 | `ssl::tcp::stream<NextLayer>` | `SSL*` + `BIO*` + `NextLayer` |
 

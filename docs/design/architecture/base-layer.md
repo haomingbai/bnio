@@ -11,6 +11,26 @@ On BSD, maps the `kqueue`/`kevent` C API to C++ objects following the same
 pattern: `base::kqueue` owns the kqueue fd, and `base::event` wraps `struct
 kevent`.
 
+### POSIX descriptor flags and socket queries
+
+`<bnio/base.h>` includes `base/descriptor.h` and `base/socket.h` on both
+POSIX backends. `base::set_descriptor_nonblocking(fd)` reads the current
+file status flags with `fcntl(2)`. The overload taking `(fd, flags)` accepts
+an existing `F_GETFL` result, including a failure with `errno` still set.
+It preserves other flags, skips `F_SETFL` when already nonblocking and
+returns zero or negative `errno`. Both overloads borrow the descriptor.
+
+`base::peer_address` and `base::local_address` wrap `getpeername(2)` and
+`getsockname(2)`. Layer 2 converts the native address to an endpoint.
+Layer 3 socket owners handle closing and replacing descriptors.
+
+### Linux setup flag values
+
+`base/linux/setup_flags.h` exposes `io_uring_setup_coop_taskrun`,
+`io_uring_setup_single_issuer` and `io_uring_setup_r_disabled` in `bnio::base`.
+Each equals the matching liburing flag or zero when system headers omit it.
+Layer 2 chooses the [default flags and retry policy](../io_uring-setup.md).
+
 ### `ring` — io_uring Instance Owner
 
 RAII wrapper around `struct io_uring`. **The sole owner of an `io_uring`

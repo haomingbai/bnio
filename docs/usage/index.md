@@ -752,6 +752,11 @@ old descriptor first. Even assigning the same descriptor restores
 description. If setup fails, the transferred socket is closed. Check
 `is_open()` before use. A negative descriptor clears the owner.
 
+For a borrowed fd, `bnio::base::set_descriptor_nonblocking(fd)` from
+`<bnio/base/descriptor.h>` sets the same status flag without taking
+ownership. It returns zero on success and a negative errno on failure.
+The caller remains responsible for closing the descriptor.
+
 `release()` transfers descriptor ownership to the caller. Neither `release()`
 nor `assign()` cancels outstanding work. `shutdown(how)` only disables one
 or both directions of a connected stream socket. It leaves the descriptor

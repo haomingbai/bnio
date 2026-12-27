@@ -30,12 +30,18 @@ This repository is a CMake-based C++20 async I/O library.
 > `base/bsd/`.
 
 - `base/config.h` — base-layer compile-time knobs.
+- `base/descriptor.h` — shared POSIX `O_NONBLOCK` setup via `fcntl(2)`.
+- `base/socket.h` — local and peer socket address queries.
+- `base/wake_channel.h` — selects the Linux eventfd or BSD pipe wrapper.
 - `base/linux/ring.h` — RAII `io_uring` owner.
 - `base/linux/submission_queue_entry.h` — non-owning `io_uring_sqe` view.
 - `base/linux/completion_queue_entry.h` — non-owning `io_uring_cqe` view.
 - `base/linux/params.h` — `io_uring_params` value type.
 - `base/linux/probe.h` — RAII `io_uring_probe` owner.
-- `base/linux/liburing.h` — liburing version/feature detection.
+- `base/linux/liburing.h` — liburing header compatibility and internal
+  SQE/CQE user-data helpers.
+- `base/linux/setup_flags.h` — compatibility values for the optional
+  cooperative task-run, single-issuer and disabled-ring flags.
 - `base/bsd/kqueue.h` — RAII `kqueue` fd owner.
 - `base/bsd/event.h` — `struct kevent` wrapper.
 - `base/bsd/event_list_view.h` — non-owning view over `kevent` arrays.
@@ -65,6 +71,8 @@ This repository is a CMake-based C++20 async I/O library.
   stored in the shared task-queue `life_state`.
 - `config.h` — async_io compile-time knobs.
 - `ip/address.h` — IPv4/IPv6 address value type.
+- `ip/native_family.h` — translates IP versions to POSIX address families for
+  both DNS hints and socket creation.
 - `ip/endpoint.h` — address + port value type.
 - `ip/tcp.h` — TCP protocol tag.
 - `ip/udp.h` — UDP protocol tag.
@@ -262,7 +270,6 @@ High-level async runtime, stream owners, and buffer types.
 - `src/async_io/posix/` — POSIX-shared async_io implementations:
   - `address.cpp` — IP values and bounded parsing for both backends.
   - `tcp_endpoint.cpp`, `local_endpoint.cpp` — IP and local endpoint values.
-  - `socket.h` — private descriptor setup, adoption and close helpers for socket owners.
   - `native_address.h` — selects the native namespace for the configured backend.
   - `dns.cpp`, `socket_address.cpp`, `socket_view.cpp` — DNS resolution,
     checked native address conversion and synchronous socket operations.
@@ -288,6 +295,8 @@ High-level async runtime, stream owners, and buffer types.
   delivers ready timers from the context's own list.
 - `src/posix/tcp.cpp` — TCP socket and acceptor methods.
 - `src/posix/local.cpp` — local (AF_UNIX) socket and acceptor methods.
+- `src/posix/socket_helpers.h` — private descriptor creation, adoption and
+  close helpers shared by TCP, UDP and local socket owners.
 - `src/posix/ssl.cpp` — SSL base layer: OpenSSL error category,
   `ssl::base::context_base` ownership, and `ssl::base::context_view`
   operations.
@@ -303,9 +312,9 @@ the `basic`, `integration`, and `stress` CTest labels.
   `local_endpoint`, Linux/BSD `socket_address` and `local_socket_address`,
   io_uring/kqueue operation traits, kqueue helper, and header
   self-containment.
-- `tests/basic/base/` — Linux base-layer unit tests: SQE, CQE, params, probe,
-  and header self-containment.
-- `tests/basic/base_bsd/` — BSD base-layer header self-containment.
+- `tests/basic/base/` — Linux SQE, CQE, params, probe and header tests,
+  plus POSIX descriptor tests shared with BSD.
+- `tests/basic/base_bsd/` — BSD base-layer header and POSIX descriptor tests.
 - `tests/basic/io_context/` — high-level unit tests: buffer, transfer progress
   and error normalization, sender concepts,
   timer state, stop-state API, header self-containment, and the SSL
