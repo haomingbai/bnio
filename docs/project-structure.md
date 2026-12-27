@@ -137,6 +137,8 @@ High-level async runtime, stream owners, and buffer types.
 - `io_context.h` — public platform-neutral `io_context` umbrella.
 - `common/error_code.h` — shared empty `std::error_code` sentinel for async-I/O
   completion hot paths (internal implementation detail).
+- `common/manual_storage.h` — aligned inline storage for immovable child
+  operation states in TLS senders and stress tests.
 - `detail/posix/io_context/class.h` — the shared `io_context` class definition and
   scheduler surface. The public umbrella supplies CPOs separately.
 - `detail/posix/io_context/native_context.h` — selects the native context,
@@ -315,6 +317,8 @@ the `basic`, `integration`, and `stress` CTest labels.
 - `tests/basic/base/` — Linux SQE, CQE, params, probe and header tests,
   plus POSIX descriptor tests shared with BSD.
 - `tests/basic/base_bsd/` — BSD base-layer header and POSIX descriptor tests.
+- `tests/basic/common/` — lifetime, replacement, alignment and exception tests
+  for inline storage and independent compilation of all common headers.
 - `tests/basic/io_context/` — high-level unit tests: buffer, transfer progress
   and error normalization, sender concepts,
   timer state, stop-state API, header self-containment, and the SSL

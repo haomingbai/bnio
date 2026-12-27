@@ -132,10 +132,11 @@
   - Keep the intentional shared-state bridge between `io_context` and native
     workers (`task_queue_state`) behind narrow methods on that state rather
     than leaking backend `#if` branches into `src/posix/`.
-- **No external `detail::` dependencies.** Depend only on `bexec`'s public
-  API; never `#include <bexec/detail/...>` or reference `bexec::detail::*`.
-  Internal non-movable storage and helper primitives belong under
-  `bnio::detail` (for example, under `include/bnio/common/`).
+- **No external private dependencies.** Use only the public `bexec` API,
+  including in tests and benchmarks. Never include headers from its
+  `detail/` directory or reference names in its `detail` namespace.
+  Store non-movable child operations with the `bnio::detail` utilities
+  in `include/bnio/common/manual_storage.h`.
 - **Protocol, transport, and platform isolation:**
   - Keep generic Layer 3 algorithms (such as `transfer_all`) and TLS state
     machines (`ssl/detail/`) decoupled from concrete socket types, concrete

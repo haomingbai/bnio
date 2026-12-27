@@ -372,10 +372,19 @@ select the backend at build time.
 
 Composite operations can own child operations. For example, the write-all
 sender uses `repeat_until` and submits a `native_io_operation` on each
-iteration. TLS transport operations use one in-place `manual_variant` for
-the active read, write or completion post. The step starts the operation
-returned by emplacement directly. Handshake retry has a single child type
-and uses `manual_lifetime`. Both paths store the child in the operation.
+iteration. The TLS handshake and shutdown driver uses
+`bnio::detail::manual_variant<Ts...>` for the active transport read, write
+or completion post. A TLS application step needs just the read and write
+alternatives. Handshake retry uses a separate `bnio::detail::manual_lifetime<T>`
+for its factory's single child type.
+
+Both [storage utilities](../../include/bnio/common/manual_storage.h) destroy
+the old child before invoking the next factory. They construct the result
+directly in aligned storage and mark it active only after construction
+succeeds. If the factory throws, the slot stays empty. Reset clears the
+active marker before invoking the destructor, so a reentrant reset is safe.
+The driver serializes replacement. No storage access is safe after a terminal
+receiver destroys the parent.
 
 Handshake and shutdown each have at most one outstanding child. The
 shared driver stores its state or next action in one atomic slot. A child

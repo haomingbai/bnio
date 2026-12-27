@@ -487,6 +487,12 @@ attempt uses `async_write_some()` and enters the same passive I/O path.
 
 #### SSL Use of the Same Pattern
 
+TLS child operations use the [inline storage utilities](../../../include/bnio/common/manual_storage.h).
+The read, write and post alternatives share a buffer sized and aligned for
+the largest requirements. A separate slot holds the handshake retry
+operation. Connecting the child directly in the slot supports an immovable
+operation state without an allocation by the storage utility.
+
 `ssl::tcp::stream` already drives OpenSSL through a state machine. The transport side
 now always uses the lower layer's `async_read_some*` and `async_write_some*`
 because BIO flush/refill operations need native-attempt semantics. Plaintext

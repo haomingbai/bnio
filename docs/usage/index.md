@@ -608,6 +608,11 @@ for callback-driven pauses (see below). `async_shutdown()` sends
 the primitive used for SNI-driven context switching before or during the
 handshake.
 
+The resume sender can connect to an immovable operation state. The handshake
+stores that child inline and destroys it before invoking the next resume
+factory. Keep any resources borrowed by the child alive until its completion.
+The factory and OpenSSL can still allocate memory of their own.
+
 ```cpp
 bnio::io_context ctx;
 auto scheduler = ctx.get_post_scheduler();

@@ -41,6 +41,8 @@ bnio/bnio.h  (umbrella)
 │           stream}.h
 │       ├── ssl/base/{bio_pair, context_base, context_view, errors}.h
 │       ├── ssl/detail/{callback_slot, owned_callback}.h
+│       ├── ssl/detail/{state_machine, handshake_retry, read_write/step}.h
+│       │   └── common/manual_storage.h
 │       └── ssl/tcp/{stream_class, stream_operations}.h
 └── bnio/export.h
 ```
@@ -122,6 +124,8 @@ bnio
 │   ├── basic_scheduler<Kind>             dispatch/post scheduler handles
 │   └── schedule_sender<Kind>             scheduler sender types
 ├── detail                                Layer 3 internals
+│   ├── manual_lifetime<T>                one immovable child in inline storage
+│   ├── manual_variant<Ts...>             shared space for mutually exclusive children
 │   ├── open_socket / assign_socket / close_socket   private POSIX ownership helpers
 │   ├── native_task_queue_state           selected native worker group's queue state
 │   ├── map_native_open_error             queue_init failure to run() error code

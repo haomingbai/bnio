@@ -68,6 +68,12 @@ translation units. The ABI unit is therefore:
 
 > **bnio version + exact bexec version + binary dependency ABI set**
 
+The inline storage in `bnio/common/manual_storage.h` uses only the C++
+standard library. It contributes no exported functions. TLS child operation
+types still depend on the public bexec sender and receiver interfaces.
+Keep their template instantiations consistent across translation units
+and rebuild consumers when changing the implementation of these types.
+
 Pin the exact bexec version used to build bnio; any bexec change — including a
 patch release — is an ABI change and requires rebuilding and re-verifying bnio
 and its consumers. The build system pins the version used by the release
