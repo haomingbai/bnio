@@ -12,6 +12,7 @@
 #if defined(BNIO_HAS_IO_CONTEXT_POSIX)
 #include <bnio/detail/posix/io_context/class.h>
 #include <bnio/detail/posix/io_context/native_io.h>
+#include <bnio/io_context_cpo.h>
 #else
 #error "bnio::io_context requires a POSIX native backend."
 #endif

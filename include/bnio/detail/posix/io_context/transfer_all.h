@@ -7,8 +7,12 @@
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_TRANSFER_ALL_H_
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_TRANSFER_ALL_H_
 
+#include <bnio/async_io/descriptor_view.h>
+#include <bnio/async_io/random_access_file.h>
+#include <bnio/buffer/basic.h>
 #include <bnio/common/error_code.h>
 #include <bnio/common/status_value.h>
+#include <bnio/common/stop_requested.h>
 #include <bnio/detail/posix/io_context/native_io_sender.h>
 
 #include <bexec/repeat_until.hpp>
@@ -16,11 +20,21 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 
 /** @cond BNIO_DETAIL */
 namespace bnio::detail {
+
+template <class Handle, bool Writing>
+struct transfer_traits {
+  /** Returns the native error for handle families without a specialization. */
+  [[nodiscard]] static std::error_code normalize_error(std::error_code error,
+                                                       std::size_t) noexcept {
+    return error;
+  }
+};
 
 // Read/write direction, handle family and request preparation are fixed
 // when creating the sender. Only the first attempt may probe eagerly.
@@ -73,18 +87,10 @@ template <class State>
   state.done = ec || bytes == 0 || bytes == remaining;
   if constexpr (State::writing) {
     if (!ec && !bytes) return std::make_error_code(std::errc::broken_pipe);
-    if constexpr (std::same_as<typename State::handle_type,
-                               async_io::local::stream_socket_view>) {
-      // A partial local send proves the socket was connected. Peer loss
-      // can surface via the send itself or a readiness event's SO_ERROR.
-      if (ec && state.transferred &&
-          (ec == std::errc::not_connected ||
-           ec == std::errc::connection_reset)) {
-        return std::make_error_code(std::errc::broken_pipe);
-      }
-    }
   }
-  return ec;
+  return transfer_traits<typename State::handle_type,
+                         State::writing>::normalize_error(ec,
+                                                          state.transferred);
 }
 
 // Only the status travels through the loop. The state owns the cumulative

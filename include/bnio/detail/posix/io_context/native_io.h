@@ -7,6 +7,7 @@
 #ifndef BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_H_
 #define BNIO_DETAIL_POSIX_IO_CONTEXT_NATIVE_IO_H_
 
+#include <bnio/async_io/local/socket_view.h>
 #include <bnio/detail/posix/io_context/class.h>
 
 #if defined(BNIO_HAS_IO_CONTEXT_LINUX)
@@ -23,6 +24,30 @@
 #include <bnio/detail/posix/io_context/stream_file_io.h>
 #include <bnio/detail/posix/io_context/timer_wait.h>
 #include <bnio/detail/posix/io_context/transfer_all.h>
+
+#include <cstddef>
+#include <system_error>
+
+/** @cond BNIO_DETAIL */
+namespace bnio::detail {
+
+template <>
+struct transfer_traits<async_io::local::stream_socket_view, true> {
+  [[nodiscard]] static std::error_code normalize_error(
+      std::error_code error, std::size_t transferred) noexcept {
+    // Preserve startup errors. Once bytes were written, peer loss is a
+    // broken pipe for the whole-buffer local stream operation.
+    if (!error || transferred == 0) return error;
+    if (error == std::errc::not_connected ||
+        error == std::errc::connection_reset) {
+      return std::make_error_code(std::errc::broken_pipe);
+    }
+    return error;
+  }
+};
+
+}  // namespace bnio::detail
+/** @endcond */
 
 namespace bnio {
 

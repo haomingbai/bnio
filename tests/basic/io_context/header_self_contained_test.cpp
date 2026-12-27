@@ -1,23 +1,18 @@
-#if defined(BNIO_HEADER_TEST_BUFFER)
-#include <bnio/buffer.h>
-#elif defined(BNIO_HEADER_TEST_IO_CONTEXT)
-#include <bnio/io_context.h>
-#elif defined(BNIO_HEADER_TEST_NATIVE_CONTEXT)
-#include <bnio/detail/posix/io_context/native_context.h>
-#elif defined(BNIO_HEADER_TEST_IO_CONTEXT_CPO)
-#include <bnio/io_context_cpo.h>
-#elif defined(BNIO_HEADER_TEST_IP)
-#include <bnio/ip.h>
-#elif defined(BNIO_HEADER_TEST_SSL)
-#include <bnio/ssl.h>
-#elif defined(BNIO_HEADER_TEST_TCP)
-#include <bnio/tcp.h>
-#elif defined(BNIO_HEADER_TEST_UDP)
-#include <bnio/udp.h>
-#else
-#error "missing header self-contained test definition"
-#endif
+#include BNIO_HEADER_TEST_FILE
 
 #include <gtest/gtest.h>
 
+#include <type_traits>
+
 TEST(HeaderSelfContainedTest, compiles) { SUCCEED(); }
+
+#if defined(BNIO_HEADER_TEST_IO_CONTEXT)
+static_assert(
+    std::is_same_v<decltype(bnio::async_read), const bnio::async_read_t>);
+static_assert(
+    std::is_same_v<decltype(bnio::async_write), const bnio::async_write_t>);
+static_assert(
+    std::is_same_v<decltype(bnio::async_poll), const bnio::async_poll_t>);
+static_assert(
+    std::is_same_v<decltype(bnio::async_resolve), const bnio::async_resolve_t>);
+#endif

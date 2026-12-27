@@ -21,7 +21,7 @@ struct scripted_transfer {
   bool done = false;
 
   auto make_sender() noexcept {
-    return bexec::just(transferred ? error : std::error_code{},
+    return bexec::just(transferred ? error : bnio::detail::empty_error_code,
                        transferred ? count : std::size_t{2});
   }
   std::size_t remaining() const noexcept { return 4 - transferred; }
@@ -56,11 +56,26 @@ TEST(TransferTest, peer_loss_after_progress_is_specific_to_local_writes) {
     scripted_transfer<local, true> first{ec, 0};
     EXPECT_EQ(bnio::detail::finish_step(first, ec, 0), ec);
     EXPECT_EQ(first.transferred, 0u);
+    EXPECT_TRUE(first.done);
+    scripted_transfer<local, true> partial{ec, 1};
+    EXPECT_EQ(bnio::detail::finish_step(partial, ec, 1),
+              std::errc::broken_pipe);
+    EXPECT_EQ(partial.transferred, 1u);
+    EXPECT_TRUE(partial.done);
     check_step<local, true>(ec, 0, std::make_error_code(std::errc::broken_pipe),
                             2);
     check_step<local, false>(ec, 0, ec, 2);
     check_step<ip, true>(ec, 0, ec, 2);
   }
+}
+
+TEST(TransferTest, zero_length_steps_and_unrelated_errors_keep_their_meaning) {
+  const auto error = std::make_error_code(std::errc::permission_denied);
+  check_step<local, true>(error, 1, error, 3);
+  check_step<local, true>({}, 0, std::make_error_code(std::errc::broken_pipe),
+                          2);
+  check_step<local, false>({}, 0, {}, 2);
+  check_step<local, true>({}, 2, {}, 4);
 }
 
 }  // namespace

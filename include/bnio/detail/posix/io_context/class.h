@@ -22,7 +22,6 @@
 #include <bnio/detail/posix/io_context/steady_timer.h>
 #include <bnio/detail/posix/io_context/timer_types.h>
 #include <bnio/export.h>
-#include <bnio/io_context_cpo.h>
 #include <bnio/ip.h>
 
 #include <atomic>
