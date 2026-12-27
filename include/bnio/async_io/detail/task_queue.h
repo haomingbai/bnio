@@ -18,7 +18,20 @@
 #include <mutex>
 #include <utility>
 
+/** @cond BNIO_DETAIL */
 namespace bnio::async_io::detail {
+
+// Detach each task before execute() can destroy it or reuse its storage.
+template <class Operation>
+[[nodiscard]] inline bool execute_tasks(Operation* tasks) noexcept {
+  if (tasks == nullptr) return false;
+  do {
+    Operation* current = tasks;
+    tasks = std::exchange(current->next, nullptr);
+    current->execute();
+  } while (tasks != nullptr);
+  return true;
+}
 
 // Only the owning worker touches the local queues. The backend selects the
 // link used while an I/O operation is queued, independently of its CPU link.
@@ -124,6 +137,12 @@ struct task_queue_state {
     return cpu_head.exchange(nullptr, std::memory_order_acquire);
   }
 
+  // Take one batch. Reentrant publications belong to a later drain.
+  // As with drain_io_stopped(), no submit_lock may span a callback.
+  [[nodiscard]] bool drain_cpu_all() noexcept {
+    return execute_tasks(pop_cpu_all());
+  }
+
   void push_io(IoOperation& operation) noexcept {
     auto* head = io_head.load(std::memory_order_relaxed);
     do {
@@ -217,5 +236,6 @@ struct task_queue_state {
 };
 
 }  // namespace bnio::async_io::detail
+/** @endcond */
 
 #endif  // BNIO_ASYNC_IO_DETAIL_TASK_QUEUE_H_

@@ -1,3 +1,4 @@
+#include <bnio/async_io/bsd/kqueue_operations/core.h>
 #include <bnio/io_context.h>
 #include <gtest/gtest.h>
 #include <poll.h>

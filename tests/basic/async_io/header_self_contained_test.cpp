@@ -8,6 +8,8 @@
 #include <bnio/async_io/descriptor_view.h>
 #elif defined(BNIO_HEADER_TEST_DNS)
 #include <bnio/async_io/dns.h>
+#elif defined(BNIO_HEADER_TEST_TASK_QUEUE)
+#include <bnio/async_io/detail/task_queue.h>
 #elif defined(BNIO_HEADER_TEST_IP_ADDRESS)
 #include <bnio/async_io/ip/address.h>
 #elif defined(BNIO_HEADER_TEST_IP_ENDPOINT)

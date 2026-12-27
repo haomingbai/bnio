@@ -3,6 +3,8 @@
  * @brief io_uring_context event loop: run, spin, wait, and finish phases.
  */
 
+#include <bnio/async_io/detail/task_queue.h>
+
 #include <cassert>
 #include <cerrno>
 
@@ -106,7 +108,7 @@ io_uring_operation_base* io_uring_context::fetch_cpu_task() noexcept {
 }
 
 bool io_uring_context::run_cpu_batch() noexcept {
-  return execute_tasks(fetch_cpu_task());
+  return async_io::detail::execute_tasks(fetch_cpu_task());
 }
 
 bool io_uring_context::consume_timeout_operations() noexcept {
@@ -139,7 +141,7 @@ io_uring_context::handle_run_ready_tasks() noexcept {
     // Either batch can request stop. The extra shared batch does not
     // count toward the next interval or replace the timer and I/O checks.
     if (should_finish()) return run_phase::finish_drain;
-    execute_tasks(global_state_->pop_cpu_all());
+    (void)global_state_->drain_cpu_all();
     if (should_finish()) return run_phase::finish_drain;
     (void)consume_timeout_operations();
     (void)consume_io_tasks();

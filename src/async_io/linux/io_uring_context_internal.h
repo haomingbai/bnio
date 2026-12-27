@@ -4,8 +4,6 @@
 
 #include <bnio/async_io/linux/io_uring_context.h>
 
-#include "../execute_tasks.h"
-
 namespace bnio::async_io::linux_native {
 
 inline void io_uring_context::operation_queue::push(
@@ -30,8 +28,6 @@ io_uring_context::operation_queue::pop_all() noexcept {
   head = nullptr;
   return operations;
 }
-
-using async_io::detail::execute_tasks;
 
 struct io_uring_context::cqe_data {
   void* user_data = nullptr;

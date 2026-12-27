@@ -4,8 +4,6 @@
 
 #include <bnio/async_io/bsd/kqueue_context.h>
 
-#include "../execute_tasks.h"
-
 namespace bnio::async_io::bsd_native {
 
 // A finite kevent timeout is relative. Reusing it after EINTR would add
@@ -37,8 +35,6 @@ kqueue_context::operation_queue::pop_all() noexcept {
   head = nullptr;
   return operations;
 }
-
-using async_io::detail::execute_tasks;
 
 }  // namespace bnio::async_io::bsd_native
 

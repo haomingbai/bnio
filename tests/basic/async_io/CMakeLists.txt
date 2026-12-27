@@ -50,6 +50,7 @@ bnio_add_basic_async_io_header_test(buffer_view BNIO_HEADER_TEST_BUFFER_VIEW)
 bnio_add_basic_async_io_header_test(descriptor_view
                                     BNIO_HEADER_TEST_DESCRIPTOR_VIEW)
 bnio_add_basic_async_io_header_test(dns BNIO_HEADER_TEST_DNS)
+bnio_add_basic_async_io_header_test(task_queue BNIO_HEADER_TEST_TASK_QUEUE)
 bnio_add_basic_async_io_header_test(ip_address BNIO_HEADER_TEST_IP_ADDRESS)
 bnio_add_basic_async_io_header_test(ip_endpoint BNIO_HEADER_TEST_IP_ENDPOINT)
 bnio_add_basic_async_io_header_test(ip_tcp BNIO_HEADER_TEST_IP_TCP)

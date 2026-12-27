@@ -10,8 +10,6 @@
 #include <mutex>
 #include <utility>
 
-#include "../async_io/execute_tasks.h"
-
 namespace bnio {
 
 thread_local io_context* io_context::current_context_ = nullptr;
@@ -272,8 +270,7 @@ void io_context::drain_shared_queues_for_stop() noexcept {
   // into user code. Scan all sources even when the first one had work.
   complete_stop();
   for (;;) {
-    const bool cpu =
-        async_io::detail::execute_tasks(global_state_.pop_cpu_all());
+    const bool cpu = global_state_.drain_cpu_all();
     const bool io = global_state_.drain_io_stopped();
     const bool timers = drain_ready_timers();
     if (!cpu && !io && !timers) return;
