@@ -10,6 +10,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 #include "../../support/io_context/io_context_runtime_test_support.h"
@@ -318,6 +319,77 @@ TEST(IoContextSchedulerTest,
   EXPECT_TRUE(state->completed_during_start);
   EXPECT_EQ(state->order.size(), 1);
   EXPECT_EQ(state->order[0], 42);
+}
+
+void check_each_scheduler(auto check) {
+  bnio::io_context dispatch, post, defer;
+  check(dispatch.get_dispatch_scheduler());
+  check(post.get_post_scheduler());
+  check(defer.get_defer_scheduler());
+}
+
+TEST(IoContextSchedulerTest, shutdown_drains_queued_work_then_rejects_inline) {
+  struct result {
+    unsigned& calls;
+    void set_value(std::error_code ec) noexcept {
+      EXPECT_EQ(ec, std::errc::operation_canceled);
+      ++calls;
+    }
+    void set_stopped() noexcept { ADD_FAILURE(); }
+  };
+  check_each_scheduler([](auto scheduler) {
+    auto& ctx = scheduler.context();
+    ctx.request_stop();
+    // Phase 1 still accepts work. With no worker, stop() drains it here.
+    unsigned queued = 0, rejected = 0;
+    auto pending = bexec::connect(bexec::schedule(scheduler), result{queued});
+    bexec::start(pending);
+    EXPECT_EQ(queued, 0u);
+    ctx.stop();
+    EXPECT_EQ(queued, 1u);
+
+    auto late = bexec::connect(bexec::schedule(scheduler), result{rejected});
+    bexec::start(late);
+    EXPECT_EQ(rejected, 1u);
+  });
+}
+
+TEST(IoContextSchedulerTest, token_wins_during_drain_and_inline_rejection) {
+  check_each_scheduler([](auto scheduler) {
+    bexec::inplace_stop_source source;
+    stopped_schedule_receiver receiver;
+    receiver.env = stop_env{source.get_token()};
+    auto pending = bexec::connect(bexec::schedule(scheduler), receiver);
+    bexec::start(pending);
+    EXPECT_EQ(receiver.state->signal, signal_kind::none);
+    source.request_stop();
+    scheduler.context().stop();
+    EXPECT_EQ(receiver.state->signal, signal_kind::stopped);
+    EXPECT_EQ(receiver.state->completions, 1u);
+
+    receiver.state->signal = signal_kind::none;
+    auto late = bexec::connect(bexec::schedule(scheduler), receiver);
+    bexec::start(late);
+    EXPECT_EQ(receiver.state->signal, signal_kind::stopped);
+    EXPECT_EQ(receiver.state->completions, 2u);
+  });
+}
+
+TEST(IoContextSchedulerTest, shutdown_status_reaches_then_when_all_and_wait) {
+  bnio::io_context ctx;
+  ctx.stop();
+  auto classified = bexec::schedule(ctx.get_dispatch_scheduler()) |
+                    bexec::then([](std::error_code ec) noexcept {
+                      return ec == std::errc::operation_canceled;
+                    });
+  auto result = bexec::this_thread::sync_wait(bexec::when_all(
+      std::move(classified), bexec::schedule(ctx.get_post_scheduler()),
+      bexec::schedule(ctx.get_defer_scheduler())));
+  ASSERT_TRUE(result);
+  const auto& [canceled, post, defer] = *result;
+  EXPECT_TRUE(canceled);
+  EXPECT_EQ(post, std::errc::operation_canceled);
+  EXPECT_EQ(defer, std::errc::operation_canceled);
 }
 
 TEST(IoContextSchedulerTest, scheduler_schedule_pre_stopped_token_stops) {
