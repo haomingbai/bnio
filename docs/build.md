@@ -14,7 +14,7 @@ see [`usage/index.md`](usage/index.md); for runnable samples see
 | CMake         | 3.20            |                                      |
 | liburing      | 2.1             | Linux only; `pkg-config` required    |
 | OpenSSL       | 1.1.1           | Required with `BNIO_ENABLE_SSL=ON`   |
-| bexec         | 0.3.0           | Package, source tree, or FetchContent |
+| bexec         | 0.3.0           | Package, source tree, or FetchContent (default `FETCH`/release: `v0.4.0`) |
 
 Linux builds use the liburing version reported by `pkg-config`. With
 liburing 2.1 through 2.3 the base layer enables disabled rings through
@@ -58,7 +58,7 @@ with `ctest --test-dir build -R '<case name>' --output-on-failure`.
 | `BNIO_BEXEC_PROVIDER`          | `AUTO`       | `AUTO`, `FIND_PACKAGE`, `SOURCE`, `FETCH`     |
 | `BNIO_BEXEC_MIN_VERSION`       | `0.3.0`      | Lower bound for installed bexec packages     |
 | `BNIO_BEXEC_SOURCE_DIR`        | empty        | Path used by the `SOURCE` provider            |
-| `BNIO_BEXEC_GIT_TAG`           | `v0.3.0`     | Git ref used by the `FETCH` provider          |
+| `BNIO_BEXEC_GIT_TAG`           | `v0.4.0`     | Git ref used by the `FETCH` provider          |
 
 When `bnio` is included with `add_subdirectory()` or `FetchContent`, tests,
 examples, and installation rules default to off so they do not modify the
@@ -124,11 +124,13 @@ cmake -S . -B build -DBNIO_BEXEC_PROVIDER=FETCH
 `BNIO_BEXEC_SOURCE_DIR` when set, tries `find_package(bexec CONFIG)`, and
 finally falls back to `FETCH`.
 
-The `FETCH` provider and release build both use bexec `v0.3.0` by default.
-The installed CMake and pkg-config packages require bexec 0.3.0 or newer.
-For `SOURCE` or an existing target, supply a compatible checkout yourself.
-Because bexec is header-only, build bnio and all consumers with the same
-bexec version.
+The `FETCH` provider and release build both use bexec `v0.4.0` by default.
+The installed CMake and pkg-config packages require bexec 0.3.0 or newer
+(`BNIO_BEXEC_MIN_VERSION=0.3.0`), so manual builds using `FIND_PACKAGE`,
+`SOURCE`, or `-DBNIO_BEXEC_GIT_TAG=v0.3.0` remain supported with both
+bexec `v0.3.0` and `v0.4.0`. For `SOURCE` or an existing target, supply a
+compatible checkout yourself. Because bexec is header-only, build bnio and
+all consumers with the same bexec version.
 
 When upgrading, use a fresh build directory or clear the old version
 settings in the CMake cache.
