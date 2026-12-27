@@ -51,14 +51,14 @@ struct io_state {
   static constexpr bool nothrow_move =
       std::is_nothrow_move_constructible_v<scheduler_type> &&
       std::is_nothrow_move_constructible_v<Holder>;
-  io_state(scheduler_type&& scheduler, tcp::stream<NextLayer>& stream,
+  io_state(scheduler_type&& scheduler, bnio::ssl::stream<NextLayer>& stream,
            Holder&& buffer) noexcept(nothrow_move)
       : scheduler(std::move(scheduler)),
         stream(&stream),
         buffer(std::move(buffer)) {}
 
   scheduler_type scheduler;
-  tcp::stream<NextLayer>* stream;
+  bnio::ssl::stream<NextLayer>* stream;
   Holder buffer;
   std::size_t bytes = 0;
   io_phase phase = io_phase::application;

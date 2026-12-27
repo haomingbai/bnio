@@ -51,6 +51,7 @@ if(BNIO_ENABLE_SSL)
   bnio_add_basic_io_context_test(ssl_handshake_retry_runtime
                                  ssl_handshake_retry_runtime_test.cpp
                                  PROPERTIES TIMEOUT 20)
+  bnio_add_basic_io_context_test(ssl_transport ssl_transport_test.cpp)
 endif()
 bnio_add_basic_io_context_test(dns dns_test.cpp)
 bnio_add_basic_io_context_test(timer_state timer_state_test.cpp)
@@ -75,4 +76,5 @@ endif()
 bnio_add_header_test(io_context socket_sender detail/socket_sender.h)
 if(BNIO_ENABLE_SSL)
   bnio_add_header_test(io_context ssl ssl.h)
+  bnio_add_header_directory(io_context ssl ssl_)
 endif()

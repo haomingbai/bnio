@@ -163,7 +163,7 @@ struct sync_transport {
   const sync_transport& lowest_layer() const noexcept { return *this; }
 
   template <class Scheduler>
-  auto async_write_some(Scheduler&, bnio::const_buffer buffer, int) {
+  auto async_write_some(Scheduler&, bnio::const_buffer buffer) {
     // Accept the whole pending chunk so the resumed attempt's output flush
     // completes inline; the transport read below then reaches EOF.
     return sync_io_sender{std::error_code{}, buffer.size()};

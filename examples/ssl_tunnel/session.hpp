@@ -45,8 +45,8 @@ class chat_session {
 
   bnio::io_context& context_;
   options config_;
-  bnio::ssl::tcp::stream<> outer_;
-  bnio::ssl::tcp::stream<obfuscated_stream> inner_;
+  bnio::ssl::stream<> outer_;
+  bnio::ssl::stream<obfuscated_stream> inner_;
   bnio::steady_timer cell_timer_;
   bnio::steady_timer chat_timer_;
   bnio::steady_timer finish_timer_;

@@ -55,7 +55,7 @@ struct io_sender {
       bexec::set_value_t(std::error_code, std::size_t), bexec::set_stopped_t()>;
 
   Scheduler scheduler;
-  tcp::stream<NextLayer>* stream;
+  bnio::ssl::stream<NextLayer>* stream;
   Holder buffer;
 
   template <class Receiver>
@@ -72,7 +72,7 @@ struct io_sender {
 
 template <application_io Application, bool CompleteBuffer, class Scheduler,
           class NextLayer, class Holder>
-auto make_io_sender(Scheduler&& scheduler, tcp::stream<NextLayer>& stream,
+auto make_io_sender(Scheduler&& scheduler, bnio::ssl::stream<NextLayer>& stream,
                     Holder holder) {
   return io_sender<Scheduler, NextLayer, Holder, Application, CompleteBuffer>{
       std::move(scheduler), &stream, std::move(holder)};
@@ -86,7 +86,7 @@ class shutdown_sender {
       bexec::completion_signatures<bexec::set_value_t(std::error_code),
                                    bexec::set_stopped_t()>;
 
-  shutdown_sender(Scheduler scheduler, tcp::stream<NextLayer>& stream)
+  shutdown_sender(Scheduler scheduler, bnio::ssl::stream<NextLayer>& stream)
       : scheduler_(std::move(scheduler)), stream_(&stream) {}
 
   template <class Receiver>
@@ -108,7 +108,7 @@ class shutdown_sender {
 
  private:
   Scheduler scheduler_;
-  tcp::stream<NextLayer>* stream_;
+  bnio::ssl::stream<NextLayer>* stream_;
 };
 
 }  // namespace detail

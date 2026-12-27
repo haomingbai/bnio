@@ -83,7 +83,7 @@ struct sync_transport {
   const sync_transport& lowest_layer() const noexcept { return *this; }
 
   template <class Scheduler>
-  auto async_write_some(Scheduler&, bnio::const_buffer buffer, int) {
+  auto async_write_some(Scheduler&, bnio::const_buffer buffer) {
     std::size_t accepted = write_bytes;
     if (accept_all_writes) {
       accepted = buffer.size();

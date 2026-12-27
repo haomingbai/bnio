@@ -102,11 +102,11 @@ class step_operation {
 
   using read_sender_type = decltype(make_transport_read_sender(
       std::declval<typename State::scheduler_type&>(),
-      std::declval<tcp::stream<typename State::next_layer_type>&>(),
+      std::declval<bnio::ssl::stream<typename State::next_layer_type>&>(),
       static_cast<void*>(nullptr), std::size_t{}));
   using write_sender_type = decltype(make_transport_write_sender(
       std::declval<typename State::scheduler_type&>(),
-      std::declval<tcp::stream<typename State::next_layer_type>&>(),
+      std::declval<bnio::ssl::stream<typename State::next_layer_type>&>(),
       static_cast<const void*>(nullptr), std::size_t{}));
   using read_operation_type = decltype(bexec::connect(
       std::declval<read_sender_type>(), std::declval<child_receiver<true>>()));

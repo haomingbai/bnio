@@ -15,7 +15,7 @@ namespace bnio::ssl {
 
 /**
  * Non-owning view over a native OpenSSL SSL object; copying copies only the
- * pointer. The SSL object is owned and freed by ssl::tcp::stream, and the view
+ * pointer. The SSL object is owned and freed by ssl::stream, and the view
  * is valid only while that owner lives. The SSL_CTX and callback closures are
  * owned by ssl::context, which must stay alive for the ALPN callback to remain
  * installed; destroying it clears the registrations even while the connection

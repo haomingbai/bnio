@@ -54,6 +54,9 @@ if(BNIO_ENABLE_SSL)
     bnio_integration_io_context_ssl_handshake_retry_category_test
     PRIVATE ssl_handshake_retry_category_peer.cpp)
   bnio_add_integration_io_context_test(ssl_transfer ssl_transfer_test.cpp)
+  bnio_add_integration_io_context_test(ssl_nested_stream
+                                       ssl_nested_stream_test.cpp
+                                       PROPERTIES TIMEOUT 30)
   bnio_add_integration_io_context_test(ssl_alpn ssl_alpn_test.cpp)
   # The ALPN context-lifetime regressions (context destroyed or moved while
   # streams are still live) are only meaningful when a use-after-free is

@@ -13,6 +13,8 @@
 #include <bnio/ssl/cpo.h>
 #include <bnio/ssl/handshake_pause.h>
 #include <bnio/ssl/stream.h>
-#include <bnio/tcp.h>  // default transport for ssl::stream<>
+// Keep the default transport complete for 0.6.x callers. Include
+// <bnio/ssl/stream.h> directly for a stream without TCP socket dependencies.
+#include <bnio/tcp.h>
 
 #endif  // BNIO_SSL_H_

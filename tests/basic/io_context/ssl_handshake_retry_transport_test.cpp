@@ -174,7 +174,7 @@ struct sync_transport {
   }
 
   template <class Scheduler>
-  auto async_write_some(Scheduler&, bnio::const_buffer buffer, int) {
+  auto async_write_some(Scheduler&, bnio::const_buffer buffer) {
     if (throw_on_write_factory) throw std::runtime_error("write factory");
     if (fill_read_bio != nullptr) {
       fill_read_bio_once();

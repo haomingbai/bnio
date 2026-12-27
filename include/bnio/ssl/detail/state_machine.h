@@ -36,7 +36,7 @@ class operation_base {
   static constexpr bool nothrow_move =
       std::is_nothrow_move_constructible_v<Scheduler> &&
       std::is_nothrow_move_constructible_v<Receiver>;
-  operation_base(Scheduler scheduler, tcp::stream<NextLayer>& stream,
+  operation_base(Scheduler scheduler, bnio::ssl::stream<NextLayer>& stream,
                  Receiver&& receiver) noexcept(nothrow_move)
       : scheduler_(std::move(scheduler)),
         stream_(&stream),
@@ -118,10 +118,12 @@ class operation_base {
   };
 
   using read_sender_type = decltype(make_transport_read_sender(
-      std::declval<scheduler_type&>(), std::declval<tcp::stream<NextLayer>&>(),
+      std::declval<scheduler_type&>(),
+      std::declval<bnio::ssl::stream<NextLayer>&>(),
       static_cast<void*>(nullptr), std::size_t{}));
   using write_sender_type = decltype(make_transport_write_sender(
-      std::declval<scheduler_type&>(), std::declval<tcp::stream<NextLayer>&>(),
+      std::declval<scheduler_type&>(),
+      std::declval<bnio::ssl::stream<NextLayer>&>(),
       static_cast<const void*>(nullptr), std::size_t{}));
   using post_sender_type =
       decltype(bexec::schedule(std::declval<scheduler_type&>()));
@@ -208,7 +210,7 @@ class operation_base {
   }
 
   scheduler_type scheduler_;
-  tcp::stream<NextLayer>* stream_;
+  bnio::ssl::stream<NextLayer>* stream_;
   receiver_type receiver_;
 
  private:

@@ -32,7 +32,7 @@
 
 namespace {
 
-using stream_type = bnio::ssl::tcp::stream<bnio::tcp_socket>;
+using stream_type = bnio::ssl::stream<bnio::tcp_socket>;
 
 constexpr std::size_t k_read_buffer_size = 4096;
 constexpr auto k_retry_delay = std::chrono::milliseconds(1);

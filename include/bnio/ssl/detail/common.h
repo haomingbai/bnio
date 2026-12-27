@@ -10,11 +10,11 @@
 #include <bnio/buffer.h>
 #include <bnio/common/stop_requested.h>
 #include <bnio/ssl/base/errors.h>
-// Keep this header self-contained: clang-format sorting once processed it
-// before the ssl umbrella header and exposed the missing include below.
-#include <bnio/ssl/tcp/stream_class.h>
+#include <bnio/ssl/stream_class.h>
 #include <openssl/ssl.h>
+#if __has_include(<sys/socket.h>)
 #include <sys/socket.h>
+#endif
 
 #include <bexec/operation_state.hpp>
 #include <cstddef>
@@ -29,12 +29,12 @@ namespace bnio::ssl {
 namespace detail {
 
 template <class NextLayer>
-[[nodiscard]] BIO* read_bio(tcp::stream<NextLayer>& stream) noexcept {
+[[nodiscard]] BIO* read_bio(bnio::ssl::stream<NextLayer>& stream) noexcept {
   return stream.native_read_bio();
 }
 
 template <class NextLayer>
-[[nodiscard]] BIO* write_bio(tcp::stream<NextLayer>& stream) noexcept {
+[[nodiscard]] BIO* write_bio(bnio::ssl::stream<NextLayer>& stream) noexcept {
   return stream.native_write_bio();
 }
 
@@ -42,7 +42,8 @@ template <class NextLayer>
  * Returns the native SSL handle behind a stream's non-owning view.
  */
 template <class NextLayer>
-[[nodiscard]] SSL* native_ssl(const tcp::stream<NextLayer>& stream) noexcept {
+[[nodiscard]] SSL* native_ssl(
+    const bnio::ssl::stream<NextLayer>& stream) noexcept {
   return stream.native_handle().native_handle();
 }
 
@@ -52,10 +53,6 @@ enum class resume_action {
   flush_output,
   // Resume another SSL attempt after an internal transport step.
   handshake,
-  // Kept for source compatibility with earlier detail state-machine users.
-  // Current read/write operations use application_io directly.
-  application_read,
-  application_write,
   shutdown,
   transport_read,
   finish,
@@ -100,7 +97,7 @@ template <auto Advance>
 
 template <class Scheduler, class NextLayer>
 decltype(auto) make_transport_read_sender(Scheduler& scheduler,
-                                          tcp::stream<NextLayer>& stream,
+                                          bnio::ssl::stream<NextLayer>& stream,
                                           void* data, std::size_t size) {
   auto buffer = bnio::buffer(data, size);
   return stream.next_layer().async_read_some(scheduler, buffer);
@@ -108,10 +105,22 @@ decltype(auto) make_transport_read_sender(Scheduler& scheduler,
 
 template <class Scheduler, class NextLayer>
 decltype(auto) make_transport_write_sender(Scheduler& scheduler,
-                                           tcp::stream<NextLayer>& stream,
+                                           bnio::ssl::stream<NextLayer>& stream,
                                            const void* data, std::size_t size) {
   auto buffer = bnio::buffer(data, size);
-  return stream.next_layer().async_write_some(scheduler, buffer, MSG_NOSIGNAL);
+  auto& next_layer = stream.next_layer();
+#if defined(MSG_NOSIGNAL)
+  // Preserve SIGPIPE suppression for sockets without requiring flags from
+  // other transports. Each TLS layer writes only to its immediate peer.
+  if constexpr (requires {
+                  next_layer.async_write_some(scheduler, buffer, 0);
+                }) {
+    return next_layer.async_write_some(scheduler, buffer, MSG_NOSIGNAL);
+  } else
+#endif
+  {
+    return next_layer.async_write_some(scheduler, buffer);
+  }
 }
 
 }  // namespace detail

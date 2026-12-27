@@ -66,13 +66,13 @@ class io_operation {
       std::declval<repeat_sender_type>(), std::declval<repeat_receiver>()));
 
   static constexpr bool nothrow_connect =
-      std::is_nothrow_constructible_v<state_type, Scheduler&&,
-                                      tcp::stream<NextLayer>&, Holder&&> &&
+      std::is_nothrow_constructible_v<
+          state_type, Scheduler&&, bnio::ssl::stream<NextLayer>&, Holder&&> &&
       std::is_nothrow_move_constructible_v<Receiver> &&
       noexcept(bexec::connect(std::declval<repeat_sender_type>(),
                               std::declval<repeat_receiver>()));
 
-  io_operation(Scheduler&& scheduler, tcp::stream<NextLayer>& stream,
+  io_operation(Scheduler&& scheduler, bnio::ssl::stream<NextLayer>& stream,
                Holder&& buffer, Receiver&& receiver) noexcept(nothrow_connect)
       : state_(std::move(scheduler), stream, std::move(buffer)),
         receiver_(std::move(receiver)),

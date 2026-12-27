@@ -27,7 +27,7 @@
 
 namespace {
 
-using stream_type = bnio::ssl::tcp::stream<bnio::tcp_socket>;
+using stream_type = bnio::ssl::stream<bnio::tcp_socket>;
 
 constexpr std::string_view k_payload =
     "hello from bnio dynamic certificate demo\n";

@@ -101,7 +101,8 @@ class handshake_retry_operation
   static constexpr bool nothrow_connect =
       base::nothrow_move && std::is_nothrow_move_constructible_v<Factory>;
 
-  handshake_retry_operation(Scheduler scheduler, tcp::stream<NextLayer>& stream,
+  handshake_retry_operation(Scheduler scheduler,
+                            bnio::ssl::stream<NextLayer>& stream,
                             handshake_type type, Factory factory,
                             Receiver&& receiver) noexcept(nothrow_connect)
       : base(std::move(scheduler), stream, std::move(receiver)),
@@ -212,7 +213,8 @@ class handshake_retry_sender {
       completion_signatures::template count_of<bexec::set_error_t>() == 0,
       "the retry sender must not advertise an error signature");
 
-  handshake_retry_sender(Scheduler scheduler, tcp::stream<NextLayer>& stream,
+  handshake_retry_sender(Scheduler scheduler,
+                         bnio::ssl::stream<NextLayer>& stream,
                          handshake_type type, factory_type factory)
       : scheduler_(std::move(scheduler)),
         stream_(&stream),
@@ -242,7 +244,7 @@ class handshake_retry_sender {
 
  private:
   Scheduler scheduler_;
-  tcp::stream<NextLayer>* stream_;
+  bnio::ssl::stream<NextLayer>* stream_;
   handshake_type type_;
   factory_type factory_;
 };
