@@ -68,6 +68,32 @@ remain distinct so stream partial I/O rules cannot be applied to a datagram.
 
 These are copyable, self-contained value types.
 
+### Native request contracts
+
+Both native operation aggregates expose their request base and concrete
+requests. A derived operation supplies the submission-error, stop and
+receiver hooks. It checks admission before calling `try_complete(eager)`.
+A true return leaves the terminal signed result in the operation. Otherwise
+the worker takes the operation from the I/O queue and calls `prepare`.
+
+- [`linux_native::io_uring_request_operation<Request>`](../../../include/bnio/async_io/linux/io_uring_operations/request_operation.h)
+  calls `start_io(eager)` when present. A missing hook or a would-block
+  result leads to an SQE. The [socket requests](../../../include/bnio/async_io/linux/io_uring_operations/socket_request.h)
+  use `MSG_DONTWAIT` only for optional probes. Connect and send-to validate
+  their destinations even with probing disabled. The [file requests](../../../include/bnio/async_io/linux/io_uring_operations/file_request.h)
+  distinguish the stream sentinel from an explicit offset.
+- [`bsd_native::kqueue_request_operation<Request>`](../../../include/bnio/async_io/bsd/kqueue_operations/request_operation.h)
+  uses `start_deferred()` when provided and probing is disabled. Otherwise
+  data requests call `start_io()`. The request can override `should_wait`
+  for operations such as positioned reads that never wait. The worker
+  registers through `kqueue_helper` and calls `perform_io()` after readiness.
+  A poll only prepares the registration.
+
+The base stores one request throughout retries. The request’s `set_value` hook
+adapts a signed result to the sender's advertised completion, for example
+a byte count, an accepted descriptor or connection status. The high-level
+poll adapter provides this hook for the native poll request.
+
 ### `linux_native::io_uring_context` — Platform Event Loop
 
 Within `bnio::async_io::linux_native`, `io_uring_context` owns a `base::ring`

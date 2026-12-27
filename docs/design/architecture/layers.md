@@ -47,7 +47,12 @@ Layer 1 exposes the native calls and their results. Layer 2 owns the
 platform rules for initiation, readiness, retries and submission. Layer 3
 converts high-level buffers and views at the factory boundary, then shares
 stop checks, queue selection, result delivery and multi-step transfers.
-For a concrete path see [read and write operations](io-context-read-all-eager.md).
+The factory passes a Layer 2 request by value. A Layer 3 operation derives
+from `linux_native::io_uring_request_operation<Request>` or
+`bsd_native::kqueue_request_operation<Request>` through the platform alias
+in `native_context.h`. These public bases let the scheduler use one
+[initiation and delivery sequence](io-context-read-all-eager.md) while the
+worker retains its own submission or readiness protocol.
 
 ## The Ownership Dimension
 

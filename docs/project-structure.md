@@ -2,10 +2,9 @@
 
 This repository is a CMake-based C++20 async I/O library.
 
-> **Public API scope**: The public API is grouped through the umbrella header
-> `<bnio/bnio.h>`. The `base/` and `async_io/` namespaces contain low-level
-> vocabulary and implementation details. Include narrower public headers when
-> a component needs them.
+> Use `<bnio/bnio.h>` for the high-level application API. Native adapters
+> can include the platform-specific Layer 2 request headers directly. Paths
+> and namespaces under `detail` are private.
 
 ## Public Headers (`include/bnio/`)
 
@@ -46,10 +45,11 @@ This repository is a CMake-based C++20 async I/O library.
 - `base/bsd/event.h` — `struct kevent` wrapper.
 - `base/bsd/event_list_view.h` — non-owning view over `kevent` arrays.
 
-### Internal Layer 2 — `bnio::async_io`
+### Layer 2 — `bnio::async_io`
 
-> **This is an internal implementation layer, not part of the public API.**
-> Platform-neutral vocabulary types and the platform-native event-loop context.
+> `<bnio/async_io.h>` provides the common vocabulary. The native operation
+> aggregates expose the platform-specific request contracts used by Layer 3.
+> Paths below are relative to `include/bnio/async_io/`.
 
 - `buffer_view.h` — non-owning byte range.
 - `descriptor_view.h` — non-owning fd wrapper.
@@ -89,7 +89,15 @@ This repository is a CMake-based C++20 async I/O library.
   operation bases and shared queues with the eventfd initializer
   `open_wake_channel()` and two-phase stop hooks.
 - `linux/io_uring_context_base/options.h` — `io_uring_context_options`.
-- `linux/io_uring_operations.h` — umbrella for concrete operation types.
+- `linux/io_uring_operations.h` — umbrella for native requests and operations.
+- `linux/io_uring_operations/request_operation.h` — public
+  `io_uring_request_operation<Request>` base for initial validation,
+  optional probes, SQE preparation and retry.
+- `linux/io_uring_operations/file_request.h` — `io_uring_read_request`
+  and `io_uring_write_request` share offset checks and NOWAIT probing in
+  `io_uring_file_request`.
+- `linux/io_uring_operations/socket_request.h` — receive, send, receive-from,
+  send-to, accept and connect requests in `async_io::linux_native`.
 - `linux/io_uring_operations/core.h` — nop, timeout, and internal operations.
 - `linux/io_uring_operations/file.h` — aggregate for streaming and positioned
   file read/write operations.
@@ -104,8 +112,6 @@ This repository is a CMake-based C++20 async I/O library.
 - `linux/io_uring_operations/helpers.h` — operation traits and helpers.
 - `linux/socket_address.h` — Linux-native socket address storage and endpoint conversion.
 - `linux/detail/io_uring_receiver_operation.h` — receiver-based operation adapter.
-- `linux/detail/file_request.h` — file offset checks, optional NOWAIT
-  probes and streaming or positioned SQE preparation.
 - `bsd/kqueue_context.h` — umbrella for the BSD native context.
 - `bsd/kqueue_context_base.h` — umbrella for context, operation bases, and options.
 - `bsd/kqueue_context_base/context.h` — `kqueue_context` class definition.
@@ -114,7 +120,12 @@ This repository is a CMake-based C++20 async I/O library.
   records the shared pipe result in `wake_open_error` for worker startup.
 - `bsd/kqueue_context_base/options.h` — `kqueue_context_options`.
 - `bsd/kqueue_helper.h` — readiness registration builder used by passive I/O operations.
-- `bsd/kqueue_operations.h` — umbrella for concrete kqueue operation types.
+- `bsd/kqueue_operations.h` — umbrella for native requests and operations.
+- `bsd/kqueue_operations/request_operation.h` — public
+  `kqueue_request_operation<Request>` base for initial calls, registration
+  and retry after readiness.
+- `bsd/kqueue_operations/detail/io_request.h` — internal sender and
+  receiver adapter for standalone kqueue requests.
 - `bsd/kqueue_operations/core.h` — post, nop, and raw operations.
 - `bsd/kqueue_operations/file.h` — aggregate for streaming and positioned
   file read/write operations.
@@ -161,9 +172,10 @@ High-level async runtime, stream owners, and buffer types.
 - `detail/posix/io_context/native_io_sender.h` — shared stop checks, queue
   selection and completion for socket, file and poll requests.
 - `detail/{linux,bsd}/io_context_native_io/` — adapters from high-level
-  arguments to Layer 2 requests. Linux probes and SQE preparation live in
-  `async_io/linux/detail/`. BSD readiness and retry live in
-  `async_io/bsd/kqueue_operations/`.
+  arguments to Layer 2 requests. The factories use the public headers in
+  `async_io/linux/io_uring_operations/` and `async_io/bsd/kqueue_operations/`.
+  The selected `native_request_operation<Request>` supplies the backend
+  behavior to the shared sender.
 - `ssl/detail/common.h` — shared SSL operation helpers.
 - `common/stop_requested.h` — shared query for receiver cancellation.
 - `ssl/detail/state_machine.h` — shared SSL operation state machine base.

@@ -8,9 +8,11 @@ bnio/bnio.h  (umbrella)
 │   │   └── io_context_cpo/{instances, concepts, operation, datagram, read,
 │   │                       write, connection, poll, resolve}.h
 │   ├── detail/posix/io_context/native_context.h
+│   │   ├── async_io/linux/io_uring_operations/{poll, request_operation}.h
 │   │   ├── async_io/linux/io_uring_context_base.h
 │   │   │   └── async_io/linux/io_uring_context_base/operation_base.h
 │   │   │       └── async_io/detail/task_queue.h
+│   │   ├── async_io/bsd/kqueue_operations/{poll, request_operation}.h
 │   │   └── async_io/bsd/kqueue_context_base.h
 │   │       └── async_io/bsd/kqueue_context_base/operation_base.h
 │   │           └── async_io/detail/task_queue.h
@@ -23,10 +25,10 @@ bnio/bnio.h  (umbrella)
 │       ├── async_io/local/socket_view.h
 │       ├── detail/posix/io_context/{native_io_sender, schedule_policy}.h
 │       ├── detail/linux/io_context_native_io/{factories, file_factories}.h
-│       │   └── async_io/linux/detail/{io_uring_request_operation,
-│       │                              socket_request, file_request}.h
+│       │   └── async_io/linux/io_uring_operations/{socket_request,
+│       │                                           file_request}.h
 │       └── detail/bsd/io_context_native_io/{factories, file_factories}.h
-│           └── async_io/bsd/kqueue_operations/detail/io_request.h
+│           └── async_io/bsd/kqueue_operations/{socket, file}.h
 ├── bnio/ip.h
 ├── bnio/buffer.h
 │   └── buffer/{basic, dynamic, dynamic_string, dynamic_byte_vector, holders}.h
@@ -47,9 +49,12 @@ bnio/bnio.h  (umbrella)
 └── bnio/export.h
 ```
 
-The public umbrella uses selected native types. The low-level aggregates
-`bnio/base.h` and `bnio/async_io.h` are independent entry points for internal
-code. The Linux aggregate includes the raw io_uring operations.
+The build selects one of the two native branches shown above.
+`bnio/async_io.h` exposes the portable vocabulary. The native aggregates
+`bnio/async_io/linux/io_uring_operations.h` and
+`bnio/async_io/bsd/kqueue_operations.h` expose the corresponding platform's
+requests and operation types. The factories also include `bnio/buffer/basic.h`
+to convert Layer 3 buffers into borrowed native arguments.
 
 ```
 bnio/base.h
@@ -111,6 +116,9 @@ bnio
 │   │   ├── io_uring_context_options      context configuration
 │   │   ├── io_uring_operation_base       intrusive operation node
 │   │   ├── io_uring_task_queue_state     shared queues, eventfd and stop hooks
+│   │   ├── io_uring_request_operation<R> optional probe and SQE preparation
+│   │   ├── io_uring_file_request         offset and NOWAIT policy
+│   │   ├── io_uring_*_request            socket, file and poll requests
 │   │   └── io_uring_*_operation          concrete I/O operations
 │   └── bsd_native                        BSD-specific event loop
 │       ├── socket_address                BSD-native sockaddr storage
@@ -118,6 +126,8 @@ bnio
 │       ├── kqueue_context_options        context configuration
 │       ├── kqueue_operation_base         intrusive CPU operation node
 │       ├── kqueue_io_operation_base      readiness operation node
+│       ├── kqueue_request_operation<R>   initial call, registration and retry
+│       ├── kqueue_*_request              socket, file and poll requests
 │       └── kqueue_task_queue_state       shared queues, pipe open result and stop hooks
 ├── io_context                            Layer 3: high-level async context
 │   ├── operation_base                    intrusive shared-I/O node
@@ -127,6 +137,7 @@ bnio
 │   ├── manual_lifetime<T>                one immovable child in inline storage
 │   ├── manual_variant<Ts...>             shared space for mutually exclusive children
 │   ├── open_socket / assign_socket / close_socket   private POSIX ownership helpers
+│   ├── native_request_operation<R>       selected Layer 2 request base
 │   ├── native_task_queue_state           selected native worker group's queue state
 │   ├── map_native_open_error             queue_init failure to run() error code
 │   ├── timer_state_data                  timer heap/list + passive timeout state

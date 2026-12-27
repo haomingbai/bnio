@@ -85,14 +85,11 @@ A `stream_socket_view` holds nothing but an `int`
 (`include/bnio/async_io/socket_view.h:177-275`). The backend factories turn
 it into models without ever recovering what family the descriptor belongs to:
 
-- Linux: `make_stream_write_request` → `socket_write_model`
-  (`include/bnio/detail/linux/io_context_native_io/factories.h:24-27`,
-  `include/bnio/async_io/linux/detail/socket_request.h`)
-- BSD: `make_stream_write_request` → `kqueue_send_request`
-  (`include/bnio/detail/bsd/io_context_native_io/factories.h:30-34`)
+- Linux uses `make_stream_write_request` to build an
+  [`io_uring_send_request`](../../../include/bnio/async_io/linux/io_uring_operations/socket_request.h).
+- BSD builds a [`kqueue_send_request`](../../../include/bnio/async_io/bsd/kqueue_operations/socket.h).
 
-The models themselves are family-agnostic by construction —
-`socket_write_model` stores the view only to extract `native_handle()`.
+Both requests take the descriptor returned by `native_handle()`.
 
 ### 1.3 The failure this produced
 
@@ -381,7 +378,7 @@ All new `io_context` overloads are member templates over
 - **Eager path**: local stream read/write models keep the
   immediate probe — nonblocking `recv`/`send` with `MSG_DONTWAIT` behaves on
   AF_UNIX exactly as on TCP. The Linux request adapter
-  (`include/bnio/async_io/linux/detail/io_uring_request_operation.h`)
+  (`include/bnio/async_io/linux/io_uring_operations/request_operation.h`)
   invokes `start_io` for requests that offer a probe. Accept/connect stay submission-only, matching TCP.
 - **defer kind**: publication is already type-blind (it operates on
   operation bases, not views), so `schedule_kind::defer` needs no local
@@ -414,17 +411,14 @@ alongside an error. The Layer 2 send request sees only a single attempt.
 
 ### 4.2 Linux / BSD symmetry
 
-- **Linux models** (`async_io/linux/detail/socket_request.h`): read,
-  write, datagram send/receive/send-to/receive-from models become
-  descriptor-typed (§4.1). `accept_model` and `connect_model` gain local
-  variants that take `const local::endpoint&` and build `sockaddr_un`.
-- **BSD requests** (`async_io/bsd/kqueue_operations/socket.h`): already
-  descriptor-typed for data transfer (`kqueue_receive_request` takes
-  `int descriptor`, `socket.h:61`; `kqueue_send_request`, `socket.h:106`) —
-  no model change needed. `kqueue_accept_request` (`socket.h:272`) and
-  `kqueue_connect_request` (`socket.h:340`) gain local overloads the same
-  way. `EVFILT_READ` / `EVFILT_WRITE` readiness works for AF_UNIX
-  unconditionally; there is no kqueue-side capability question.
+- **Linux requests** (`async_io/linux/io_uring_operations/socket_request.h`)
+  take a descriptor. `io_uring_accept_request` uses the listener and flags.
+  Connect and send-to copy the native destination. The output type of
+  `io_uring_receive_from_request<Endpoint>` selects the peer decoder.
+- **BSD requests** (`async_io/bsd/kqueue_operations/socket.h`) take a
+  descriptor for connected transfers. Accept, connect and send-to have
+  local socket overloads. `kqueue_local_receive_from_request` decodes the
+  AF_UNIX peer. Both families use the same read and write filters.
 - **Native address storage**: `linux_native::socket_address` and
   `bsd_native::socket_address` each gain a `local::endpoint` constructor
   alongside the `ip::endpoint` one (same `sockaddr_storage` +
@@ -521,7 +515,7 @@ proposal; they are listed to show the split is what unblocks them.
   `make_local_endpoint` returns `nullopt`, and receive-from-style
   completions report `std::errc::address_family_not_supported` with the
   endpoint reset — byte-for-byte the behavior of the IP decoders today
-  (`include/bnio/async_io/linux/detail/socket_request.h`).
+  (`include/bnio/async_io/linux/io_uring_operations/socket_request.h`).
 - **Oversized paths** report `std::errc::invalid_argument` from the
   `sockaddr_un` conversion, before any syscall.
 - **Type mismatch** (an AF_UNIX fd assigned into a `tcp::socket`, or vice

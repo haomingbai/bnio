@@ -368,7 +368,16 @@ detail::native_operation_base                (intrusive node: next, result, flag
 
 Both native base classes disable copy and move because the queues link
 the operations by address. The [native aliases](../../include/bnio/detail/posix/io_context/native_context.h)
-select the backend at build time.
+select the backend at build time. The request base is
+`async_io::linux_native::io_uring_request_operation<Request>` on Linux or
+`async_io::bsd_native::kqueue_request_operation<Request>` on BSD.
+
+The connected operation stores its request by value. Send-to and connect
+copy the destination address. The descriptor, data buffers and receive-from
+output endpoint remain borrowed through completion. Linux binds the pointers
+in a datagram `msghdr` during SQE preparation at the operation's final address.
+BSD retains the same request across readiness notifications. In both cases a
+receiver may destroy the operation as soon as it receives a terminal signal.
 
 Composite operations can own child operations. For example, the write-all
 sender uses `repeat_until` and submits a `native_io_operation` on each

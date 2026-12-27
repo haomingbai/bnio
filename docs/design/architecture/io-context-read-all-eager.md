@@ -68,8 +68,10 @@ The request calls `try_skip_nowait_probe()` only after offset validation
 and the eager check. Only `record_nowait_unsupported()` starts a new skip
 budget. Both helpers use the worker currently running on this thread.
 
-Layer 2 owns [Linux SQE preparation](../../../include/bnio/async_io/linux/detail/io_uring_request_operation.h)
-and [BSD readiness and retry](../../../include/bnio/async_io/bsd/kqueue_operations/detail/io_request.h).
+The shared sender inherits [`io_uring_request_operation`](../../../include/bnio/async_io/linux/io_uring_operations/request_operation.h)
+or [`kqueue_request_operation`](../../../include/bnio/async_io/bsd/kqueue_operations/request_operation.h)
+through the `native_request_operation` alias. Its `try_complete` call asks
+the selected base whether the request already has a terminal result.
 Both validate explicit file offsets before any transfer, even when the
 optional probe is disabled. Only a streaming request can use the Linux
 current-position sentinel. A BSD regular-file call can block in `start()`.

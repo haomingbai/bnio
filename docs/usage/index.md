@@ -7,20 +7,23 @@ mode choices and coroutine integration.
 
 ## Public API
 
-All public types and functions are accessible through a single header:
+Use the umbrella header for the high-level application API.
 
 ```cpp
 #include <bnio/bnio.h>
 ```
 
-Only interfaces exposed through this header are part of the public API. All
-public types live in the `bnio` namespace (or in sub-namespaces such as
-`bnio::ip`, `bnio::tcp`, `bnio::udp`, `bnio::local`, and `bnio::ssl`). Internal
-namespaces such as `bnio::async_io` and `bnio::base` are implementation details
-and should not be used directly in application code. The vocabulary types they
-expose in operation signatures — `bnio::async_io::buffer_view`,
-`bnio::async_io::descriptor_view`, and `bnio::async_io::local::*` — remain
-legal arguments because the public headers name them.
+Applications typically use `bnio::io_context`, the socket owners and their
+schedulers. The portable views in `<bnio/async_io.h>` include
+`bnio::async_io::buffer_view`, `descriptor_view` and the local socket views.
+
+For a native adapter, include `<bnio/async_io/linux/io_uring_operations.h>`
+on Linux or `<bnio/async_io/bsd/kqueue_operations.h>` on BSD. These headers
+expose the [Layer 2 request contracts](../design/architecture/async-io-layer.md#native-request-contracts)
+in `bnio::async_io::linux_native` and `bnio::async_io::bsd_native`.
+A request describes one attempt. The connected operation owns the request,
+and the caller keeps its buffers, descriptor and any output endpoint alive
+until completion. Headers and names under `detail` are private.
 
 For architecture background, see [`../design/architecture.md`](../design/architecture.md).
 For lifetime rules, see [`../design/lifecycle.md`](../design/lifecycle.md).

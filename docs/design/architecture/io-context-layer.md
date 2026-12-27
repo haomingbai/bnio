@@ -88,11 +88,10 @@ explicit flush.
 Layer 3 does not implement native submission. It wraps platform request objects
 in high-level senders, publishes CPU or I/O work through the two paths above,
 and lets whichever `run()` worker takes the work own the native preparation.
-On BSD, each socket request first attempts its
-nonblocking call and registers the matching kqueue filter only when it would
-block. The request repeats the call after readiness. On Linux, immediate
-attempts and SQE preparation likewise remain platform-native implementation
-details.
+On BSD, a socket transfer or accept can skip its first nonblocking call
+and go straight to readiness registration. Connect must start before the
+write filter can signal its outcome. On Linux, requests validate arguments
+and optionally attempt immediate I/O before the worker prepares the SQE.
 
 BSD regular-file requests use a documented blocking-at-start fallback:
 streaming `start()` performs one `::read()` or `::write()` at the kernel file
@@ -368,8 +367,11 @@ implementation:
 | `detail/{linux,bsd}/io_context_native_io/` | High-level adapters to native request objects. |
 | `src/posix/io_context{,_queue,_timer,_timer_state}.cpp` | Shared lifecycle, queue, timer, and timer-state implementations. |
 
-The request adapters are deliberately not macro-normalized: kqueue owns a
-readiness/retry step while io_uring owns SQE preparation and CQE completion.
+The alias `detail::native_request_operation<Request>` names a public
+[Layer 2 request base](async-io-layer.md#native-request-contracts).
+Linux factories construct `io_uring_*_request` objects from the socket and
+file request headers. BSD factories use `kqueue_*_request` from the socket
+and file operation headers. Only Layer 2 uses its private receiver adapters.
 Detail headers are installable because public inline templates reference them.
 User code should normally include `bnio/io_context.h`, not the detail headers
 directly.

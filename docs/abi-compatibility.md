@@ -68,6 +68,14 @@ translation units. The ABI unit is therefore:
 
 > **bnio version + exact bexec version + binary dependency ABI set**
 
+The native request bases and concrete request types are defined in headers.
+The platform namespace and request type are part of a connected operation's
+C++ type. Moving them into `async_io::linux_native` and
+`async_io::bsd_native` changes those template names even when the shared
+library exports and context layouts are unchanged. Rebuild all translation
+units that exchange senders or operation states. Private include paths have
+no compatibility guarantee.
+
 The inline storage in `bnio/common/manual_storage.h` uses only the C++
 standard library. It contributes no exported functions. TLS child operation
 types still depend on the public bexec sender and receiver interfaces.
