@@ -363,6 +363,15 @@ the `basic`, `integration`, and `stress` CTest labels.
   and the full SSL suite (handshake, transfer, ALPN, SNI, ClientHello,
   certificate callback, context switching, error precedence, error-queue
   hygiene, handshake-retry categories, and two TLS layers over a local socket).
+  [Scheduler tests](../tests/integration/io_context/io_context_scheduler_test.cpp)
+  exercise `bexec::schedule` directly. Without workers, all three policies
+  accept external submissions after `request_stop()`. The `stop()` drain
+  delivers queued results and later submissions complete inline. Both paths
+  give an observed receiver stop token priority over the context's
+  `operation_canceled` value. The tests also pass that value through
+  `then`, `when_all` and `this_thread::sync_wait`.
+  [Defer tests](../tests/integration/io_context/io_context_defer_scheduler_test.cpp)
+  verify that a second worker can take a nested submission from the shared queue.
 - `tests/integration/io_context/lifecycle/` — join, join/stop race,
   `request_stop()`, Phase-2 transition (`complete_stop()`) races, nested run,
   stop transition/ordering races, submit-after-stop, no-new-I/O-after-stop,
