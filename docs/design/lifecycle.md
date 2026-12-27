@@ -627,7 +627,7 @@ precludes further SQ submissions, including cancel SQEs. If cancellation
 or CQE collection fails, the worker closes the ring and supplies a terminal
 result for each unresolved request. A fallback result cannot certify that
 the kernel has released every reference. Follow the
-[buffer lifetime rules](../usage/index.md#buffers-and-dynamic-buffers)
+[buffer lifetime rules](../usage/03-buffers-and-streams.md#buffers-and-dynamic-buffers)
 and use natural completion for work that requires a confirmed kernel result.
 
 Two boundaries keep that statement scoped. First, it covers the teardown

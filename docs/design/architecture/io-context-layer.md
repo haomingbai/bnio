@@ -332,7 +332,7 @@ maps a nonzero code to `set_error(ec)` directly. The other policy throws
 `set_error(std::exception_ptr)`. Both map zero to
 `set_value()` and preserve token cancellation through `set_stopped()`.
 Keep the original scheduler for I/O factories. See the
-[adapter guide](../../usage/index.md#scheduler-adapters) and
+[adapter guide](../../usage/02-scheduling-and-cancellation.md#scheduler-adapters) and
 [run instructions](../../examples.md#scheduler_adapter).
 
 #### Completion Arbitration Design

@@ -72,7 +72,7 @@ To run just this case through the example test script, use
 Set `BUILD_DIR` to your build directory if it is elsewhere.
 
 Follow `scheduler_adapter::schedule()` to see where the application
-[chooses how to interpret the status](usage/index.md#scheduler-adapters).
+[chooses how to interpret the status](usage/02-scheduling-and-cancellation.md#scheduler-adapters).
 Both policies keep the original queue and forward receiver cancellation.
 The program checks the following cases and exits with zero when they pass.
 
@@ -349,7 +349,7 @@ example exchanges close records and completes TLS shutdown on both layers.
 
 The session owns the TCP-backed stream and the adapter-backed stream
 separately. For direct nesting without an adapter, see
-[Choosing a TLS transport](usage/index.md#choosing-a-tls-transport). The
+[Choosing a TLS transport](usage/05-tls-and-ssl.md#choosing-a-tls-transport). The
 generic `<bnio/ssl/stream.h>` entry point also works with non-TCP transports.
 
 Build the examples with OpenSSL enabled, then start the server with its

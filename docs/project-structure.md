@@ -432,7 +432,7 @@ The default build on Linux and BSD includes 13 example directories and
     transfer, output, operation_registry, and request headers.
 - `examples/poll_fd/` — descriptor polling on stdin (`bnio_poll_fd`).
 - [`examples/scheduler_adapter/`](../examples/scheduler_adapter/scheduler_adapter.cpp)
-  — `bnio_scheduler_adapter` shows two [application policies](usage/index.md#scheduler-adapters)
+  — `bnio_scheduler_adapter` shows two [application policies](usage/02-scheduling-and-cancellation.md#scheduler-adapters)
   for using bnio schedulers with `bexec::starts_on`, `bexec::on` and
   `bexec::simple_counting_scope::join()`. The wrapper adapts only the
   scheduling step. Direct bnio operations still deliver the status as data.
@@ -487,8 +487,22 @@ The default build on Linux and BSD includes 13 example directories and
 - `design/io_uring-setup.md` — io_uring setup flags and optimization.
 - `design/timer.md` — timer subsystem design.
 - `usage.md` → redirects to `usage/index.md`.
-- `usage/index.md` — usage guide (sender/receiver, scheduler adapters, operations,
-  local sockets, TLS, buffers, DNS, CPOs, submission modes, coroutines).
+- `usage/index.md` — usage guide index, learning path, and header map:
+  - `usage/01-getting-started.md` — Chapter 1: `io_context`, lazy senders,
+    receivers, status-in-value, operation lifetimes, and minimal walkthrough.
+  - `usage/02-scheduling-and-cancellation.md` — Chapter 2: schedulers,
+    scheduler adapters, cancellation arbitration, options, passive submission,
+    and context lifecycle.
+  - `usage/03-buffers-and-streams.md` — Chapter 3: buffers, read-all/write-all
+    semantics, IP addresses, TCP, AF_UNIX stream sockets, and descriptor
+    closing.
+  - `usage/04-datagrams-dns-and-files.md` — Chapter 4: UDP, local datagrams,
+    DNS, `steady_timer`, `async_poll`, and streaming/positioned file I/O.
+  - `usage/05-tls-and-ssl.md` — Chapter 5: OpenSSL TLS configuration,
+    transports, error semantics, callbacks, and paused/resumed handshakes.
+  - `usage/06-generic-code-coroutines-and-native.md` — Chapter 6: operation
+    summary, CPOs and concepts, C++20 coroutine awaiters, and Layer 2 native
+    adapters.
 - `examples.md` — runnable example walkthrough.
 - `build.md` — build, install, consumption, packaging (DEB/RPM), and coverage.
 - `benchmark/index.md` — benchmark overview and entry point.
