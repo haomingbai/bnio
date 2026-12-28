@@ -6,15 +6,15 @@ standalone [Asio](https://think-async.com/Asio/) (`asio-1-30-2`).
 > **Scope note (experimental limitations):** Because we do not currently have a
 > macOS test machine available for this cycle, **only the Linux (`io_uring`)
 > report has been updated for bnio v0.7.0** (including the four new benchmark
-> suites). The macOS (`kqueue`) report still reflects the earlier **v0.2.0**
-> measurements across the original two suites and will be refreshed once macOS
-> hardware is available again.
+> suites and the timer fast-path optimizations). The macOS (`kqueue`) report
+> still reflects the earlier **v0.2.0** measurements across the original two
+> suites and will be refreshed once macOS hardware is available again.
 
 ## Reports
 
 | Backend | Platform | bnio Version | Summary |
 | --- | --- | --- | --- |
-| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.0** | TCP echo **1.06×** (42/48 wins); timer churn **0.99×** (parity, up to 1.07× at 4K–16K); single-conn TCP **0.98–1.02×** (9.36 GiB/s); local AF_UNIX **1.15×**; scheduler dispatch **3.2–189×** (`post`) / **1.53×** (`defer`); UDP echo **1.13×** (0 retransmits) |
+| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.0** (`main`) | TCP echo **1.05×** (38/48 wins); timer churn **1.16×** (**12/12 wins**, up to 1.33×); single-conn TCP **0.94–1.12×** (9.38 GiB/s); local AF_UNIX **1.15×** (19/27 wins); scheduler dispatch **3.2–189×** (`post`) / **1.50×** (`defer`); UDP echo **1.14×** (0 retransmits) |
 | [kqueue (macOS/BSD)](kqueue.md) | macOS | v0.2.0 *(not updated)* | Historical v0.2.0 baseline only: TCP echo 1.03×; timer churn 1.02× |
 
 ## Benchmark Suites

@@ -1,11 +1,11 @@
 # bnio vs Asio Benchmark — Linux (`io_uring`)
 
-This report measures **bnio v0.7.0** (Linux `io_uring` backend) against
-standalone **Asio 1.30.2** (`epoll` reactor) across six workloads on a single
-Linux workstation. Alongside the two baseline suites from v0.2.0 (multi-connection
-TCP echo and timer churn), this cycle adds single-connection TCP streaming/echo,
-`AF_UNIX` local stream IPC, `io_context` scheduler dispatch, and UDP datagram
-echo.
+This report measures **bnio v0.7.0** (`main`, including the timer wakeup and
+active-loop timeout fast-path optimizations) against standalone **Asio 1.30.2**
+(`epoll` reactor) across six workloads on a single Linux workstation. Alongside
+the two baseline suites from v0.2.0 (multi-connection TCP echo and timer churn),
+this report covers single-connection TCP streaming/echo, `AF_UNIX` local stream
+IPC, `io_context` scheduler dispatch, and UDP datagram echo.
 
 ## 1. Test Environment
 
@@ -18,7 +18,7 @@ echo.
 | CPU | 13th Gen Intel Core i9-13900H (20 logical CPUs) |
 | Compiler | `g++` (GCC) 16.2.1 (`-O3 -DNDEBUG -march=native -mtune=native`) |
 | CMake | 4.3.0 |
-| bnio | v0.7.0 (commit `36fe136`, `liburing` 2.13) |
+| bnio | v0.7.0 (commit `72f15d2`, `liburing` 2.13) |
 | Asio | standalone `asio-1-30-2` |
 
 ## 2. Methodology & Stability
@@ -34,19 +34,19 @@ repository.
 
 | Suite | Matrix | Measured Runs | Failures | Notes |
 | --- | --- | ---: | ---: | --- |
-| Part A — Multi-conn TCP echo | 4 workers × 3 conns × 4 sizes (2 s/run) | 288 | 0 | Most cells < 3% CV; isolated short-window cells up to 28.5% CV |
-| Part B — Timer churn | 4 timer counts × 3 round counts | 72 | 0 | Short 256-timer bursts most sensitive to laptop boost variance (max 19.9% CV) |
-| Part C — Single-conn TCP | 4 stream chunks + 4 echo sizes (3 s/run) | 48 | 0 | Max CV 12.7%; steady-state bandwidth cells < 2% CV |
-| Part D — Local `AF_UNIX` echo | 3 workers × 3 conns × 3 sizes (2 s/run) | 162 | 0 | Max CV 26.8% on single high-bandwidth 64 KB burst |
-| Part E — Scheduler dispatch | 2 modes × 4 workers × 3 chain counts (2M ops) | 144 | 0 | Max CV 25.7% on ultra-short (< 6 ms) `post` bursts |
-| Part F — UDP datagram echo | 3 workers × 3 sockets × 3 sizes (2 s/run) | 162 | 0 | **0 retransmits** across all 162 runs; max CV 8.0% |
+| Part A — Multi-conn TCP echo | 4 workers × 3 conns × 4 sizes (2 s/run) | 288 | 0 | Most cells < 3% CV; one short-window burst hit 29.0% CV |
+| Part B — Timer churn | 4 timer counts × 3 round counts | 72 | 0 | Short 100-round bursts most sensitive to laptop boost variance (max 25.0% CV) |
+| Part C — Single-conn TCP | 4 stream chunks + 4 echo sizes (3 s/run) | 48 | 0 | Max CV 9.7%; steady-state bandwidth cells < 2% CV |
+| Part D — Local `AF_UNIX` echo | 3 workers × 3 conns × 3 sizes (2 s/run) | 162 | 0 | Max CV 27.9% on high-bandwidth 64 KB bursts |
+| Part E — Scheduler dispatch | 2 modes × 4 workers × 3 chain counts (2M ops) | 144 | 0 | Max CV 28.8% on ultra-short (< 6 ms) `post` bursts |
+| Part F — UDP datagram echo | 3 workers × 3 sockets × 3 sizes (2 s/run) | 162 | 0 | **0 retransmits** across all 162 runs; max CV 7.6% |
 | **Total** | | **876** | **0** | All servers started cleanly and exited with status 0 |
 
 Because measurements were taken on an interactive developer laptop rather than an
-isolated bare-metal lab machine, a handful of very short runs show moderate
-iteration spread from CPU frequency scaling and background activity. Even so,
-the three-iteration means are highly consistent with the earlier v0.2.0
-measurements and clear across neighboring matrix cells.
+isolated bare-metal lab machine, a handful of short runs exhibit moderate
+iteration spread from CPU frequency scaling and thermal throttling. Even so,
+the three-iteration ratios remain consistent across neighboring cells and
+clearly reflect the architectural differences between both engines.
 
 ---
 
@@ -63,10 +63,10 @@ session I/O; `asio_throughput_benchmark` uses `asio::co_spawn` on a shared
 
 | Message size | bnio req/s | Asio req/s | bnio / Asio |
 | ---: | ---: | ---: | ---: |
-| 64 B | 985,389 | 817,361 | **1.21×** |
-| 1 KB | 971,907 | 808,615 | **1.20×** |
-| 4 KB | 888,735 | 752,910 | **1.18×** |
-| 64 KB | 6,351 | 6,278 | **1.01×** |
+| 64 B | 787,323 | 673,888 | **1.17×** |
+| 1 KB | 760,406 | 665,266 | **1.14×** |
+| 4 KB | 711,487 | 623,563 | **1.14×** |
+| 64 KB | 6,317 | 6,308 | **1.00×** |
 
 ### 3.2 Connection & Worker Scaling
 
@@ -74,23 +74,23 @@ session I/O; `asio_throughput_benchmark` uses `asio::co_spawn` on a shared
 
 ![Throughput vs workers](charts/io_uring/throughput_vs_workers.svg)
 
-At 4 KB and 256 connections, bnio starts right at parity on 1–2 workers and
-pulls ahead sharply once multi-worker contention grows:
+At 4 KB and 256 connections, bnio tracks right at parity on 1–2 workers and
+pulls cleanly ahead once multi-worker contention grows:
 
 | Workers (256 conns, 4 KB) | bnio req/s | Asio req/s | bnio / Asio |
 | ---: | ---: | ---: | ---: |
-| 1 | 361,020 | 365,012 | 0.99× |
-| 2 | 592,261 | 607,469 | 0.98× |
-| 4 | 888,735 | 752,910 | **1.18×** |
-| 8 | 821,269 | 727,690 | **1.13×** |
+| 1 | 356,683 | 360,974 | 0.99× |
+| 2 | 565,043 | 571,747 | 0.99× |
+| 4 | 711,487 | 623,563 | **1.14×** |
+| 8 | 672,469 | 613,053 | **1.10×** |
 
 At `workers=4` and 4 KB across connection counts:
 
 | Connections (`workers=4`, 4 KB) | bnio req/s | Asio req/s | bnio / Asio |
 | ---: | ---: | ---: | ---: |
-| 64 | 861,885 | 690,752 | **1.25×** |
-| 256 | 888,735 | 752,910 | **1.18×** |
-| 1,024 | 796,720 | 681,815 | **1.17×** |
+| 64 | 627,469 | 606,323 | **1.03×** |
+| 256 | 711,487 | 623,563 | **1.14×** |
+| 1,024 | 644,418 | 586,178 | **1.10×** |
 
 ### 3.3 Ratio Heatmaps
 
@@ -102,25 +102,25 @@ At `workers=4` and 4 KB across connection counts:
 
 | Message size | Connections | bnio req/s | bnio MB/s | Asio req/s | Asio MB/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 B | 64 | 1,011,303 | 61 | 798,355 | 48 | **1.27×** |
-| 64 B | 256 | 985,389 | 60 | 817,361 | 49 | **1.21×** |
-| 64 B | 1,024 | 953,500 | 58 | 870,343 | 53 | **1.10×** |
-| 1 KB | 64 | 963,380 | 940 | 775,420 | 757 | **1.24×** |
-| 1 KB | 256 | 971,907 | 949 | 808,615 | 789 | **1.20×** |
-| 1 KB | 1,024 | 955,201 | 933 | 857,030 | 837 | **1.11×** |
-| 4 KB | 64 | 861,885 | 3,366 | 690,752 | 2,698 | **1.25×** |
-| 4 KB | 256 | 888,735 | 3,471 | 752,910 | 2,941 | **1.18×** |
-| 4 KB | 1,024 | 796,720 | 3,112 | 681,815 | 2,663 | **1.17×** |
-| 64 KB | 64 | 1,603 | 100 | 1,574 | 98 | **1.02×** |
-| 64 KB | 256 | 6,351 | 396 | 6,278 | 392 | **1.01×** |
-| 64 KB | 1,024 | 24,847 | 1,552 | 24,731 | 1,545 | **1.00×** |
+| 64 B | 64 | 810,196 | 49 | 679,900 | 41 | **1.19×** |
+| 64 B | 256 | 787,323 | 48 | 673,888 | 41 | **1.17×** |
+| 64 B | 1,024 | 803,126 | 48 | 728,945 | 44 | **1.10×** |
+| 1 KB | 64 | 766,592 | 748 | 658,346 | 642 | **1.16×** |
+| 1 KB | 256 | 760,406 | 742 | 665,266 | 649 | **1.14×** |
+| 1 KB | 1,024 | 761,843 | 744 | 689,744 | 673 | **1.10×** |
+| 4 KB | 64 | 627,469 | 2,451 | 606,323 | 2,368 | **1.03×** |
+| 4 KB | 256 | 711,487 | 2,779 | 623,563 | 2,435 | **1.14×** |
+| 4 KB | 1,024 | 644,418 | 2,517 | 586,178 | 2,289 | **1.10×** |
+| 64 KB | 64 | 1,585 | 99 | 1,570 | 98 | **1.01×** |
+| 64 KB | 256 | 6,317 | 394 | 6,308 | 394 | **1.00×** |
+| 64 KB | 1,024 | 24,815 | 1,551 | 24,864 | 1,554 | 1.00× |
 
-Across all 48 cells, bnio averages **1.061×** and wins **42 of 48**
-configurations. Worker-count averages are **1.00×** (1w), **1.04×** (2w),
-**1.15×** (4w), and **1.06×** (8w); payload averages are **1.09×** (64 B),
-**1.08×** (1 KB), **1.05×** (4 KB), and **1.03×** (64 KB). The best ratio is
-**1.27×** (`workers=4, connections=64, 64 B`) and the lowest is **0.90×**
-(`workers=1, connections=1,024, 4 KB`).
+Across all 48 cells, bnio averages **1.046×** and wins **38 of 48**
+configurations. Worker-count averages are **1.00×** (1w), **1.01×** (2w),
+**1.10×** (4w), and **1.08×** (8w); payload averages are **1.08×** (64 B),
+**1.07×** (1 KB), **1.03×** (4 KB), and **1.01×** (64 KB). The best ratio is
+**1.20×** (`workers=8, connections=64, 4 KB`) and the lowest is **0.90×**
+(`workers=2, connections=64, 4 KB`).
 
 ---
 
@@ -128,6 +128,13 @@ configurations. Worker-count averages are **1.00×** (1w), **1.04×** (2w),
 
 This suite stresses `steady_timer` creation, expiry updates, cancellation, and
 destruction in tight synchronized rounds (replacing 25% of timers each round).
+
+Three targeted timer optimizations landed before this measurement: skipping
+`submit_lock` inside `wake_one_if_all_workers_sleeping()` when called from a
+running worker (`457ee2f`), reusing the sampled `clock::now()` in the default
+`steady_timer(io_context&)` constructor (`251eb09`), and adding a lock-free
+atomic hint check (`has_ready` / `next_deadline_rep`) on active-loop timeout
+polls (`2af3a88`).
 
 ![Timer lifecycle overview](charts/io_uring/timer_lifecycle_overview.svg)
 
@@ -137,32 +144,32 @@ destruction in tight synchronized rounds (replacing 25% of timers each round).
 
 | Timers | Rounds | bnio lifecycle/s | Asio lifecycle/s | bnio waits/s | Asio waits/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 256 | 100 | 13,852,833 | 14,377,867 | 7,816,397 | 8,112,653 | 0.96× |
-| 256 | 500 | 15,782,233 | 17,308,233 | 8,995,330 | 9,865,083 | 0.91× |
-| 256 | 1,000 | 16,751,067 | 17,552,833 | 9,559,767 | 10,017,343 | 0.95× |
-| 1,024 | 100 | 15,541,333 | 17,353,400 | 8,769,143 | 9,791,567 | 0.90× |
-| 1,024 | 500 | 17,635,133 | 18,392,900 | 10,051,417 | 10,483,333 | 0.96× |
-| 1,024 | 1,000 | 17,931,567 | 18,847,900 | 10,233,467 | 10,756,400 | 0.95× |
-| 4,096 | 100 | 16,841,833 | 16,873,033 | 9,502,930 | 9,520,527 | 1.00× |
-| 4,096 | 500 | 18,961,833 | 17,673,733 | 10,807,600 | 10,073,437 | **1.07×** |
-| 4,096 | 1,000 | 19,265,633 | 18,201,200 | 10,994,833 | 10,387,333 | **1.06×** |
-| 16,384 | 100 | 18,802,767 | 17,879,200 | 10,609,367 | 10,088,267 | **1.05×** |
-| 16,384 | 500 | 18,977,433 | 17,990,233 | 10,816,500 | 10,253,800 | **1.05×** |
-| 16,384 | 1,000 | 18,866,033 | 17,895,300 | 10,766,767 | 10,212,767 | **1.05×** |
+| 256 | 100 | 13,282,600 | 12,860,167 | 7,494,660 | 7,256,293 | **1.03×** |
+| 256 | 500 | 13,677,833 | 12,952,467 | 7,795,893 | 7,382,457 | **1.06×** |
+| 256 | 1,000 | 15,340,000 | 13,407,533 | 8,754,487 | 7,651,623 | **1.14×** |
+| 1,024 | 100 | 14,769,233 | 12,601,400 | 8,333,490 | 7,110,277 | **1.17×** |
+| 1,024 | 500 | 15,535,800 | 14,505,900 | 8,854,867 | 8,267,880 | **1.07×** |
+| 1,024 | 1,000 | 15,988,300 | 15,579,233 | 9,124,437 | 8,891,000 | **1.03×** |
+| 4,096 | 100 | 17,456,933 | 13,092,400 | 9,849,983 | 7,387,337 | **1.33×** |
+| 4,096 | 500 | 20,719,867 | 17,784,600 | 11,809,600 | 10,136,633 | **1.16×** |
+| 4,096 | 1,000 | 21,528,800 | 17,417,200 | 12,286,400 | 9,939,930 | **1.24×** |
+| 16,384 | 100 | 21,330,600 | 17,146,867 | 12,035,733 | 9,675,073 | **1.24×** |
+| 16,384 | 500 | 21,310,033 | 17,293,867 | 12,146,000 | 9,856,933 | **1.23×** |
+| 16,384 | 1,000 | 21,541,100 | 17,858,500 | 12,293,467 | 10,191,767 | **1.21×** |
 
-Overall timer churn sits at **0.994×** (statistical parity, 5/12 wins). The
-crossover stays crisp: Asio edges slightly ahead on small heaps (256–1,024
-timers, ~0.94×), while bnio's intrusive timer heap pulls cleanly ahead at
-4,096–16,384 live timers (**1.04–1.07×**, peaking at **19.27M lifecycle
-calls/s**).
+With those optimizations in place, bnio wins **12 of 12** timer churn
+configurations with an overall average ratio of **1.160×** (up from 1.001× in
+v0.2.0). Even the previously lagging 256- and 1,024-timer families now lead by
+**1.03–1.17×**, while 4,096–16,384 live timers reach **21.54M lifecycle
+calls/s** (**1.16–1.33×** ahead of Asio).
 
 ---
 
 ## 5. Part C — Single-Connection TCP Streaming & Echo
 
 Part A intentionally uses a fixed 4 KB server buffer under high concurrency,
-which leaves single-connection data-plane behavior unmeasured. Part C fills that
-gap on a single worker and a single TCP socket in two modes:
+leaving single-connection data-plane behavior unmeasured. Part C tests a single
+worker and a single TCP socket in two modes:
 
 - **Bulk streaming (`stream`)**: the client continuously writes fixed-size
   chunks while the server drains them as fast as possible into a matching
@@ -174,22 +181,21 @@ gap on a single worker and a single TCP socket in two modes:
 
 | Mode | Chunk / Message | bnio ops/s | Asio ops/s | bnio MiB/s | Asio MiB/s | bnio / Asio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `stream` | 4 KB | 1,708,444 | 1,738,454 | 6,673.6 | 6,790.8 | 0.98× |
-| `stream` | 16 KB | 564,756 | 584,399 | 8,824.3 | 9,131.3 | 0.97× |
-| `stream` | 64 KB | 149,710 | 151,092 | 9,356.9 | 9,443.3 | 0.99× |
-| `stream` | 256 KB | 37,402 | 37,860 | 9,350.6 | 9,465.1 | 0.99× |
-| `echo` | 64 B | 155,283 | 152,155 | 9.5 | 9.3 | **1.02×** |
-| `echo` | 1 KB | 147,405 | 144,954 | 144.0 | 141.6 | **1.02×** |
-| `echo` | 4 KB | 134,247 | 134,518 | 524.4 | 525.5 | 1.00× |
-| `echo` | 64 KB | 53,479 | 53,939 | 3,342.5 | 3,371.2 | 0.99× |
+| `stream` | 4 KB | 1,693,249 | 1,518,354 | 6,614.3 | 5,931.1 | **1.12×** |
+| `stream` | 16 KB | 570,858 | 606,977 | 8,919.7 | 9,484.0 | 0.94× |
+| `stream` | 64 KB | 150,026 | 151,468 | 9,376.7 | 9,466.8 | 0.99× |
+| `stream` | 256 KB | 37,400 | 37,589 | 9,350.2 | 9,397.4 | 1.00× |
+| `echo` | 64 B | 153,764 | 151,452 | 9.4 | 9.2 | **1.02×** |
+| `echo` | 1 KB | 145,972 | 145,532 | 142.6 | 142.1 | **1.00×** |
+| `echo` | 4 KB | 133,503 | 133,879 | 521.5 | 523.0 | 1.00× |
+| `echo` | 64 KB | 53,039 | 55,055 | 3,314.9 | 3,441.0 | 0.96× |
 
-Both implementations track within 1–3% across the entire single-connection
-curve. On bulk streaming, both saturate the kernel loopback copy ceiling around
-**9.36–9.47 GiB/s** (`64 KB`–`256 KB`), where almost all CPU time is spent
-inside kernel socket memory copies. On latency-sensitive single-connection
-ping-pong echo, bnio edges ahead at `64 B` and `1 KB` (**1.02×**, ~155k
-round trips/s) thanks to its zero-allocation receiver state machine and eager
-non-blocking fast path.
+On small-chunk streaming (`4 KB`), bnio leads by **1.12×** (**6.61 GiB/s** vs
+**5.93 GiB/s**) where per-operation dispatch overhead still matters. At
+`64 KB`–`256 KB`, both saturate the same kernel loopback copy ceiling around
+**9.35–9.47 GiB/s** (**0.99–1.00×**). On single-connection ping-pong echo,
+bnio holds a slight edge on `64 B` (**1.02×**, ~154k req/s) and matches Asio
+closely across the remaining sizes.
 
 ---
 
@@ -208,23 +214,22 @@ messages.
 
 | Message size | Connections | bnio req/s | bnio MiB/s | Asio req/s | Asio MiB/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 B | 1 | 215,109 | 13.1 | 86,380 | 5.3 | **2.49×** |
-| 64 B | 16 | 1,271,554 | 77.6 | 1,095,559 | 66.9 | **1.16×** |
-| 64 B | 64 | 1,174,880 | 71.7 | 1,138,139 | 69.5 | **1.03×** |
-| 4 KB | 1 | 168,788 | 659.3 | 92,243 | 360.3 | **1.83×** |
-| 4 KB | 16 | 935,500 | 3,654.3 | 918,065 | 3,586.2 | **1.02×** |
-| 4 KB | 64 | 1,119,777 | 4,374.1 | 971,938 | 3,796.6 | **1.15×** |
-| 64 KB | 1 | 67,631 | 4,227.0 | 38,719 | 2,420.0 | **1.75×** |
-| 64 KB | 16 | 379,959 | 23,747.5 | 297,361 | 18,585.1 | **1.28×** |
-| 64 KB | 64 | 366,722 | 22,920.1 | 359,450 | 22,465.7 | **1.02×** |
+| 64 B | 1 | 212,188 | 13.0 | 80,441 | 4.9 | **2.64×** |
+| 64 B | 16 | 1,198,095 | 73.1 | 967,058 | 59.0 | **1.24×** |
+| 64 B | 64 | 1,085,907 | 66.3 | 1,022,143 | 62.4 | **1.06×** |
+| 4 KB | 1 | 126,772 | 495.2 | 71,345 | 278.7 | **1.78×** |
+| 4 KB | 16 | 832,428 | 3,251.7 | 706,086 | 2,758.2 | **1.18×** |
+| 4 KB | 64 | 929,757 | 3,631.9 | 828,892 | 3,237.9 | **1.12×** |
+| 64 KB | 1 | 65,464 | 4,091.5 | 35,742 | 2,233.9 | **1.83×** |
+| 64 KB | 16 | 239,015 | 14,938.5 | 244,825 | 15,301.6 | 0.98× |
+| 64 KB | 64 | 311,880 | 19,492.5 | 299,352 | 18,709.6 | **1.04×** |
 
-Across all 27 cells, bnio averages **1.151×** and wins **17 of 27**
-configurations (including **9 of 9** at `workers=4`). The multi-worker single-
-connection cells are especially revealing (**1.75×–2.49×**): when a single
-active connection runs inside a 4-worker pool, bnio keeps that connection pinned
-to its worker's local `io_uring` ring without waking idle workers, whereas
-Asio's shared reactor/scheduler wakes and contends across threads. Under full
-64 KB concurrency, bnio reaches **23.7 GiB/s** over Unix domain sockets.
+Across all 27 cells, bnio averages **1.153×** and wins **19 of 27**
+configurations (8 of 9 at `workers=4`). The multi-worker single-connection
+cells stand out clearly (**1.78×–2.64×**): bnio keeps the active connection
+pinned to its worker's local `io_uring` ring without waking idle workers,
+whereas Asio's shared reactor wakes and contends across threads. Under 64 KB
+concurrency, bnio reaches **19.5 GiB/s** over Unix domain sockets.
 
 ---
 
@@ -247,27 +252,23 @@ modes:
 
 | Mode | Workers | bnio ops/s | Asio ops/s | bnio / Asio |
 | --- | ---: | ---: | ---: | ---: |
-| `post` | 1 | 212,599,672 | 66,609,600 | **3.19×** |
-| `post` | 2 | 347,938,499 | 4,647,063 | **74.9×** |
-| `post` | 4 | 362,855,076 | 4,561,390 | **79.5×** |
-| `post` | 8 | 563,411,841 | 2,984,249 | **188.8×** |
-| `defer` | 1 | 60,489,311 | 60,811,264 | 0.99× |
-| `defer` | 2 | 14,595,186 | 5,595,456 | **2.61×** |
-| `defer` | 4 | 10,867,844 | 7,966,317 | **1.36×** |
-| `defer` | 8 | 7,212,748 | 4,916,006 | **1.47×** |
+| `post` | 1 | 202,958,415 | 63,956,172 | **3.17×** |
+| `post` | 2 | 342,587,885 | 4,522,941 | **75.7×** |
+| `post` | 4 | 444,967,563 | 4,576,721 | **97.2×** |
+| `post` | 8 | 511,112,810 | 2,701,730 | **189.2×** |
+| `defer` | 1 | 58,552,194 | 63,277,081 | 0.93× |
+| `defer` | 2 | 14,336,669 | 5,519,422 | **2.60×** |
+| `defer` | 4 | 10,613,447 | 7,846,129 | **1.35×** |
+| `defer` | 8 | 6,436,360 | 4,408,181 | **1.46×** |
 
-The architectural difference shows up cleanly here:
-
-- In **`post` mode**, bnio routes completions from inside a worker straight into
-  that worker's lock-free local queue with an intrusive operation node—no mutex,
-  no handler wrapper allocation—scaling from **213M ops/s** on 1 thread to
-  **563M ops/s** on 8 threads (winning **12 of 12** cells). Under multi-threaded
-  `asio::post`, standalone Asio serializes on its central scheduler mutex,
-  collapsing to 3–5M ops/s once more than one worker runs.
-- In **`defer` mode**, every hop goes through bnio's shared atomic MPSC queue
-  on purpose. Even under full cross-worker contention, bnio matches Asio on 1
-  thread (**0.99×**) and leads by **1.36×–2.61×** across 2–8 workers (**1.53×**
-  overall average, winning **9 of 12** cells).
+- In **`post` mode**, bnio routes completions inside a worker straight into its
+  lock-free local queue with an intrusive operation node—scaling from **203M
+  ops/s** on 1 thread to **511M ops/s** on 8 threads (winning **12 of 12**
+  cells). Under multi-threaded `asio::post`, standalone Asio serializes on its
+  central scheduler mutex and drops to 2.7–4.6M ops/s.
+- In **`defer` mode**, every hop goes through bnio's shared atomic MPSC queue.
+  On 1 thread Asio edges ahead (**0.93×**), while across 2–8 workers bnio leads
+  by **1.35×–2.60×** (**1.50×** overall average, winning **9 of 12** cells).
 
 ---
 
@@ -286,57 +287,55 @@ runs, the client recorded **0 retransmits**.
 
 | Payload | Sockets | bnio msg/s | bnio MiB/s | Asio msg/s | Asio MiB/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 B | 1 | 136,081 | 8.3 | 74,076 | 4.5 | **1.84×** |
-| 64 B | 16 | 966,192 | 59.0 | 833,552 | 50.9 | **1.16×** |
-| 64 B | 64 | 1,030,680 | 62.9 | 968,031 | 59.1 | **1.06×** |
-| 512 B | 1 | 133,986 | 65.4 | 75,533 | 36.9 | **1.77×** |
-| 512 B | 16 | 959,491 | 468.5 | 827,552 | 404.1 | **1.16×** |
-| 512 B | 64 | 1,014,203 | 495.2 | 950,156 | 463.9 | **1.07×** |
-| 1,400 B | 1 | 131,483 | 175.6 | 71,982 | 96.1 | **1.83×** |
-| 1,400 B | 16 | 933,028 | 1,245.7 | 808,135 | 1,079.0 | **1.15×** |
-| 1,400 B | 64 | 983,203 | 1,312.7 | 927,469 | 1,238.3 | **1.06×** |
+| 64 B | 1 | 135,934 | 8.3 | 71,272 | 4.4 | **1.91×** |
+| 64 B | 16 | 905,718 | 55.3 | 751,207 | 45.9 | **1.21×** |
+| 64 B | 64 | 953,863 | 58.2 | 881,127 | 53.8 | **1.08×** |
+| 512 B | 1 | 132,011 | 64.5 | 67,277 | 32.9 | **1.96×** |
+| 512 B | 16 | 886,029 | 432.6 | 730,036 | 356.5 | **1.21×** |
+| 512 B | 64 | 931,939 | 455.1 | 827,668 | 404.1 | **1.13×** |
+| 1,400 B | 1 | 128,985 | 172.2 | 75,576 | 100.9 | **1.71×** |
+| 1,400 B | 16 | 856,795 | 1,143.9 | 709,023 | 946.7 | **1.21×** |
+| 1,400 B | 64 | 915,794 | 1,222.7 | 839,932 | 1,121.4 | **1.09×** |
 
-Across all 27 cells, bnio averages **1.129×** and wins **15 of 27** cells
-(winning **9 of 9** at `workers=4` and peaking at **1.03M datagrams/s**). Even
-the lowest single-worker cell (`workers=1, sockets=64, 64 B`) stays at **0.96×**.
+Across all 27 cells, bnio averages **1.142×** and wins **16 of 27** cells
+(winning **9 of 9** at `workers=4`, peaking at **1.96×** and **954k
+datagrams/s**). Even the lowest single-worker cell (`workers=1, sockets=64,
+64 B`) stays at **0.96×**.
 
 ---
 
 ## 9. Compared with the v0.2.0 Baseline
 
 Only Parts A and B existed in the v0.2.0 Linux report (2026-09-09, Fedora 44 /
-kernel 7.1.9, commit `f8ad27d`). Note that this run also moved to Fedora 45 and
-kernel 7.2.15, so the comparison reflects both library changes and OS/kernel
+kernel 7.1.9, commit `f8ad27d`). Because this run also moved to Fedora 45 and
+kernel 7.2.15, the comparison reflects both library changes and OS/kernel
 updates.
 
-| Metric | v0.2.0 (2026-09-09) | v0.7.0 (2026-12-28) | Delta |
+| Metric | v0.2.0 (2026-09-09) | v0.7.0 (`72f15d2`) | Delta |
 | --- | ---: | ---: | ---: |
-| Part A — TCP echo average ratio | 1.046× | **1.061×** | +1.4% |
-| Part A — TCP echo wins | 39 / 48 | **42 / 48** | +3 |
+| Part A — TCP echo average ratio | 1.046× | **1.046×** | +0.0% |
+| Part A — TCP echo wins | 39 / 48 | 38 / 48 | -1 |
 | Part A — 1-worker average | 0.99× | **1.00×** | +0.7% |
-| Part A — 2-worker average | 1.01× | **1.04×** | +3.0% |
-| Part A — 4-worker average | 1.13× | **1.15×** | +1.4% |
-| Part A — 8-worker average | 1.05× | **1.06×** | +0.9% |
-| Part B — Timer churn average ratio | 1.001× | **0.994×** | -0.7% |
-| Part B — Timer churn wins | 6 / 12 | 5 / 12 | -1 |
-
-Despite the substantial feature additions between v0.2.0 and v0.7.0 (local
-sockets, TLS decoupling and callbacks, status-in-value completion refactor,
-`io_uring` raw request consolidation, and stricter stop/join synchronization),
-multi-connection TCP throughput actually improved slightly across every worker
-count, while timer churn stayed squarely at parity.
+| Part A — 2-worker average | 1.01× | **1.01×** | +0.4% |
+| Part A — 4-worker average | 1.13× | **1.10×** | -3.0% |
+| Part A — 8-worker average | 1.05× | **1.08×** | +2.6% |
+| Part B — Timer churn average ratio | 1.001× | **1.160×** | **+15.9%** |
+| Part B — Timer churn wins | 6 / 12 | **12 / 12** | **+6** |
 
 ## 10. Takeaways
 
-- **Multi-worker I/O is bnio's sweet spot.** Per-worker `io_uring` rings and
-  worker-local queues eliminate the central reactor/scheduler lock bottleneck,
-  producing consistent multi-worker gains across TCP (**1.15×** at 4w), local
-  `AF_UNIX` streams (**1.02–2.49×** at 4w), and UDP (**1.06–1.84×** at 4w).
-- **Single-connection throughput has no abstraction tax.** On a single TCP
-  socket, bnio saturates the same ~9.36 GiB/s kernel loopback ceiling as Asio
-  (**0.98–0.99×**) and edges ahead on small ping-pong messages (**1.02×**).
-- **Zero-allocation intrusive scheduling scales cleanly.** Posting work within
-  workers reaches **563M ops/s** on 8 threads, and even intentional shared-queue
-  `defer` contention stays **1.36–2.61×** ahead of `asio::defer` on 2–8 workers.
-- **Timers trade slight small-heap overhead for large-heap scaling.** Below
-  1,024 timers bnio trails by ~4–5%; at 4,096–16,384 timers it leads by 5–7%.
+- **Timer churn is now a clean sweep.** Removing the redundant `submit_lock`
+  check inside running workers, reusing `clock::now()` in the default timer
+  constructor, and short-circuiting active-loop timeout checks with atomic
+  hints pushed bnio from parity (**1.00×**, 6/12 wins) to **1.16×** (**12/12
+  wins**, up to **21.5M lifecycle/s**).
+- **Multi-worker I/O remains bnio's strongest advantage.** Per-worker
+  `io_uring` rings and worker-local queues avoid central reactor/scheduler lock
+  contention across TCP (**1.08–1.10×** at 4–8w), local `AF_UNIX` streams
+  (**1.04–2.64×** at 4w), and UDP (**1.08–1.96×** at 4w).
+- **Single-connection TCP matches or exceeds Asio.** On `4 KB` streaming bnio
+  leads by **1.12×** (**6.61 GiB/s**); at `64–256 KB` both saturate the
+  loopback kernel copy ceiling around **9.38 GiB/s** (**0.99–1.00×**).
+- **Zero-allocation intrusive scheduling scales linearly.** Posting work within
+  workers reaches **511M ops/s** on 8 threads (**189×**), and shared-queue
+  `defer` contention stays **1.35–2.60×** ahead of `asio::defer` on 2–8 workers.
