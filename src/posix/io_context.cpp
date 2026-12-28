@@ -241,7 +241,7 @@ bool io_context::drain_ready_timers() noexcept {
   detail::timer_operation_base* ready;
   {
     std::lock_guard lock(timers_.mutex);
-    ready = std::exchange(timers_.ready, nullptr);
+    ready = timers_.take_ready();
   }
   if (ready == nullptr) return false;
 

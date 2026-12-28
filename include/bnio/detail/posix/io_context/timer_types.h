@@ -123,9 +123,13 @@ struct BNIO_EXPORT timer_state_data {
 
   [[nodiscard]] async_io::time_point heap_deadline() const noexcept;
 
+  [[nodiscard]] timer_operation_base* take_ready() noexcept;
+
   void clear() noexcept;
 
  private:
+  void publish_heap_deadline() noexcept;
+
   [[nodiscard]] timer_slot* meld(timer_slot* first,
                                  timer_slot* second) noexcept;
 
@@ -135,6 +139,9 @@ struct BNIO_EXPORT timer_state_data {
                                        const timer_slot& second) noexcept;
 
  public:
+  static constexpr async_io::time_point::rep k_no_deadline =
+      async_io::time_point::max().time_since_epoch().count();
+
   mutable std::mutex mutex;
   timer_slot* heap = nullptr;
   timer_slot* inactive = nullptr;
@@ -142,6 +149,11 @@ struct BNIO_EXPORT timer_state_data {
   timer_operation_base* ready = nullptr;
   // Allows only one worker to attempt the timer mutex from its loop check.
   std::atomic_bool timeout_fetching{false};
+  // Lock-free hints updated under mutex (or clear) so non-blocking loop checks
+  // can skip timeout_fetching, mutex, and clock reads when no timer work is
+  // due.
+  std::atomic<bool> has_ready{false};
+  std::atomic<async_io::time_point::rep> next_deadline_rep{k_no_deadline};
 };
 
 /** @endcond */

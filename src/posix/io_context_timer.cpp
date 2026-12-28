@@ -173,12 +173,18 @@ void io_context::enqueue_timer_operations_locked(
     detail::timer_completion_kind completion) noexcept {
   // Prepend each operation to the ready list, setting the completion kind
   // so the run loop can dispatch them. Caller must hold timers_.mutex.
+  if (operations == nullptr) {
+    return;
+  }
   while (operations != nullptr) {
     detail::timer_operation_base* const operation = operations;
     operations = operation->timer_next_;
     operation->timer_completion_ = completion;
     operation->timer_next_ = timers_.ready;
     timers_.ready = operation;
+  }
+  if (!timers_.has_ready.load(std::memory_order_relaxed)) {
+    timers_.has_ready.store(true, std::memory_order_release);
   }
 }
 
@@ -215,6 +221,23 @@ bool io_context::try_fetch_timeout_operations(
     bool before_wait, time_point& deadline,
     detail::native_operation_base*& operations) noexcept {
   operations = nullptr;
+  if (!before_wait) {
+    // Fast path for active loop and spin checks: skip timeout_fetching,
+    // timers_.mutex, and (when empty) clock::now() when no ready waits exist
+    // and no active timer deadline has been reached. Pre-sleep snapshots
+    // (before_wait == true) always take the full locked path below.
+    if (!timers_.has_ready.load(std::memory_order_acquire)) {
+      const auto next_rep =
+          timers_.next_deadline_rep.load(std::memory_order_acquire);
+      if (next_rep == detail::timer_state_data::k_no_deadline) {
+        return false;
+      }
+      if (clock::now().time_since_epoch().count() < next_rep) {
+        return false;
+      }
+    }
+  }
+
   // CAS gate: serialize concurrent heap drains; losers skip the heap walk.
   bool expected = false;
   if (!timers_.timeout_fetching.compare_exchange_strong(
@@ -239,7 +262,7 @@ bool io_context::try_fetch_timeout_operations(
   drain_expired_timers_locked(now);
 
   deadline = timers_.heap_deadline();
-  auto* ready = std::exchange(timers_.ready, nullptr);
+  auto* ready = timers_.take_ready();
   context_lock.unlock();
   timers_.timeout_fetching.store(false, std::memory_order_release);
 

@@ -245,6 +245,8 @@ TEST(TimerStateTest, linked_pairing_heap_keeps_minimum_after_many_rekeys) {
     }
     ASSERT_NE(timers.heap_front(), nullptr);
     EXPECT_EQ(timers.heap_front()->expiry(), expected_minimum);
+    EXPECT_EQ(timers.next_deadline_rep.load(),
+              expected_minimum.time_since_epoch().count());
     expect_active_heap(timers.heap);
   }
 }
@@ -261,6 +263,9 @@ TEST(TimerStateTest, clear_invalidates_active_and_inactive_slots) {
 
   EXPECT_EQ(timers.heap, nullptr);
   EXPECT_EQ(timers.inactive, nullptr);
+  EXPECT_FALSE(timers.has_ready.load());
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::detail::timer_state_data::k_no_deadline);
   EXPECT_FALSE(active.active);
   EXPECT_FALSE(inactive.active);
   EXPECT_EQ(active.previous, nullptr);
@@ -433,6 +438,67 @@ TEST(TimerStateTest, heap_front_returns_null_for_empty) {
 TEST(TimerStateTest, heap_deadline_returns_max_for_empty) {
   bnio::detail::timer_state_data timers;
   EXPECT_EQ(timers.heap_deadline(), bnio::async_io::time_point::max());
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::detail::timer_state_data::k_no_deadline);
+  EXPECT_FALSE(timers.has_ready.load());
+}
+
+TEST(TimerStateTest, atomic_hints_track_heap_extremes_and_ready_list) {
+  struct dummy_timer_op final : bnio::detail::timer_operation_base {
+    void execute() noexcept override {}
+  };
+
+  bnio::detail::timer_state_data timers;
+  bnio::detail::timer_slot min_slot;
+  bnio::detail::timer_slot mid_slot;
+  bnio::detail::timer_slot max_slot;
+  const auto now = bnio::async_io::clock::now();
+
+  min_slot.set_expiry(bnio::async_io::time_point::min());
+  mid_slot.set_expiry(now + std::chrono::milliseconds(50));
+  max_slot.set_expiry(bnio::async_io::time_point::max());
+
+  timers.link_by_expiry(min_slot, now);
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::detail::timer_state_data::k_no_deadline);
+  timers.unlink(min_slot);
+
+  timers.push_heap(max_slot);
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::detail::timer_state_data::k_no_deadline);
+
+  timers.push_heap(mid_slot);
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            mid_slot.expiry().time_since_epoch().count());
+
+  timers.erase_heap(mid_slot);
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::detail::timer_state_data::k_no_deadline);
+
+  timers.push_heap(min_slot);
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::async_io::time_point::min().time_since_epoch().count());
+
+  EXPECT_EQ(timers.pop_heap(), &min_slot);
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::detail::timer_state_data::k_no_deadline);
+
+  dummy_timer_op op;
+  timers.ready = &op;
+  timers.has_ready.store(true, std::memory_order_release);
+  EXPECT_EQ(timers.take_ready(), &op);
+  EXPECT_EQ(timers.ready, nullptr);
+  EXPECT_FALSE(timers.has_ready.load());
+  EXPECT_EQ(timers.take_ready(), nullptr);
+  EXPECT_FALSE(timers.has_ready.load());
+
+  timers.ready = &op;
+  timers.has_ready.store(true, std::memory_order_release);
+  timers.clear();
+  EXPECT_EQ(timers.ready, nullptr);
+  EXPECT_FALSE(timers.has_ready.load());
+  EXPECT_EQ(timers.next_deadline_rep.load(),
+            bnio::detail::timer_state_data::k_no_deadline);
 }
 
 }  // namespace

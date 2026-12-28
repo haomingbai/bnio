@@ -37,6 +37,7 @@ void detail::timer_state_data::push_heap(detail::timer_slot& timer) noexcept {
   timer.next = nullptr;
   timer.active = true;
   heap = meld(heap, &timer);
+  publish_heap_deadline();
 }
 
 detail::timer_slot* detail::timer_state_data::pop_heap() noexcept {
@@ -79,6 +80,7 @@ void detail::timer_state_data::erase_heap(detail::timer_slot& timer) noexcept {
   timer.next = nullptr;
   timer.active = false;
   heap = meld(heap, replacement);
+  publish_heap_deadline();
 }
 
 void detail::timer_state_data::push_inactive(
@@ -129,6 +131,14 @@ async_io::time_point detail::timer_state_data::heap_deadline() const noexcept {
   return heap != nullptr ? heap->expiry() : async_io::time_point::max();
 }
 
+detail::timer_operation_base* detail::timer_state_data::take_ready() noexcept {
+  timer_operation_base* const operations = std::exchange(ready, nullptr);
+  if (operations != nullptr) {
+    has_ready.store(false, std::memory_order_release);
+  }
+  return operations;
+}
+
 void detail::timer_state_data::clear() noexcept {
   while (timer_slot* const timer = pop_heap()) {
     timer->submitted = {};
@@ -143,7 +153,16 @@ void detail::timer_state_data::clear() noexcept {
   }
 
   ready = nullptr;
+  has_ready.store(false, std::memory_order_release);
+  publish_heap_deadline();
   timeout_fetching.store(false, std::memory_order_release);
+}
+
+void detail::timer_state_data::publish_heap_deadline() noexcept {
+  const auto deadline = heap_deadline().time_since_epoch().count();
+  if (next_deadline_rep.load(std::memory_order_relaxed) != deadline) {
+    next_deadline_rep.store(deadline, std::memory_order_release);
+  }
 }
 
 detail::timer_slot* detail::timer_state_data::meld(
