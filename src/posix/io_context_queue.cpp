@@ -98,6 +98,13 @@ void io_context::wake_one_sleeping_locked() noexcept {
 }
 
 void io_context::wake_one_if_all_workers_sleeping() noexcept {
+  // Fast path: a running worker of this context that passed enter_run() will
+  // recheck the timer heap before blocking, or hand off to a sleeper in
+  // leave_awake_worker() on exit. Skip submit_lock and the atomic check.
+  if (auto* worker = running_worker_native();
+      worker != nullptr && worker->enter_run_error() == 0) {
+    return;
+  }
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
   // An awake worker rechecks the heap before sleeping. An exceptional
   // exit of the last awake worker hands this duty to a sleeper
