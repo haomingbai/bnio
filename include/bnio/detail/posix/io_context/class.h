@@ -804,6 +804,11 @@ class BNIO_EXPORT io_context {
   void register_timer(detail::timer_slot& timer) noexcept;
 
   /**
+   * Registers a timer slot by expiry using a caller-sampled @p now timestamp.
+   */
+  void register_timer(detail::timer_slot& timer, time_point now) noexcept;
+
+  /**
    * Unregisters a timer slot. Its pending waits are detached and staged
    * with canceled completion, delivered as set_value(operation_canceled).
    */

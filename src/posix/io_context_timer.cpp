@@ -30,11 +30,9 @@ bool io_context::register_timer_locked(detail::timer_slot& timer,
   return timers_.heap_deadline() < previous_deadline;
 }
 
-void io_context::register_timer(detail::timer_slot& timer) noexcept {
+void io_context::register_timer(detail::timer_slot& timer,
+                                time_point now) noexcept {
   bool wake_worker = false;
-  // Read the clock before the lock; steady_clock is monotonic, so a stale now
-  // can only delay an expired timer's fire, never cause an early one.
-  const time_point now = clock::now();
   {
     std::lock_guard context_lock(timers_.mutex);
     wake_worker = register_timer_locked(timer, now);
@@ -43,6 +41,12 @@ void io_context::register_timer(detail::timer_slot& timer) noexcept {
   if (wake_worker) {
     wake_one_if_all_workers_sleeping();
   }
+}
+
+void io_context::register_timer(detail::timer_slot& timer) noexcept {
+  // Read the clock before the lock; steady_clock is monotonic, so a stale now
+  // can only delay an expired timer's fire, never cause an early one.
+  register_timer(timer, clock::now());
 }
 
 bool io_context::unregister_timer_locked(detail::timer_slot& timer) noexcept {
@@ -243,8 +247,11 @@ bool io_context::try_fetch_timeout_operations(
   return true;
 }
 
-steady_timer::steady_timer(io_context& context) noexcept
-    : steady_timer(context, clock::now()) {}
+steady_timer::steady_timer(io_context& context) noexcept {
+  const time_point now = clock::now();
+  timer_.set_expiry(now);
+  context.register_timer(timer_, now);
+}
 
 steady_timer::steady_timer(io_context& context, time_point expiry) noexcept {
   timer_.set_expiry(expiry);
