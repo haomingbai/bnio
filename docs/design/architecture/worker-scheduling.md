@@ -390,6 +390,13 @@ comes second and no timer lock is held. Phase 2 handles its own wakeups.
 
 ```cpp
 void io_context::wake_one_if_all_workers_sleeping() noexcept {
+  // Fast path: a running worker of this context that passed enter_run() will
+  // recheck the timer heap before blocking, or hand off to a sleeper in
+  // leave_awake_worker() on exit. Skip submit_lock and the atomic check.
+  if (auto* worker = running_worker_native();
+      worker != nullptr && worker->enter_run_error() == 0) {
+    return;
+  }
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
   if (global_state_.awake_workers.load(std::memory_order_acquire) != 0) {
     return;
@@ -397,6 +404,13 @@ void io_context::wake_one_if_all_workers_sleeping() noexcept {
   wake_one_sleeping_locked();
 }
 ```
+
+Calls originating from a worker that already passed `enter_run()` take the
+lock-free fast path and skip `submit_lock` altogether: that worker is awake
+by definition and will either inspect the timer heap before blocking or hand
+off to a sleeper in `leave_awake_worker()` if it exits early. Startup-failure
+drains (`enter_run_error() != 0`) fall through to `submit_lock` because those
+workers never incremented `awake_workers`.
 
 One worker can install the earlier deadline or collect the ready list.
 Timer mutations request this check when the next deadline becomes earlier

@@ -74,7 +74,9 @@ children. After expiry the same storage forms a doubly linked inactive list.
 | Unregistered | null | `false` | none |
 
 Registration and expiry changes select the container using a snapshot
-of the current time.
+of the current time (the default `steady_timer(context)` constructor samples
+`clock::now()` once and passes that same timestamp into `register_timer()` so
+the slot enters the inactive list without a second clock read).
 
 ```text
 expiry > clock::now()  -> active: insert into time heap
@@ -165,12 +167,23 @@ another heap operation.
 
 ## Passive Deadline Integration
 
-Ordinary polls use one CAS on `timeout_fetching` followed by a nonblocking
-attempt on the timer mutex. Before sleeping the worker registers itself,
-releases the suspend-list lock and checks again. Only the gate winner may
-block on the timer mutex at this final check. Timer mutations release that
-mutex before acquiring the submission or wake locks. The worker releases
-both the mutex and the gate before running receivers or waiting in the kernel.
+`timer_state_data` maintains two atomic hints updated under `timers_.mutex`:
+`has_ready` (whether `ready` is non-empty) and `next_deadline_rep` (the root
+heap deadline in native `steady_clock` ticks, or `k_no_deadline` when empty).
+On active-loop polls (`!before_wait`), `try_fetch_timeout_operations()` first
+reads these hints with acquire semantics: when `has_ready` is false and
+`next_deadline_rep` is either `k_no_deadline` (no clock read needed) or still
+in the future, the worker returns immediately without touching
+`timeout_fetching` or `timers_.mutex`. Only when work is ready or due does an
+ordinary poll take one CAS on `timeout_fetching` followed by a nonblocking
+`try_lock()` on the timer mutex.
+
+Before sleeping (`before_wait == true`), the worker registers itself, releases
+the suspend-list lock, and always runs the full locked check (never relying on
+the atomic fast path). Only the gate winner may block on the timer mutex at
+this final check. Timer mutations release that mutex before acquiring the
+submission or wake locks. The worker releases both the mutex and the gate
+before running receivers or waiting in the kernel.
 
 A worker that loses the final gate uses a 1 ms native timeout and retries.
 A successful empty snapshot allows an unbounded wait. A finite deadline
