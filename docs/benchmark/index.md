@@ -63,17 +63,11 @@ programs:
 
 Vector charts (SVG) are stored under:
 
-- `charts/io_uring/` — Linux `io_uring` charts (v0.7.0, generated with
-  [`scripts/plot_benchmarks_svg.js`](../../scripts/plot_benchmarks_svg.js))
+- `charts/io_uring/` — Linux `io_uring` charts (v0.7.0)
 - `charts/kqueue/` — macOS `kqueue` charts (historical v0.2.0)
 
-To regenerate the Linux SVG charts from a local benchmark summary JSON:
-
-```sh
-node scripts/plot_benchmarks_svg.js \
-  --input .artifacts/bench-v0.7.0/summary.json \
-  --out-dir docs/benchmark/charts/io_uring
-```
+Both raw measurement data and chart-generation scripts are kept out of the
+repository under `.artifacts/`.
 
 ## Building and Running Locally
 
