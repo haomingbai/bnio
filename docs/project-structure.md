@@ -460,6 +460,14 @@ The default build on Linux and BSD includes 13 example directories and
   TCP echo servers plus one shared client.
 - `benchmarks/timer_churn/` — bnio and standalone-Asio active timer churn
   benchmarks with shared workload parsing and output formatting.
+- `benchmarks/single_conn/` — single-worker, single-connection TCP bulk
+  streaming and ping-pong echo benchmarks plus one shared client.
+- `benchmarks/local_stream/` — `AF_UNIX` local stream echo servers for bnio and
+  standalone Asio plus one shared client.
+- `benchmarks/scheduler_dispatch/` — in-memory `io_context` scheduler dispatch
+  throughput benchmarks (`post` and `defer` modes).
+- `benchmarks/udp_echo/` — loopback UDP datagram echo servers for bnio and
+  standalone Asio plus one shared client.
 
 ## Docs (`docs/`)
 
