@@ -6,6 +6,7 @@
 #include <bnio/config/system.h>
 #include <gtest/gtest.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -209,6 +210,38 @@ TEST(SocketViewTest, loopback_setup) {
   EXPECT_EQ(accepted_peer.port(), ntohs(client_address.sin_port));
 
   EXPECT_FALSE(accepted.shutdown(SHUT_RDWR));
+}
+
+TEST(SocketViewTest, shutdown_both_sends_fin_after_peer_half_close) {
+  using bnio::async_io::stream_socket_view;
+  auto listener_fd = make_tcp_socket();
+  stream_socket_view listener(listener_fd.get());
+  ASSERT_FALSE(listener.bind(bnio::async_io::ip::endpoint::loopback_v4(0)));
+  ASSERT_FALSE(listener.listen(1));
+  bnio::async_io::ip::endpoint endpoint;
+  ASSERT_FALSE(listener.local_endpoint(endpoint));
+
+  auto client_fd = make_tcp_socket();
+  stream_socket_view client(client_fd.get());
+  ASSERT_FALSE(client.connect(endpoint));
+  unique_fd accepted_fd(::accept(listener_fd.get(), nullptr, nullptr));
+  ASSERT_GE(accepted_fd.get(), 0);
+  stream_socket_view accepted(accepted_fd.get());
+
+  const auto wait_for_eof = [](int fd) {
+    pollfd descriptor{fd, POLLIN, 0};
+    char byte;
+    return ::poll(&descriptor, 1, 2000) == 1 &&
+           ::recv(fd, &byte, 1, MSG_DONTWAIT) == 0;
+  };
+
+  ASSERT_FALSE(client.shutdown(SHUT_WR));
+  ASSERT_TRUE(wait_for_eof(accepted_fd.get()));
+
+  // Darwin may report ENOTCONN for the read side but must still send FIN.
+  const auto ec = accepted.shutdown(SHUT_RDWR);
+  EXPECT_TRUE(!ec || ec == std::errc::not_connected) << ec.message();
+  EXPECT_TRUE(wait_for_eof(client_fd.get()));
 }
 
 }  // namespace
