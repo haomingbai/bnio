@@ -8,6 +8,7 @@
 #include <bnio/async_io/socket_view.h>
 #include <bnio/base/socket.h>
 #include <bnio/common/error_code.h>
+#include <bnio/config/system.h>
 #include <sys/socket.h>
 
 #include <cerrno>
@@ -85,6 +86,15 @@ std::error_code stream_socket_view::connect(
 }
 
 std::error_code stream_socket_view::shutdown(int how) noexcept {
+#if defined(BNIO_SYSTEM_DARWIN)
+  if (how == SHUT_RDWR) {
+    // XNU skips the write side if the read side is already shut down.
+    const int fd = native_handle();
+    const auto read_ec = result_to_error_code(::shutdown(fd, SHUT_RD));
+    const auto write_ec = result_to_error_code(::shutdown(fd, SHUT_WR));
+    return read_ec ? read_ec : write_ec;
+  }
+#endif
   return result_to_error_code(::shutdown(native_handle(), how));
 }
 
