@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-set(BNIO_VERSION "0.7.0" CACHE STRING "bnio package version")
+set(BNIO_VERSION "0.7.1" CACHE STRING "bnio package version")
 
 set(CMAKE_CXX_STANDARD 20)
 
