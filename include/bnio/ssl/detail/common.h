@@ -88,19 +88,6 @@ template <class Storage, class Connect>
   }
 }
 
-// BIO_nread0 and BIO_nwrite0 returned a positive int for the offered window.
-// Check the count before narrowing or changing the BIO's cursor.
-template <auto Advance>
-[[nodiscard]] std::error_code advance_bio(BIO* bio, std::size_t available,
-                                          std::size_t transferred) noexcept {
-  if (transferred > available) return base::make_no_ssl_error();
-  const int n = static_cast<int>(transferred);
-  char* data = nullptr;
-  base::clear_errors();
-  return Advance(bio, &data, n) == n ? base::empty_error_code
-                                     : base::last_error();
-}
-
 template <class Scheduler, class NextLayer>
 decltype(auto) make_transport_read_sender(Scheduler& scheduler,
                                           bnio::ssl::stream<NextLayer>& stream,

@@ -23,6 +23,19 @@ namespace bnio::ssl {
 /** @cond BNIO_DETAIL */
 namespace detail {
 
+// BIO_nread0 and BIO_nwrite0 returned a positive int for the offered window.
+// Check the count before narrowing or changing the BIO's cursor.
+template <auto Advance>
+[[nodiscard]] std::error_code advance_bio(BIO* bio, std::size_t available,
+                                          std::size_t transferred) noexcept {
+  if (transferred > available) return base::make_no_ssl_error();
+  const int n = static_cast<int>(transferred);
+  char* data = nullptr;
+  base::clear_errors();
+  return Advance(bio, &data, n) == n ? base::empty_error_code
+                                     : base::last_error();
+}
+
 enum class op_wait : std::uint8_t {
   none,
   need_step,
@@ -219,6 +232,25 @@ class stream_coordinator {
     return nullptr;
   }
 
+  struct rx_launch {
+    slot_node* op = nullptr;
+    void* buf = nullptr;
+    std::size_t len = 0;
+  };
+
+  struct tx_launch {
+    slot_node* op = nullptr;
+    const void* buf = nullptr;
+    std::size_t len = 0;
+  };
+
+  static void mark_owner_stopped(slot_node* owner) noexcept {
+    if (owner != nullptr && owner->wait != op_wait::done) {
+      owner->stopped = true;
+      owner->wait = op_wait::done;
+    }
+  }
+
   static void fail_if_wait_rx(slot_node* op, std::error_code ec) noexcept {
     if (needs_rx(op)) {
       op->ec = ec;
@@ -233,80 +265,64 @@ class stream_coordinator {
     }
   }
 
-  template <auto Advance>
-  [[nodiscard]] static std::error_code advance_bio_checked(
-      BIO* bio, std::size_t available, std::size_t transferred) noexcept {
-    if (transferred > available) return base::make_no_ssl_error();
-    const int n = static_cast<int>(transferred);
-    char* data = nullptr;
-    base::clear_errors();
-    return Advance(bio, &data, n) == n ? base::empty_error_code
-                                       : base::last_error();
+  void fail_rx_waiters(std::error_code ec) noexcept {
+    fail_if_wait_rx(active_read_, ec);
+    fail_if_wait_rx(active_write_, ec);
+  }
+
+  void fail_tx_waiters(std::error_code ec) const noexcept {
+    fail_if_needs_tx(active_read_, ec);
+    fail_if_needs_tx(active_write_, ec);
+  }
+
+  void wake_rx_if_ready(slot_node* op) const noexcept {
+    if (can_start_rx(op)) {
+      op->seen_rx_epoch = rx_epoch_;
+      op->wait = op_wait::need_step;
+    }
   }
 
   void handle_rx_done(slot_node* owner, std::size_t offered,
                       const transport_result& res) noexcept {
     if (res.stopped) {
-      if (owner != nullptr && owner->wait != op_wait::done) {
-        owner->stopped = true;
-        owner->wait = op_wait::done;
-      }
+      mark_owner_stopped(owner);
       return;
     }
     if (res.ec) {
-      fail_if_wait_rx(active_read_, res.ec);
-      fail_if_wait_rx(active_write_, res.ec);
+      fail_rx_waiters(res.ec);
       return;
     }
     if (res.bytes == 0) {
-      const auto eof_ec = std::make_error_code(std::errc::connection_reset);
-      fail_if_wait_rx(active_read_, eof_ec);
-      fail_if_wait_rx(active_write_, eof_ec);
+      fail_rx_waiters(std::make_error_code(std::errc::connection_reset));
       return;
     }
-    const std::error_code bio_ec =
-        advance_bio_checked<BIO_nwrite>(read_bio_, offered, res.bytes);
-    if (bio_ec) {
-      fail_if_wait_rx(active_read_, bio_ec);
-      fail_if_wait_rx(active_write_, bio_ec);
+    if (const std::error_code bio_ec =
+            advance_bio<BIO_nwrite>(read_bio_, offered, res.bytes)) {
+      fail_rx_waiters(bio_ec);
       return;
     }
     ++rx_epoch_;
-    if (can_start_rx(active_read_)) {
-      active_read_->seen_rx_epoch = rx_epoch_;
-      active_read_->wait = op_wait::need_step;
-    }
-    if (can_start_rx(active_write_)) {
-      active_write_->seen_rx_epoch = rx_epoch_;
-      active_write_->wait = op_wait::need_step;
-    }
+    wake_rx_if_ready(active_read_);
+    wake_rx_if_ready(active_write_);
   }
 
   void handle_tx_done(slot_node* owner, std::size_t offered,
                       const transport_result& res) noexcept {
     if (res.stopped) {
-      if (owner != nullptr && owner->wait != op_wait::done) {
-        owner->stopped = true;
-        owner->wait = op_wait::done;
-      }
+      mark_owner_stopped(owner);
       return;
     }
     if (res.ec) {
-      fail_if_needs_tx(active_read_, res.ec);
-      fail_if_needs_tx(active_write_, res.ec);
+      fail_tx_waiters(res.ec);
       return;
     }
     if (res.bytes == 0) {
-      const auto epipe = std::make_error_code(std::errc::broken_pipe);
-      fail_if_needs_tx(active_read_, epipe);
-      fail_if_needs_tx(active_write_, epipe);
+      fail_tx_waiters(std::make_error_code(std::errc::broken_pipe));
       return;
     }
-    const std::error_code bio_ec =
-        advance_bio_checked<BIO_nread>(write_bio_, offered, res.bytes);
-    if (bio_ec) {
-      fail_if_needs_tx(active_read_, bio_ec);
-      fail_if_needs_tx(active_write_, bio_ec);
+    if (const std::error_code bio_ec =
+            advance_bio<BIO_nread>(write_bio_, offered, res.bytes)) {
+      fail_tx_waiters(bio_ec);
       return;
     }
     tx_sent_ += res.bytes;
@@ -337,6 +353,107 @@ class stream_coordinator {
     slot = incoming;
   }
 
+  void consume_events(std::uint32_t events) noexcept {
+    const bool has_rx_done = (events & k_rx_done) != 0u;
+    const bool has_tx_done = (events & k_tx_done) != 0u;
+    const bool has_read_start = (events & k_read_start) != 0u;
+    const bool has_write_start = (events & k_write_start) != 0u;
+
+    const transport_result rx_res =
+        has_rx_done ? rx_result_ : transport_result{};
+    const transport_result tx_res =
+        has_tx_done ? tx_result_ : transport_result{};
+    slot_node* const new_read =
+        has_read_start ? std::exchange(pending_read_, nullptr) : nullptr;
+    slot_node* const new_write =
+        has_write_start ? std::exchange(pending_write_, nullptr) : nullptr;
+
+    if (has_rx_done) {
+      slot_node* const owner = std::exchange(rx_owner_, nullptr);
+      const std::size_t offered = std::exchange(rx_offered_, 0);
+      handle_rx_done(owner, offered, rx_res);
+    }
+    if (has_tx_done) {
+      slot_node* const owner = std::exchange(tx_owner_, nullptr);
+      const std::size_t offered = std::exchange(tx_offered_, 0);
+      handle_tx_done(owner, offered, tx_res);
+    }
+    if (new_read != nullptr) install_slot(active_read_, new_read);
+    if (new_write != nullptr) install_slot(active_write_, new_write);
+  }
+
+  void step_slot(slot_node* op) noexcept {
+    op->seen_rx_epoch = rx_epoch_;
+    op->ops->step_ssl(op);
+  }
+
+  // Non-shutdown write runs before read so partial SSL_write retries first;
+  // read runs before shutdown so SSL_read drains unread application data
+  // before SSL_shutdown inspects close_notify.
+  void step_ready_ops() noexcept {
+    if (active_write_ != nullptr && !active_write_->is_shutdown &&
+        active_write_->wait == op_wait::need_step) {
+      step_slot(active_write_);
+    }
+    if (active_read_ != nullptr && active_read_->wait == op_wait::need_step) {
+      step_slot(active_read_);
+    }
+    if (active_write_ != nullptr && active_write_->is_shutdown &&
+        active_write_->wait == op_wait::need_step) {
+      step_slot(active_write_);
+    }
+  }
+
+  [[nodiscard]] rx_launch prepare_rx() noexcept {
+    if (rx_owner_ != nullptr ||
+        (!can_start_rx(active_read_) && !can_start_rx(active_write_))) {
+      return {};
+    }
+    char* data = nullptr;
+    base::clear_errors();
+    const int avail = BIO_nwrite0(read_bio_, &data);
+    if (avail <= 0) {
+      fail_rx_waiters(base::last_error());
+      return {};
+    }
+    rx_owner_ = pick_rx_owner();
+    rx_offered_ = static_cast<std::size_t>(avail);
+    return rx_launch{rx_owner_, data, rx_offered_};
+  }
+
+  [[nodiscard]] tx_launch prepare_tx() noexcept {
+    if (tx_owner_ != nullptr ||
+        (!needs_tx(active_write_) && !needs_tx(active_read_))) {
+      return {};
+    }
+    char* data = nullptr;
+    const int avail = BIO_nread0(write_bio_, &data);
+    if (avail <= 0) return {};
+    tx_owner_ = pick_tx_owner();
+    tx_offered_ = static_cast<std::size_t>(avail);
+    return tx_launch{tx_owner_, data, tx_offered_};
+  }
+
+  void detach_done(slot_node*& slot, slot_node*& out) const noexcept {
+    if (slot != nullptr && slot->wait == op_wait::done && rx_owner_ != slot &&
+        tx_owner_ != slot) {
+      assert(out == nullptr);
+      out = std::exchange(slot, nullptr);
+    }
+  }
+
+  static void launch_transport(const rx_launch& rx,
+                               const tx_launch& tx) noexcept {
+    if (rx.op != nullptr) rx.op->ops->start_rx(rx.op, rx.buf, rx.len);
+    if (tx.op != nullptr) tx.op->ops->start_tx(tx.op, tx.buf, tx.len);
+  }
+
+  static void deliver_done(slot_node* done_read,
+                           slot_node* done_write) noexcept {
+    if (done_read != nullptr) done_read->ops->deliver(done_read);
+    if (done_write != nullptr) done_write->ops->deliver(done_write);
+  }
+
   void drive_loop() noexcept {
     slot_node* done_read = nullptr;
     slot_node* done_write = nullptr;
@@ -345,118 +462,16 @@ class stream_coordinator {
       const std::uint32_t events =
           event_word_.exchange(k_running, std::memory_order_acq_rel) &
           ~k_running;
+      consume_events(events);
+      step_ready_ops();
+      const rx_launch rx = prepare_rx();
+      const tx_launch tx = prepare_tx();
+      detach_done(active_read_, done_read);
+      detach_done(active_write_, done_write);
+      // Start children with k_running held so inline completions only publish.
+      launch_transport(rx, tx);
 
-      // 1. Copy out payloads for every published event bit.
-      slot_node* new_read = nullptr;
-      slot_node* new_write = nullptr;
-      transport_result rx_res{};
-      transport_result tx_res{};
-      const bool has_rx_done = (events & k_rx_done) != 0u;
-      const bool has_tx_done = (events & k_tx_done) != 0u;
-      const bool has_read_start = (events & k_read_start) != 0u;
-      const bool has_write_start = (events & k_write_start) != 0u;
-
-      if (has_rx_done) rx_res = rx_result_;
-      if (has_tx_done) tx_res = tx_result_;
-      if (has_read_start) new_read = std::exchange(pending_read_, nullptr);
-      if (has_write_start) new_write = std::exchange(pending_write_, nullptr);
-
-      // 2. Process completions, then new submissions.
-      if (has_rx_done) {
-        slot_node* const owner = std::exchange(rx_owner_, nullptr);
-        const std::size_t offered = std::exchange(rx_offered_, 0);
-        handle_rx_done(owner, offered, rx_res);
-      }
-      if (has_tx_done) {
-        slot_node* const owner = std::exchange(tx_owner_, nullptr);
-        const std::size_t offered = std::exchange(tx_offered_, 0);
-        handle_tx_done(owner, offered, tx_res);
-      }
-      if (new_read != nullptr) {
-        install_slot(active_read_, new_read);
-      }
-      if (new_write != nullptr) {
-        install_slot(active_write_, new_write);
-      }
-
-      // 3. Step SSL: non-shutdown write before read so partial SSL_write
-      //    retries first; read before shutdown so SSL_read drains unread
-      //    application data before SSL_shutdown inspects close_notify.
-      if (active_write_ != nullptr && !active_write_->is_shutdown &&
-          active_write_->wait == op_wait::need_step) {
-        active_write_->seen_rx_epoch = rx_epoch_;
-        active_write_->ops->step_ssl(active_write_);
-      }
-      if (active_read_ != nullptr && active_read_->wait == op_wait::need_step) {
-        active_read_->seen_rx_epoch = rx_epoch_;
-        active_read_->ops->step_ssl(active_read_);
-      }
-      if (active_write_ != nullptr && active_write_->is_shutdown &&
-          active_write_->wait == op_wait::need_step) {
-        active_write_->seen_rx_epoch = rx_epoch_;
-        active_write_->ops->step_ssl(active_write_);
-      }
-
-      // 4. Select single in-flight RX and TX transport children.
-      slot_node* rx_to_start = nullptr;
-      void* rx_buf = nullptr;
-      std::size_t rx_len = 0;
-      if (rx_owner_ == nullptr &&
-          (can_start_rx(active_read_) || can_start_rx(active_write_))) {
-        char* data = nullptr;
-        base::clear_errors();
-        const int avail = BIO_nwrite0(read_bio_, &data);
-        if (avail <= 0) {
-          const std::error_code bio_ec = base::last_error();
-          fail_if_wait_rx(active_read_, bio_ec);
-          fail_if_wait_rx(active_write_, bio_ec);
-        } else {
-          rx_to_start = pick_rx_owner();
-          rx_owner_ = rx_to_start;
-          rx_offered_ = static_cast<std::size_t>(avail);
-          rx_buf = data;
-          rx_len = rx_offered_;
-        }
-      }
-
-      slot_node* tx_to_start = nullptr;
-      const void* tx_buf = nullptr;
-      std::size_t tx_len = 0;
-      if (tx_owner_ == nullptr &&
-          (needs_tx(active_write_) || needs_tx(active_read_))) {
-        char* data = nullptr;
-        const int avail = BIO_nread0(write_bio_, &data);
-        if (avail > 0) {
-          tx_to_start = pick_tx_owner();
-          tx_owner_ = tx_to_start;
-          tx_offered_ = static_cast<std::size_t>(avail);
-          tx_buf = data;
-          tx_len = tx_offered_;
-        }
-      }
-
-      // 5. Detach completed ops that no longer own an in-flight child.
-      if (active_read_ != nullptr && active_read_->wait == op_wait::done &&
-          rx_owner_ != active_read_ && tx_owner_ != active_read_) {
-        assert(done_read == nullptr);
-        done_read = std::exchange(active_read_, nullptr);
-      }
-      if (active_write_ != nullptr && active_write_->wait == op_wait::done &&
-          rx_owner_ != active_write_ && tx_owner_ != active_write_) {
-        assert(done_write == nullptr);
-        done_write = std::exchange(active_write_, nullptr);
-      }
-
-      // 6. Start transport children with k_running still set so inline
-      //    completions publish bits without recursing.
-      if (rx_to_start != nullptr) {
-        rx_to_start->ops->start_rx(rx_to_start, rx_buf, rx_len);
-      }
-      if (tx_to_start != nullptr) {
-        tx_to_start->ops->start_tx(tx_to_start, tx_buf, tx_len);
-      }
-
-      // 7. Release k_running. On success, this is the final access to `this`.
+      // Release k_running. On success, this is the final access to `this`.
       std::uint32_t expected = k_running;
       if (event_word_.compare_exchange_strong(expected, 0u,
                                               std::memory_order_acq_rel,
@@ -465,12 +480,7 @@ class stream_coordinator {
       }
     }
 
-    if (done_read != nullptr) {
-      done_read->ops->deliver(done_read);
-    }
-    if (done_write != nullptr) {
-      done_write->ops->deliver(done_write);
-    }
+    deliver_done(done_read, done_write);
   }
 
   SSL* ssl_ = nullptr;
