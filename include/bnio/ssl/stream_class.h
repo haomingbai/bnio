@@ -17,6 +17,7 @@
 #include <bnio/ssl/context.h>
 #include <bnio/ssl/context_view.h>
 #include <bnio/ssl/detail/handshake_concepts.h>
+#include <bnio/ssl/detail/stream_coordinator.h>
 #include <bnio/ssl/stream_view.h>
 #include <openssl/ssl.h>
 
@@ -82,7 +83,8 @@ class stream {
       : next_layer_(std::move(other.next_layer_)),
         ssl_(std::exchange(other.ssl_, stream_view{})),
         read_bio_(std::exchange(other.read_bio_, nullptr)),
-        write_bio_(std::exchange(other.write_bio_, nullptr)) {}
+        write_bio_(std::exchange(other.write_bio_, nullptr)),
+        coordinator_(std::move(other.coordinator_)) {}
 
   /** Frees the current SSL object, then moves ownership from another stream. */
   stream& operator=(stream&& other) noexcept {
@@ -92,6 +94,7 @@ class stream {
       ssl_ = std::exchange(other.ssl_, stream_view{});
       read_bio_ = std::exchange(other.read_bio_, nullptr);
       write_bio_ = std::exchange(other.write_bio_, nullptr);
+      coordinator_ = std::move(other.coordinator_);
     }
     return *this;
   }
@@ -175,6 +178,12 @@ class stream {
   /** Returns the transport BIO carrying encrypted output. */
   [[nodiscard]] BIO* native_write_bio() const noexcept { return write_bio_; }
 
+  /** @cond BNIO_DETAIL */
+  [[nodiscard]] detail::stream_coordinator& coordinator() noexcept {
+    return coordinator_;
+  }
+  /** @endcond */
+
   /**
    * Returns the protocol selected by ALPN, or an empty span when none was
    * negotiated, the peer did not acknowledge ALPN, or the handshake has not
@@ -235,6 +244,7 @@ class stream {
 
  private:
   void release() noexcept {
+    coordinator_.detach();
     if (ssl_.valid()) {
       SSL_free(ssl_.native_handle());
       ssl_ = stream_view{};
@@ -271,12 +281,14 @@ class stream {
     write_bio_ = pair.transport_write;
     SSL_set_mode(ssl_.native_handle(), SSL_MODE_ENABLE_PARTIAL_WRITE |
                                            SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
+    coordinator_.attach(ssl_.native_handle(), read_bio_, write_bio_);
   }
 
   NextLayer next_layer_;
   stream_view ssl_;
   BIO* read_bio_ = nullptr;
   BIO* write_bio_ = nullptr;
+  detail::stream_coordinator coordinator_;
 };
 
 }  // namespace bnio::ssl

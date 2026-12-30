@@ -9,6 +9,5 @@
 
 #include <bnio/ssl/detail/read_write/operation.h>
 #include <bnio/ssl/detail/read_write/state.h>
-#include <bnio/ssl/detail/read_write/step.h>
 
 #endif  // BNIO_SSL_DETAIL_READ_WRITE_H_

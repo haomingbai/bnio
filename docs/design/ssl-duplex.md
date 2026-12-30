@@ -94,12 +94,16 @@ Each operation embeds a `slot_node` holding:
     `shutdown_operation`) and invokes the downstream receiver **after** the
     coordinator has released `k_running`.
 - `bool is_read`: selects the read slot vs write slot.
+- `bool is_shutdown`: marks `shutdown_operation` so `drive_loop()` steps
+  `SSL_read` before `SSL_shutdown` when both are runnable, allowing unread
+  application data to drain before `SSL_shutdown` inspects `close_notify`.
 - `op_wait wait`: one of `none`, `need_step`, `wait_rx`, `wait_tx_space`,
   `wait_tx_flush`, or `done`.
 - `std::uint64_t tx_target`: highest cumulative encrypted byte offset produced
   by this operation's OpenSSL calls.
-- `std::uint64_t seen_rx_epoch`: reserved/tracked epoch of inbound encrypted
-  progress observed by this operation.
+- `std::uint64_t seen_rx_epoch`: inbound encrypted epoch observed when this
+  operation last stepped, used to wake it immediately if bytes arrived while it
+  was flushing its own outbound records.
 - `std::error_code ec` and `bool stopped`: staged completion outcome.
 
 ## Formal Happens-Before Memory Ordering Proof
@@ -251,18 +255,27 @@ This guarantees:
   coalescing small writes into fewer transport submissions. Hitting the
   threshold or `SSL_ERROR_WANT_WRITE` transitions to `wait_tx_space`.
 - On `tx_done`, any op in `wait_tx_space` wakes to `need_step` (stepping
-  `active_write_` before `active_read_` so a partial OpenSSL write retries
-  first), and any op in `wait_tx_flush` with `tx_target <= tx_sent_` becomes
-  `done`.
-- On `rx_done`, any op in `wait_rx` wakes to `need_step`.
+  non-shutdown `active_write_` before `active_read_` so a partial OpenSSL
+  write retries first, and `active_read_` before shutdown `active_write_` so
+  `SSL_read` drains pending application data before `SSL_shutdown`). Any op in
+  `wait_tx_flush` with `tx_target <= tx_sent_` becomes `done`. Any op in
+  `wait_rx` that has now flushed its own `tx_target <= tx_sent_` wakes to
+  `need_step` immediately if `seen_rx_epoch < rx_epoch_`.
+- On `rx_done`, any op with `can_start_rx(op)` (`wait == wait_rx &&
+  tx_target <= tx_sent_`) wakes to `need_step`.
 
 ### Child Ownership and Transport Hosting
 
 A transport TX child is started only when `tx_owner_ == nullptr`,
 `BIO_ctrl_pending(write_bio_) > 0`, and at least one active non-`done` op needs
 TX (`wait_tx_space`, `wait_tx_flush`, or `tx_target > tx_sent_`). When both
-active ops need TX, `active_write_` is preferred as host. Symmetrically, when
-both active ops need RX, `active_read_` is preferred as host.
+active ops need TX, `active_write_` is preferred as host. A transport RX child
+is started only when `rx_owner_ == nullptr` and at least one active op satisfies
+`can_start_rx(op)` (`wait == wait_rx && tx_target <= tx_sent_`), so an
+operation always flushes its **own** queued output (such as a `ClientHello`,
+`KeyUpdate` response, or `close_notify`) before starting a read, without
+blocking a concurrent `async_read` behind an unrelated `async_write`. When both
+active ops satisfy `can_start_rx`, `active_read_` is preferred as host.
 
 **Critical lifetime invariant:** An operation is **never** detached or
 delivered while `rx_owner_ == op || tx_owner_ == op`. If an operation reaches

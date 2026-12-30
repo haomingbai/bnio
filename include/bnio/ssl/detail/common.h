@@ -72,10 +72,16 @@ enum class resume_action {
 template <class Storage, class Connect>
 [[nodiscard]] bool try_start_child(Storage& storage,
                                    Connect&& connect) noexcept {
-  using child_type = std::invoke_result_t<Connect>;
   try {
-    bexec::start(storage.template emplace_from<child_type>(
-        std::forward<Connect>(connect)));
+    if constexpr (requires {
+                    storage.emplace_from(std::forward<Connect>(connect));
+                  }) {
+      bexec::start(storage.emplace_from(std::forward<Connect>(connect)));
+    } else {
+      using child_type = std::invoke_result_t<Connect>;
+      bexec::start(storage.template emplace_from<child_type>(
+          std::forward<Connect>(connect)));
+    }
     return true;
   } catch (...) {
     return false;
