@@ -146,6 +146,14 @@ for nested TLS with a custom framing adapter.
   `stream` first, then `stream.next_layer()`, and finally close the socket via
   `stream.lowest_layer().close()`. To abort without waiting for shutdown, stop
   the context and drain outstanding completions.
+- **Full-duplex concurrency:** A single `ssl::stream` supports at most one
+  in-flight read (`async_read` / `async_read_some`) and at most one in-flight
+  write or shutdown (`async_write` / `async_write_some` / `async_shutdown`)
+  concurrently, including across multiple worker threads. Access to the
+  underlying OpenSSL `SSL` object and BIO pair is coordinated internally (see
+  [`../design/ssl-duplex.md`](../design/ssl-duplex.md)). Do not run two reads
+  concurrently, two writes/shutdowns concurrently, or overlap
+  `async_handshake` with application I/O or shutdown.
 
 ### EOF, Truncation, and Peer-Close Encodings
 

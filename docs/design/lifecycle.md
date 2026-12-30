@@ -405,11 +405,17 @@ reports a decoding error and zero bytes.
 
 Composite operations can own child operations. For example, the write-all
 sender uses `repeat_until` and submits a `native_io_operation` on each
-iteration. The TLS handshake and shutdown driver uses
+iteration. The TLS handshake driver uses
 `bnio::detail::manual_variant<Ts...>` for the active transport read, write
-or completion post. A TLS application step needs just the read and write
-alternatives. Handshake retry uses a separate `bnio::detail::manual_lifetime<T>`
-for its factory's single child type.
+or completion post. TLS `async_read` / `async_read_some` and `async_write` /
+`async_write_some` store separate `rx_child_` and `tx_child_`
+`bnio::detail::manual_lifetime<T>` slots and coordinate through the stream's
+[atomic event-word `stream_coordinator`](ssl-duplex.md), allowing at most one
+read and at most one write or shutdown concurrently without overlapping BIO
+access. `shutdown_operation` also joins the coordinator's write slot and runs
+its `post_child_` after releasing coordination ownership. Handshake retry uses
+a separate `bnio::detail::manual_lifetime<T>` for its factory's single child
+type.
 
 Both [storage utilities](../../include/bnio/common/manual_storage.h) destroy
 the old child before invoking the next factory. They construct the result
@@ -419,14 +425,20 @@ active marker before invoking the destructor, so a reentrant reset is safe.
 The driver serializes replacement. No storage access is safe after a terminal
 receiver destroys the parent.
 
-Handshake and shutdown each have at most one outstanding child. The
-shared driver stores its state or next action in one atomic slot. A child
-publishes its action with an exchange. If the driver was idle, that child
-takes over. Otherwise the active driver picks up the action after the
-current `start()` returns. This bounds the stack even when an inline
-transport accepts one byte per write. A short write advances the BIO
-and queues the next flush. A hard SSL error stays staged until its alert
-has drained, unless a transport failure takes precedence.
+Handshake has at most one outstanding child and drives its state or next action
+in one atomic slot. A child publishes its action with an exchange. If the
+driver was idle, that child takes over. Otherwise the active driver picks up
+the action after the current `start()` returns. This bounds the stack even when
+an inline transport accepts one byte per write. A short write advances the BIO
+and queues the next flush. A hard SSL error stays staged until its alert has
+drained, unless a transport failure takes precedence.
+
+Read, write, and shutdown operations share the per-stream
+`stream_coordinator`, whose single atomic event word guarantees that at most
+one thread executes `SSL*` or BIO calls at a time and that at most one
+transport read and one transport write are in flight. See
+[ssl-duplex.md](ssl-duplex.md) for the memory-ordering proof and lifetime
+invariants.
 
 The driver releases ownership only if the slot still says running. A failed compare-exchange acquires
 the published action and a successful release is the driver's final
