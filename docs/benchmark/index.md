@@ -5,21 +5,22 @@ standalone [Asio](https://think-async.com/Asio/) (`asio-1-30-2`).
 
 > **Scope note (experimental limitations):** Because we do not currently have a
 > macOS test machine available for this cycle, **only the Linux (`io_uring`)
-> report has been updated for bnio v0.7.0** (including the four new benchmark
-> suites and the timer fast-path optimizations). The macOS (`kqueue`) report
-> still reflects the earlier **v0.2.0** measurements across the original two
-> suites and will be refreshed once macOS hardware is available again.
+> report has been updated for bnio v0.7.1** (now covering all seven suites,
+> including the new TLS/SSL full-duplex, echo, and streaming suite). The macOS
+> (`kqueue`) report still reflects the earlier **v0.2.0** measurements across
+> the original two suites and will be refreshed once macOS hardware is
+> available again.
 
 ## Reports
 
 | Backend | Platform | bnio Version | Summary |
 | --- | --- | --- | --- |
-| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.0** (`main`) | TCP echo **1.05×** (38/48 wins); timer churn **1.16×** (**12/12 wins**, up to 1.33×); single-conn TCP **0.94–1.12×** (9.38 GiB/s); local AF_UNIX **1.15×** (19/27 wins); scheduler dispatch **3.2–189×** (`post`) / **1.50×** (`defer`); UDP echo **1.14×** (0 retransmits) |
+| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.1** (`main`) | TCP echo **1.06×** (38/48 wins); timer churn **1.13×** (11/12 wins, up to 22.1M/s); single-conn TCP **0.98–1.07×** (9.40 GiB/s); local AF_UNIX **1.14×** (18/27 wins, 22.97 GiB/s); scheduler dispatch **2.7–213×** (`post`) / **1.55×** (`defer`); UDP echo **1.12×** (0 retransmits); TLS/SSL **1.15×** (**26/33 wins**, 0 bnio errors, up to **1.40×** duplex / **1.96×** echo) |
 | [kqueue (macOS/BSD)](kqueue.md) | macOS | v0.2.0 *(not updated)* | Historical v0.2.0 baseline only: TCP echo 1.03×; timer churn 1.02× |
 
 ## Benchmark Suites
 
-The benchmark suite covers six complementary workloads under
+The benchmark suite covers seven complementary workloads under
 [`benchmarks/`](../../benchmarks):
 
 - **Part A — Multi-Connection TCP Echo (`benchmarks/throughput`):** Loopback TCP
@@ -42,6 +43,10 @@ The benchmark suite covers six complementary workloads under
 - **Part F — UDP Datagram Echo (`benchmarks/udp_echo`):** Loopback UDP
   `async_receive_from` / `async_send_to` echo across 1–4 workers, 1–64 sockets,
   and 64 B–1,400 B payloads with retransmit tracking.
+- **Part G — TLS / SSL (`benchmarks/ssl`):** Loopback TLS benchmarks against
+  standalone Asio (`asio::ssl::stream` with `asio::strand`) across concurrent
+  full-duplex read/write (`duplex`), multi-worker ping-pong (`echo`), and
+  single-connection bulk streaming (`stream`).
 
 ## Fairness Controls
 
@@ -63,7 +68,7 @@ programs:
 
 Vector charts (SVG) are stored under:
 
-- `charts/io_uring/` — Linux `io_uring` charts (v0.7.0)
+- `charts/io_uring/` — Linux `io_uring` charts (v0.7.1)
 - `charts/kqueue/` — macOS `kqueue` charts (historical v0.2.0)
 
 Both raw measurement data and chart-generation scripts are kept out of the
@@ -105,4 +110,8 @@ scripts/timer_benchmark.sh --build-dir build-bench
 # Part F: UDP datagram echo (base_port, sockets, workers)
 ./build-bench/benchmarks/udp_echo/bnio_udp_echo_benchmark 9100 16 4
 ./build-bench/benchmarks/udp_echo/udp_echo_benchmark_client 9100 16 3 1400 4
+
+# Part G: TLS / SSL (port, mode, workers, chunk_size)
+./build-bench/benchmarks/ssl/bnio_ssl_benchmark 8094 duplex 4 4096
+./build-bench/benchmarks/ssl/ssl_benchmark_client 8094 duplex 64 2 1024 4
 ```

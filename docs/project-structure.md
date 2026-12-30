@@ -468,6 +468,8 @@ The default build on Linux and BSD includes 13 example directories and
   throughput benchmarks (`post` and `defer` modes).
 - `benchmarks/udp_echo/` — loopback UDP datagram echo servers for bnio and
   standalone Asio plus one shared client.
+- `benchmarks/ssl/` — loopback TLS/SSL full-duplex, echo, and streaming servers
+  for bnio and standalone Asio plus one shared client and in-memory test certs.
 
 ## Docs (`docs/`)
 
