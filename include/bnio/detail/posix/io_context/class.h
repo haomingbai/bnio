@@ -951,7 +951,7 @@ class BNIO_EXPORT io_context {
         : enable_immediate_io(eager_immediate_io) {}
 
     /** Eager immediate I/O switch, fixed at construction (see options.h). */
-    bool enable_immediate_io = true;
+    bool enable_immediate_io = detail::default_enable_immediate_io;
   } immutable_flags_;
 
   detail::timer_state_data timers_;

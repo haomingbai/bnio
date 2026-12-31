@@ -240,11 +240,14 @@ TEST(LocalIoContextTest, async_accept_delivers_local_stream_socket) {
   stream_socket client;
   ASSERT_FALSE(client.open(bnio::async_io::local::stream_protocol{}));
 
-  // The accept receiver keeps the delivered owner alive.
-  struct owner_accept_receiver {
+  // Both operations must finish before stopping so completion ordering under
+  // io_uring (no eager probe) cannot cancel the peer operation.
+  int remaining = 2;
+  struct counting_accept_receiver {
     std::shared_ptr<shared_state> state = std::make_shared<shared_state>();
     bnio::io_context* context = nullptr;
     stream_socket* storage = nullptr;
+    int* remaining = nullptr;
 
     void set_value(std::error_code ec, stream_socket socket) noexcept {
       if (ec) {
@@ -254,23 +257,54 @@ TEST(LocalIoContextTest, async_accept_delivers_local_stream_socket) {
         state->signal = signal_kind::value;
         *storage = std::move(socket);
       }
-      (void)context->stop();
+      if (--*remaining == 0) {
+        (void)context->stop();
+      }
     }
 
     void set_stopped() noexcept {
       state->signal = signal_kind::stopped;
-      (void)context->stop();
+      if (--*remaining == 0) {
+        (void)context->stop();
+      }
+    }
+  };
+
+  struct counting_void_receiver {
+    std::shared_ptr<shared_state> state = std::make_shared<shared_state>();
+    bnio::io_context* context = nullptr;
+    int* remaining = nullptr;
+
+    void set_value(std::error_code ec) noexcept {
+      if (ec) {
+        state->signal = signal_kind::error;
+        state->error = ec;
+      } else {
+        state->signal = signal_kind::value;
+      }
+      if (--*remaining == 0) {
+        (void)context->stop();
+      }
+    }
+
+    void set_stopped() noexcept {
+      state->signal = signal_kind::stopped;
+      if (--*remaining == 0) {
+        (void)context->stop();
+      }
     }
   };
 
   stream_socket accepted;
-  owner_accept_receiver accept_receiver;
+  counting_accept_receiver accept_receiver;
   accept_receiver.context = &context;
   accept_receiver.storage = &accepted;
+  accept_receiver.remaining = &remaining;
   auto accept_state = accept_receiver.state;
 
-  void_receiver connect_receiver;
+  counting_void_receiver connect_receiver;
   connect_receiver.context = &context;
+  connect_receiver.remaining = &remaining;
   auto connect_state = connect_receiver.state;
 
   auto accept_operation = bexec::connect(acceptor.async_accept(scheduler),

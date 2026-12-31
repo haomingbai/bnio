@@ -22,11 +22,12 @@ using bnio::async_io::local::endpoint;
 using bnio::async_io::local::endpoint_kind;
 using bnio::local::datagram_socket;
 
-// Receiver for async_receive_from: records the decoded source endpoint.
-struct datagram_from_receiver {
+// Stop only after both paired send/receive complete so completion ordering
+// under io_uring (no eager probe) cannot cancel the peer operation.
+struct counting_byte_receiver {
   std::shared_ptr<shared_state> state = std::make_shared<shared_state>();
   bnio::io_context* context = nullptr;
-  endpoint* source = nullptr;
+  int* remaining = nullptr;
 
   void set_value(std::error_code ec, std::size_t size) noexcept {
     if (ec) {
@@ -36,12 +37,16 @@ struct datagram_from_receiver {
       state->signal = signal_kind::value;
       state->size = size;
     }
-    (void)context->stop();
+    if (--*remaining == 0) {
+      (void)context->stop();
+    }
   }
 
   void set_stopped() noexcept {
     state->signal = signal_kind::stopped;
-    (void)context->stop();
+    if (--*remaining == 0) {
+      (void)context->stop();
+    }
   }
 };
 
@@ -65,11 +70,14 @@ TEST(LocalDatagramTest, connected_send_receive_preserves_datagram) {
   ASSERT_FALSE(sender_socket.connect(endpoint(socket_path)));
 
   constexpr std::string_view payload = "one local datagram";
-  byte_receiver read_receiver;
+  int remaining = 2;
+  counting_byte_receiver read_receiver;
   read_receiver.context = &context;
+  read_receiver.remaining = &remaining;
   auto read_state = read_receiver.state;
-  byte_receiver write_receiver;
+  counting_byte_receiver write_receiver;
   write_receiver.context = &context;
+  write_receiver.remaining = &remaining;
   auto write_state = write_receiver.state;
 
   std::array<char, 64> buffer{};
@@ -113,11 +121,14 @@ TEST(LocalDatagramTest, send_to_receive_from_captures_bound_source_path) {
   ASSERT_FALSE(sender_socket.open(bnio::async_io::local::datagram_protocol{}));
   ASSERT_FALSE(sender_socket.bind(endpoint(sender_path)));
 
-  byte_receiver write_receiver;
+  int remaining = 2;
+  counting_byte_receiver write_receiver;
   write_receiver.context = &context;
+  write_receiver.remaining = &remaining;
   auto write_state = write_receiver.state;
-  datagram_from_receiver read_receiver;
+  counting_byte_receiver read_receiver;
   read_receiver.context = &context;
+  read_receiver.remaining = &remaining;
   auto read_state = read_receiver.state;
 
   constexpr std::string_view payload = "addressed datagram";
@@ -168,11 +179,14 @@ TEST(LocalDatagramTest, unbound_sender_decodes_as_unnamed) {
   datagram_socket sender_socket;
   ASSERT_FALSE(sender_socket.open(bnio::async_io::local::datagram_protocol{}));
 
-  byte_receiver write_receiver;
+  int remaining = 2;
+  counting_byte_receiver write_receiver;
   write_receiver.context = &context;
+  write_receiver.remaining = &remaining;
   auto write_state = write_receiver.state;
-  datagram_from_receiver read_receiver;
+  counting_byte_receiver read_receiver;
   read_receiver.context = &context;
+  read_receiver.remaining = &remaining;
   auto read_state = read_receiver.state;
 
   constexpr std::string_view payload = "unnamed datagram";

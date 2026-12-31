@@ -30,11 +30,14 @@ struct io_context_options {
 
   /**
    * Enables optional nonblocking probes at start() where supported.
-   * A Linux worker can temporarily skip repeated unsupported NOWAIT
-   * probes. Disabling probes preserves mandatory platform calls and
-   * argument validation. This setting is fixed at construction.
+   * Defaults to false on Linux io_uring (submitting straight to the ring)
+   * and true on BSD kqueue (readiness-based reactor). The eager path stays
+   * available on Linux when set to true. A Linux worker can temporarily skip
+   * repeated unsupported NOWAIT probes. Disabling probes preserves mandatory
+   * platform calls and argument validation. This setting is fixed at
+   * construction.
    */
-  bool enable_immediate_io = true;
+  bool enable_immediate_io = detail::default_enable_immediate_io;
 
   /**
    * Native-context options for the configured backend.

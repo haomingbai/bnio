@@ -1,12 +1,13 @@
 // Coverage for the eager / immediate-completion toggle (commit C).
 //
 // The eager switch is a runtime io_context option:
-// `io_context_options.enable_immediate_io` (default true, immutable after
-// construction). With eager on an operation first attempts one non-blocking
-// syscall before registering readiness; with false it skips that probe and
-// goes straight to readiness waiting (kqueue) or SQE submission (io_uring).
-// Both modes must produce identical observable results, so each scenario
-// below runs twice, once with eager on and once with eager off.
+// `io_context_options.enable_immediate_io` (default false on Linux io_uring
+// and true on BSD kqueue, immutable after construction). With eager on an
+// operation first attempts one non-blocking syscall before registering
+// readiness; with false it skips that probe and goes straight to readiness
+// waiting (kqueue) or SQE submission (io_uring). Both modes must produce
+// identical observable results, so each scenario below runs twice, once with
+// eager on and once with eager off.
 //
 // On Linux accept/connect never had an immediate attempt, so the two modes are
 // equivalent there; every test must pass on both the BSD kqueue and the Linux
@@ -995,4 +996,16 @@ TEST(IoContextEagerOptionalTest, udp_send_receive_eager_on_and_off) {
   }
   udp_send_receive<true>();
   udp_send_receive<false>();
+}
+
+TEST(IoContextEagerOptionalTest, default_matches_platform_backend) {
+  bnio::io_context_options options;
+  bnio::io_context context;
+#if defined(BNIO_HAS_IO_CONTEXT_LINUX)
+  EXPECT_FALSE(options.enable_immediate_io);
+  EXPECT_FALSE(context.enable_immediate_io());
+#elif defined(BNIO_HAS_IO_CONTEXT_BSD)
+  EXPECT_TRUE(options.enable_immediate_io);
+  EXPECT_TRUE(context.enable_immediate_io());
+#endif
 }

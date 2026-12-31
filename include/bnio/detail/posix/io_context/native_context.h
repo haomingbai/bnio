@@ -44,6 +44,7 @@ using native_io_operation_base =
     async_io::linux_native::io_uring_io_operation_base;
 using native_task_queue_state =
     async_io::linux_native::io_uring_task_queue_state;
+inline constexpr bool default_enable_immediate_io = false;
 
 // Only a failed queue_init() at the high-level run() boundary is mapped.
 // The native context still exposes the kernel's original negative errno.
@@ -62,6 +63,7 @@ using native_context_options = async_io::bsd_native::kqueue_context_options;
 using native_operation_base = async_io::bsd_native::kqueue_operation_base;
 using native_io_operation_base = async_io::bsd_native::kqueue_io_operation_base;
 using native_task_queue_state = async_io::bsd_native::kqueue_task_queue_state;
+inline constexpr bool default_enable_immediate_io = true;
 
 [[nodiscard]] inline std::error_code map_native_open_error(
     int open_result) noexcept {
