@@ -283,9 +283,12 @@ bool kqueue_context::compute_io_wait_timeout(
     return false;
   }
 
+  async_io::time_point deadline = async_io::time_point::max();
   kqueue_operation_base* timeout_operations = nullptr;
-  const auto deadline =
-      async_io::detail::wait_deadline(*global_state_, timeout_operations);
+  if (!async_io::detail::wait_deadline(*global_state_, deadline,
+                                       timeout_operations)) {
+    return true;
+  }
 
   if (timeout_operations != nullptr) {
     local_state_.push_cpu(timeout_operations);

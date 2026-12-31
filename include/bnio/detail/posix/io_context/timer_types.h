@@ -107,6 +107,10 @@ struct BNIO_EXPORT timer_state_data {
   // Only registration and expiry replacement choose a container by time.
   // The caller holds mutex and supplies an unlinked slot.
   void link_by_expiry(timer_slot& timer, async_io::time_point now) noexcept;
+  // Unlinks, updates expiry, and relinks while publishing the heap deadline
+  // only once so postponing the sole active timer never exposes k_no_deadline.
+  void relink_by_expiry(timer_slot& timer, async_io::time_point expiry,
+                        async_io::time_point now) noexcept;
   void unlink(timer_slot& timer) noexcept;
 
   void push_heap(timer_slot& timer) noexcept;
@@ -128,6 +132,8 @@ struct BNIO_EXPORT timer_state_data {
   void clear() noexcept;
 
  private:
+  void push_heap_no_publish(timer_slot& timer) noexcept;
+  [[nodiscard]] bool erase_heap_no_publish(timer_slot& timer) noexcept;
   void publish_heap_deadline() noexcept;
 
   [[nodiscard]] timer_slot* meld(timer_slot* first,
@@ -147,11 +153,9 @@ struct BNIO_EXPORT timer_state_data {
   timer_slot* inactive = nullptr;
   // Completed/cancelled waits awaiting transfer to a worker-local task queue.
   timer_operation_base* ready = nullptr;
-  // Allows only one worker to attempt the timer mutex from its loop check.
-  std::atomic_bool timeout_fetching{false};
-  // Lock-free hints updated under mutex (or clear) so non-blocking loop checks
-  // can skip timeout_fetching, mutex, and clock reads when no timer work is
-  // due.
+  // Lock-free hints updated under mutex (or clear) with seq_cst stores so
+  // both active-loop polls (acquire) and Dekker-ordered pre-sleep checks
+  // (seq_cst) can skip mutex and clock reads when no timer work is due.
   std::atomic<bool> has_ready{false};
   std::atomic<async_io::time_point::rep> next_deadline_rep{k_no_deadline};
 };

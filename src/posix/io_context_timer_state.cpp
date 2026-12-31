@@ -19,6 +19,27 @@ void detail::timer_state_data::link_by_expiry(
   }
 }
 
+void detail::timer_state_data::relink_by_expiry(
+    timer_slot& timer, async_io::time_point expiry,
+    async_io::time_point now) noexcept {
+  const bool was_active = timer.active;
+  if (was_active) {
+    (void)erase_heap_no_publish(timer);
+  } else {
+    erase_inactive(timer);
+  }
+  timer.set_expiry(expiry);
+  if (expiry > now) {
+    push_heap_no_publish(timer);
+    publish_heap_deadline();
+  } else {
+    push_inactive(timer);
+    if (was_active) {
+      publish_heap_deadline();
+    }
+  }
+}
+
 void detail::timer_state_data::unlink(timer_slot& timer) noexcept {
   if (timer.active) {
     erase_heap(timer);
@@ -27,16 +48,21 @@ void detail::timer_state_data::unlink(timer_slot& timer) noexcept {
   }
 }
 
-void detail::timer_state_data::push_heap(detail::timer_slot& timer) noexcept {
-  if (timer.active) {
-    return;
-  }
-
+void detail::timer_state_data::push_heap_no_publish(
+    detail::timer_slot& timer) noexcept {
   timer.previous = nullptr;
   timer.child = nullptr;
   timer.next = nullptr;
   timer.active = true;
   heap = meld(heap, &timer);
+}
+
+void detail::timer_state_data::push_heap(detail::timer_slot& timer) noexcept {
+  if (timer.active) {
+    return;
+  }
+
+  push_heap_no_publish(timer);
   publish_heap_deadline();
 }
 
@@ -48,9 +74,10 @@ detail::timer_slot* detail::timer_state_data::pop_heap() noexcept {
   return timer;
 }
 
-void detail::timer_state_data::erase_heap(detail::timer_slot& timer) noexcept {
+bool detail::timer_state_data::erase_heap_no_publish(
+    detail::timer_slot& timer) noexcept {
   if (!timer.active) {
-    return;
+    return false;
   }
 
   // Unlink the node from its parent, or from the root sibling list.
@@ -65,7 +92,7 @@ void detail::timer_state_data::erase_heap(detail::timer_slot& timer) noexcept {
     }
   } else {
     if (heap != &timer) {
-      return;
+      return false;
     }
     heap = timer.next;
     if (heap != nullptr) {
@@ -80,7 +107,13 @@ void detail::timer_state_data::erase_heap(detail::timer_slot& timer) noexcept {
   timer.next = nullptr;
   timer.active = false;
   heap = meld(heap, replacement);
-  publish_heap_deadline();
+  return true;
+}
+
+void detail::timer_state_data::erase_heap(detail::timer_slot& timer) noexcept {
+  if (erase_heap_no_publish(timer)) {
+    publish_heap_deadline();
+  }
 }
 
 void detail::timer_state_data::push_inactive(
@@ -155,13 +188,12 @@ void detail::timer_state_data::clear() noexcept {
   ready = nullptr;
   has_ready.store(false, std::memory_order_release);
   publish_heap_deadline();
-  timeout_fetching.store(false, std::memory_order_release);
 }
 
 void detail::timer_state_data::publish_heap_deadline() noexcept {
   const auto deadline = heap_deadline().time_since_epoch().count();
   if (next_deadline_rep.load(std::memory_order_relaxed) != deadline) {
-    next_deadline_rep.store(deadline, std::memory_order_release);
+    next_deadline_rep.store(deadline, std::memory_order_seq_cst);
   }
 }
 

@@ -31,17 +31,23 @@ void compute_wait_timespec(time_point deadline, Timespec& timeout) noexcept {
 }
 
 // Called after registering the sleeper, with no worker-list lock held.
+// Returns true when @p deadline and @p operations hold a valid snapshot.
+// Returns false when a custom hook declined to supply a snapshot so the
+// caller exits the wait attempt and retries immediately without a hardcoded
+// fallback timeout.
 template <class State, class Operation>
-time_point wait_deadline(State& state, Operation*& operations) noexcept {
+[[nodiscard]] bool wait_deadline(State& state, time_point& deadline,
+                                 Operation*& operations) noexcept {
   auto fetch = state.fetch_before_wait;
   if (!fetch) fetch = state.try_fetch_timeout_operations;
-  time_point deadline = time_point::max();
-  if (fetch(state.timeout_heap, deadline, operations)) return deadline;
-
-  // A losing worker cannot rely on the winner to wake it. Discard any
-  // partial output and bound this one sleep until we can check again.
+  deadline = time_point::max();
   operations = nullptr;
-  return clock::now() + std::chrono::milliseconds(1);
+  if (fetch(state.timeout_heap, deadline, operations)) {
+    return true;
+  }
+  operations = nullptr;
+  deadline = time_point::max();
+  return false;
 }
 
 }  // namespace bnio::async_io::detail

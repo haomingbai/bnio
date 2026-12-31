@@ -55,9 +55,12 @@ bool io_context::unregister_timer_locked(detail::timer_slot& timer) noexcept {
     return false;
   }
 
-  timers_.unlink(timer);
+  // Stage pending waits (setting has_ready with seq_cst) before unlinking so
+  // a sleeping worker's Dekker check never observes k_no_deadline while waits
+  // are still transitioning.
   const auto canceled = stage_submitted_waits_locked(
       timer, detail::timer_completion_kind::canceled);
+  timers_.unlink(timer);
   // A destructor that observes null can immediately release the slot.
   timer.set_owner(nullptr);
   return canceled != 0;
@@ -103,11 +106,13 @@ std::size_t io_context::set_timer_expiry(detail::timer_slot& timer,
     }
 
     const time_point previous_deadline = timers_.heap_deadline();
-    timers_.unlink(timer);
-    timer.set_expiry(expiry);
+    // Stage canceled waits before relinking so has_ready is published before
+    // any transition to k_no_deadline, and relink publishes the heap deadline
+    // only once so postponing the sole active timer never exposes
+    // k_no_deadline transiently.
     canceled = stage_submitted_waits_locked(
         timer, detail::timer_completion_kind::canceled);
-    timers_.link_by_expiry(timer, now);
+    timers_.relink_by_expiry(timer, expiry, now);
     earlier = timers_.heap_deadline() < previous_deadline;
   }
 
@@ -183,9 +188,9 @@ void io_context::enqueue_timer_operations_locked(
     operation->timer_next_ = timers_.ready;
     timers_.ready = operation;
   }
-  if (!timers_.has_ready.load(std::memory_order_relaxed)) {
-    timers_.has_ready.store(true, std::memory_order_release);
-  }
+  // seq_cst pairs with begin_wait()'s fetch_sub(1, seq_cst) and the pre-sleep
+  // empty check's seq_cst loads of has_ready and next_deadline_rep.
+  timers_.has_ready.store(true, std::memory_order_seq_cst);
 }
 
 void io_context::drain_expired_timers_locked(time_point now) noexcept {
@@ -222,10 +227,9 @@ bool io_context::try_fetch_timeout_operations(
     detail::native_operation_base*& operations) noexcept {
   operations = nullptr;
   if (!before_wait) {
-    // Fast path for active loop and spin checks: skip timeout_fetching,
-    // timers_.mutex, and (when empty) clock::now() when no ready waits exist
-    // and no active timer deadline has been reached. Pre-sleep snapshots
-    // (before_wait == true) always take the full locked path below.
+    // Fast path for active loop and spin checks: skip timers_.mutex and
+    // (when empty) clock::now() when no ready waits exist and no active timer
+    // deadline has been reached.
     if (!timers_.has_ready.load(std::memory_order_acquire)) {
       const auto next_rep =
           timers_.next_deadline_rep.load(std::memory_order_acquire);
@@ -236,35 +240,35 @@ bool io_context::try_fetch_timeout_operations(
         return false;
       }
     }
+  } else if (!timers_.has_ready.load(std::memory_order_seq_cst) &&
+             timers_.next_deadline_rep.load(std::memory_order_seq_cst) ==
+                 detail::timer_state_data::k_no_deadline) {
+    // Dekker-ordered pre-sleep fast path: begin_wait() already published
+    // awake_workers.fetch_sub(1, seq_cst). Producers store has_ready or
+    // next_deadline_rep with seq_cst before checking awake_workers(seq_cst).
+    deadline = time_point::max();
+    return true;
   }
 
-  // CAS gate: serialize concurrent heap drains; losers skip the heap walk.
-  bool expected = false;
-  if (!timers_.timeout_fetching.compare_exchange_strong(
-          expected, true, std::memory_order_acq_rel,
-          std::memory_order_acquire)) {
-    return false;
-  }
-
-  // Only the gate winner may block, after begin_wait released the worker
-  // list lock. Timer owners release the heap lock before waking workers.
+  // Only pre-sleep callers may block on timers_.mutex (begin_wait() already
+  // released the worker-list lock, and timer mutations release timers_.mutex
+  // before taking submit_lock or waking workers). Active-loop polls use
+  // try_lock() and skip contended checks.
   std::unique_lock context_lock(timers_.mutex, std::defer_lock);
   if (before_wait) {
     context_lock.lock();
   } else if (!context_lock.try_lock()) {
-    timers_.timeout_fetching.store(false, std::memory_order_release);
     return false;
   }
 
   // Sample after acquiring the mutex so time spent waiting for a writer
-  // counts toward expiry. Losing the gate never needs a clock read here.
+  // counts toward expiry.
   const time_point now = clock::now();
   drain_expired_timers_locked(now);
 
   deadline = timers_.heap_deadline();
   auto* ready = timers_.take_ready();
   context_lock.unlock();
-  timers_.timeout_fetching.store(false, std::memory_order_release);
 
   reverse_ready_operations(ready, operations);
   return true;

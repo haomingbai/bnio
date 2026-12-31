@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <memory>
+#include <semaphore>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -299,4 +300,211 @@ TEST(TimerStressTest, many_concurrent_timers) {
 
   EXPECT_GE(state.completions.load(std::memory_order_acquire), 190);
   EXPECT_EQ(state.errors.load(std::memory_order_acquire), 0);
+}
+
+TEST(TimerStressTest, external_arm_vs_all_workers_sleeping_race) {
+  bnio::io_context_options options;
+  constexpr unsigned worker_count = 4;
+  options.concurrency_hint = worker_count;
+  bnio::io_context context(options);
+  if (!context_available(context)) {
+    GTEST_SKIP() << "native I/O context is unavailable";
+  }
+
+  std::vector<std::thread> workers;
+  workers.reserve(worker_count);
+  for (unsigned i = 0; i < worker_count; ++i) {
+    workers.emplace_back([&context] { context.run(); });
+  }
+
+  struct sem_receiver {
+    std::binary_semaphore* done;
+    std::atomic<int>* last_ec;
+    std::atomic<int>* stopped;
+    void set_value(std::error_code ec) noexcept {
+      last_ec->store(ec.value(), std::memory_order_relaxed);
+      done->release();
+    }
+    void set_stopped() noexcept {
+      stopped->fetch_add(1, std::memory_order_relaxed);
+      done->release();
+    }
+  };
+
+  constexpr int kRounds = 1000;
+  bnio::steady_timer reusable_inactive(context);
+  std::atomic<int> stopped_count{0};
+  int completed_rounds = 0;
+
+  for (int round = 0; round < kRounds; ++round) {
+    // Vary spacing so workers hit every point of begin_wait() / Dekker check
+    // / io_uring_enter without any unrelated background wakeup.
+    const int phase = round % 4;
+    if (phase == 1) {
+      std::this_thread::yield();
+    } else if (phase == 2) {
+      std::this_thread::sleep_for(std::chrono::microseconds(20));
+    } else if (phase == 3) {
+      std::this_thread::sleep_for(std::chrono::microseconds(50));
+    }
+
+    std::binary_semaphore done{0};
+    std::atomic<int> last_ec{-1};
+    bool ok = false;
+    const int mode = round % 3;
+
+    if (mode == 0) {
+      // Fresh timer registration vs sleeping workers.
+      bnio::steady_timer fresh(context, bnio::steady_timer::clock::now() +
+                                            std::chrono::microseconds(50));
+      auto op = bexec::connect(fresh.async_wait(),
+                               sem_receiver{&done, &last_ec, &stopped_count});
+      bexec::start(op);
+      ok = done.try_acquire_for(std::chrono::seconds(2));
+      if (!ok) {
+        (void)fresh.cancel();
+        (void)context.stop();
+        for (auto& w : workers) w.join();
+        FAIL() << "Lost wakeup in round " << round << " (fresh timer)";
+        return;
+      }
+      EXPECT_EQ(last_ec.load(std::memory_order_relaxed), 0);
+    } else if (mode == 1) {
+      // Reuse an inactive timer -> active heap -> expire.
+      (void)reusable_inactive.expires_after(std::chrono::microseconds(50));
+      auto op = bexec::connect(reusable_inactive.async_wait(),
+                               sem_receiver{&done, &last_ec, &stopped_count});
+      bexec::start(op);
+      ok = done.try_acquire_for(std::chrono::seconds(2));
+      if (!ok) {
+        (void)reusable_inactive.cancel();
+        (void)context.stop();
+        for (auto& w : workers) w.join();
+        FAIL() << "Lost wakeup in round " << round << " (reused inactive)";
+        return;
+      }
+      EXPECT_EQ(last_ec.load(std::memory_order_relaxed), 0);
+    } else {
+      // Arm far-future timer, then immediately cancel (or immediate expiry).
+      bnio::steady_timer active(context);
+      (void)active.expires_after(std::chrono::hours(1));
+      auto op = bexec::connect(active.async_wait(),
+                               sem_receiver{&done, &last_ec, &stopped_count});
+      bexec::start(op);
+      if ((round / 3) % 2 == 0) {
+        EXPECT_EQ(active.cancel(), 1U);
+      } else {
+        EXPECT_EQ(active.expires_after(std::chrono::nanoseconds(0)), 1U);
+      }
+      ok = done.try_acquire_for(std::chrono::seconds(2));
+      if (!ok) {
+        (void)context.stop();
+        for (auto& w : workers) w.join();
+        FAIL() << "Lost wakeup in round " << round << " (cancel/expire-now)";
+        return;
+      }
+      EXPECT_EQ(last_ec.load(std::memory_order_relaxed),
+                std::make_error_code(std::errc::operation_canceled).value());
+    }
+    ++completed_rounds;
+  }
+
+  (void)context.stop();
+  for (auto& w : workers) {
+    w.join();
+  }
+  EXPECT_EQ(completed_rounds, kRounds);
+  EXPECT_EQ(stopped_count.load(std::memory_order_acquire), 0);
+}
+
+TEST(TimerStressTest, concurrent_postpone_and_sleep_race_no_deadlock) {
+  bnio::io_context_options options;
+  constexpr unsigned worker_count = 4;
+  options.concurrency_hint = worker_count;
+  bnio::io_context context(options);
+  if (!context_available(context)) {
+    GTEST_SKIP() << "native I/O context is unavailable";
+  }
+
+  std::vector<std::thread> workers;
+  workers.reserve(worker_count);
+  for (unsigned i = 0; i < worker_count; ++i) {
+    workers.emplace_back([&context] { context.run(); });
+  }
+
+  struct sem_receiver {
+    std::binary_semaphore* done;
+    std::atomic<int>* last_ec;
+    std::atomic<int>* stopped;
+    void set_value(std::error_code ec) noexcept {
+      last_ec->store(ec.value(), std::memory_order_relaxed);
+      done->release();
+    }
+    void set_stopped() noexcept {
+      stopped->fetch_add(1, std::memory_order_relaxed);
+      done->release();
+    }
+  };
+
+  constexpr int kRounds = 500;
+  std::atomic<bool> failed{false};
+  std::atomic<int> stopped_count{0};
+
+  // Two external threads each exclusively own one timer (respecting the
+  // per-timer serialization contract) and hammer relink_by_expiry / sleep race
+  // concurrently with zero unrelated background wakeups.
+  auto driver = [&](int tid) {
+    bnio::steady_timer timer(context);
+    for (int round = 0;
+         round < kRounds && !failed.load(std::memory_order_relaxed); ++round) {
+      // Phase A: postpone sole active timer with a pending wait (50ms -> 100ms
+      // cancels the wait and stages has_ready).
+      std::binary_semaphore done_a{0};
+      std::atomic<int> ec_a{-1};
+      (void)timer.expires_after(std::chrono::milliseconds(50));
+      auto op_a = bexec::connect(timer.async_wait(),
+                                 sem_receiver{&done_a, &ec_a, &stopped_count});
+      bexec::start(op_a);
+      if ((round + tid) % 2 == 0) {
+        std::this_thread::yield();
+      }
+      (void)timer.expires_after(std::chrono::milliseconds(100));
+      if (!done_a.try_acquire_for(std::chrono::seconds(2))) {
+        failed.store(true, std::memory_order_release);
+        (void)context.stop();
+        return;
+      }
+
+      // Phase B: postpone several times without waits, then shorten to 100us
+      // and wait.
+      (void)timer.expires_after(std::chrono::milliseconds(50));
+      (void)timer.expires_after(std::chrono::milliseconds(100));
+      (void)timer.expires_after(std::chrono::milliseconds(80));
+      (void)timer.expires_after(std::chrono::microseconds(100));
+      std::binary_semaphore done_b{0};
+      std::atomic<int> ec_b{-1};
+      auto op_b = bexec::connect(timer.async_wait(),
+                                 sem_receiver{&done_b, &ec_b, &stopped_count});
+      bexec::start(op_b);
+      if (!done_b.try_acquire_for(std::chrono::seconds(2))) {
+        failed.store(true, std::memory_order_release);
+        (void)context.stop();
+        return;
+      }
+    }
+  };
+
+  std::thread t0(driver, 0);
+  std::thread t1(driver, 1);
+  t0.join();
+  t1.join();
+
+  (void)context.stop();
+  for (auto& w : workers) {
+    w.join();
+  }
+
+  EXPECT_FALSE(failed.load(std::memory_order_acquire))
+      << "Lost wakeup or deadlock under concurrent postpone + sleep race";
+  EXPECT_EQ(stopped_count.load(std::memory_order_acquire), 0);
 }

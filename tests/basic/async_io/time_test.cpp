@@ -20,16 +20,18 @@ TEST(TimeTest, final_fetch_distinguishes_contention_from_empty_heap) {
   } state;
   int stale = 0;
   int* ops = &stale;
-  const auto before = clock::now();
-  const auto retry = detail::wait_deadline(state, ops);
-  EXPECT_GE(retry, before + std::chrono::milliseconds(1));
-  EXPECT_LE(retry, clock::now() + std::chrono::milliseconds(1));
+  time_point deadline = clock::now();
+  EXPECT_FALSE(detail::wait_deadline(state, deadline, ops));
+  EXPECT_EQ(deadline, time_point::max());
   EXPECT_EQ(ops, nullptr);
-  state.fetch_before_wait = [](void*, time_point& deadline, int*&) {
-    deadline = time_point::max();
+  state.fetch_before_wait = [](void*, time_point& out_deadline, int*&) {
+    out_deadline = time_point::max();
     return true;
   };
-  EXPECT_EQ(detail::wait_deadline(state, ops), time_point::max());
+  deadline = clock::now();
+  EXPECT_TRUE(detail::wait_deadline(state, deadline, ops));
+  EXPECT_EQ(deadline, time_point::max());
+  EXPECT_EQ(ops, nullptr);
 }
 
 TEST(TimeTest, chrono_aliases) {

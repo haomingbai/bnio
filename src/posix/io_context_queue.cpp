@@ -139,7 +139,7 @@ void io_context::wake_one_if_all_workers_sleeping() noexcept {
   // An awake worker rechecks the heap before sleeping. An exceptional
   // exit of the last awake worker hands this duty to a sleeper
   // under the same submit_lock (leave_awake_worker).
-  if (global_state_.awake_workers.load(std::memory_order_acquire) != 0) {
+  if (global_state_.awake_workers.load(std::memory_order_seq_cst) != 0) {
     return;
   }
   wake_one_sleeping_locked();

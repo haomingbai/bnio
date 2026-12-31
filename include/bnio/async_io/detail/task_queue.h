@@ -352,7 +352,7 @@ struct task_queue_state {
   // under submit_lock may have relied on the last awake worker to notice an
   // earlier deadline. Hand off to a sleeper before leaving the group.
   void leave_awake_worker() noexcept {
-    if (awake_workers.fetch_sub(1, std::memory_order_acq_rel) != 1 ||
+    if (awake_workers.fetch_sub(1, std::memory_order_seq_cst) != 1 ||
         !timeout_heap ||
         life_state.load(std::memory_order_acquire) !=
             static_cast<int>(stop_transition::none)) {

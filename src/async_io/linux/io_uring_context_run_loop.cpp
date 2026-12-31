@@ -299,9 +299,13 @@ io_uring_context::run_phase io_uring_context::prepare_wait_timeout(
     return run_phase::wait_for_work;
   }
 
+  async_io::time_point deadline = async_io::time_point::max();
   io_uring_operation_base* timeout_operations = nullptr;
-  const auto deadline =
-      async_io::detail::wait_deadline(*global_state_, timeout_operations);
+  if (!async_io::detail::wait_deadline(*global_state_, deadline,
+                                       timeout_operations)) {
+    return should_finish() ? run_phase::finish_drain
+                           : run_phase::run_ready_tasks;
+  }
 
   if (timeout_operations != nullptr) {
     local_state_.push_cpu(timeout_operations);

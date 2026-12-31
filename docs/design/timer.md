@@ -98,9 +98,14 @@ the context lifetime. The context publishes a null owner with a release
 store after its last access during detachment. Atomic ticks keep the saved
 expiry readable while detached. They carry no ownership information.
 
-Only one worker at a time passes the `timeout_fetching` gate. The
-[pre-sleep check](#passive-deadline-integration) handles a missed snapshot
-differently from an empty heap.
+Before sleeping, `before_wait == true` checks the atomic hints with `seq_cst`
+ordering (paired with `begin_wait()`'s `awake_workers.fetch_sub(1, seq_cst)`
+and producers' `seq_cst` hint stores before checking `awake_workers`), so an
+empty heap with no ready waits skips `timers_.mutex` and `clock::now()`
+entirely. When timers or ready waits are present, the worker blocks directly on
+`timers_.mutex` and therefore always obtains a valid snapshot.
+The [pre-sleep check](#passive-deadline-integration) no longer uses a gate
+or a 1 ms fallback timeout.
 
 ## Waiting
 
@@ -167,27 +172,36 @@ another heap operation.
 
 ## Passive Deadline Integration
 
-`timer_state_data` maintains two atomic hints updated under `timers_.mutex`:
-`has_ready` (whether `ready` is non-empty) and `next_deadline_rep` (the root
-heap deadline in native `steady_clock` ticks, or `k_no_deadline` when empty).
-On active-loop polls (`!before_wait`), `try_fetch_timeout_operations()` first
-reads these hints with acquire semantics: when `has_ready` is false and
-`next_deadline_rep` is either `k_no_deadline` (no clock read needed) or still
-in the future, the worker returns immediately without touching
-`timeout_fetching` or `timers_.mutex`. Only when work is ready or due does an
-ordinary poll take one CAS on `timeout_fetching` followed by a nonblocking
-`try_lock()` on the timer mutex.
+`timer_state_data` maintains two atomic hints updated under `timers_.mutex`
+with `seq_cst` stores: `has_ready` (whether `ready` is non-empty) and
+`next_deadline_rep` (the root heap deadline in native `steady_clock` ticks, or
+`k_no_deadline` when empty). On active-loop polls (`!before_wait`),
+`try_fetch_timeout_operations()` reads these hints with acquire semantics:
+when `has_ready` is false and `next_deadline_rep` is either `k_no_deadline`
+(no clock read needed) or still in the future, the worker returns immediately
+without touching `timers_.mutex`. Only when work is ready or due does an
+ordinary poll take a nonblocking `try_lock()` on `timers_.mutex`.
 
 Before sleeping (`before_wait == true`), the worker registers itself, releases
-the suspend-list lock, and always runs the full locked check (never relying on
-the atomic fast path). Only the gate winner may block on the timer mutex at
-this final check. Timer mutations release that mutex before acquiring the
-submission or wake locks. The worker releases both the mutex and the gate
-before running receivers or waiting in the kernel.
+the suspend-list lock, and runs a Dekker-ordered `seq_cst` check of `has_ready`
+and `next_deadline_rep`. If no ready waits exist and the heap is empty, it
+returns `time_point::max()` immediately without locking `timers_.mutex` or
+calling `clock::now()`. To keep this invariant airtight, `unregister_timer_locked()`
+stages canceled waits before unlinking, and `set_timer_expiry()` stages
+canceled waits before calling `relink_by_expiry()`, which publishes the heap
+deadline only once after re-linking so postponing the sole active timer never
+transiently exposes `k_no_deadline`. Otherwise the worker blocks directly on
+`timers_.mutex` (a leaf lock; timer mutations release it before acquiring
+submission or wake locks) so the built-in hook always returns a valid snapshot.
+The worker releases the mutex before running receivers or waiting in the
+kernel.
 
-A worker that loses the final gate uses a 1 ms native timeout and retries.
-A successful empty snapshot allows an unbounded wait. A finite deadline
-bounds the native wait and ready operations go to the local CPU queue.
+There is no hardcoded 1 ms fallback timeout: if a custom `fetch_before_wait`
+hook declines to return a snapshot (`wait_deadline()` returns `false`), the
+worker exits `wait_for_io_work()` (calling `end_wait()`) and immediately
+re-enters `run_ready_tasks`. A successful empty snapshot allows an unbounded
+wait. A finite deadline bounds the native wait and ready operations go to the
+local CPU queue.
 Both workers [compare the deadline before subtracting](../../src/async_io/wait_deadline.h).
 A past deadline, including `time_point::min()`, produces a zero timeout.
 The `time_point::max()` sentinel leaves the native wait unbounded. If the
