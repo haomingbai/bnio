@@ -62,9 +62,13 @@ the inner run loop never drains the outer worker's local queue. The check
 routes that publication to the shared queue instead of stranding it.
 
 `publish_io()` and `publish_cpu()` are each split into the local fast path and
-a deferred variant, `publish_io_deferred()` / `publish_cpu_deferred()`, which
-is the shared path verbatim: a `submit_lock` critical section that re-checks
-`life_state == none`, enqueues on the shared queue, and calls
+a deferred variant, `publish_io_deferred()` / `publish_cpu_deferred()`.
+Running workers hold a `running_workers` slot, so their deferred publish
+enqueues lock-free via the shared queue's closed tag bit and takes
+`submit_lock` only when `awake_workers < running_workers` indicates a sleeping
+peer may need a wakeup. External (non-worker) callers serialize against Phase-2
+shutdown and destruction under `submit_lock`, checking `life_state == none`,
+enqueuing via the same closed-bit helper, and calling
 `wake_one_sleeping_locked()`. The defer scheduler kind routes every submission
 it initiates — `schedule()` and all I/O operations — through these variants and
 never takes the worker-local fast path, even when `start()` runs on a worker of
@@ -493,15 +497,18 @@ Two contracts apply to the streaming family:
   atomically moved to EOF before the transfer, so concurrent appenders on
   the same open file description cannot interleave bytes.
 
-#### Write-All as `state + repeat_until`
+#### Write-All as `state + inline child loop`
 
-Read-all and write-all use the same loop. The operation owns the transfer
-state and a directly initialized `repeat_until` operation. Each iteration
-creates a child for the next buffer slice. A `then` step updates the state
-and returns only the status. The final receiver takes the byte count from
-the state. A step reporting both progress and an error contributes its
-bytes before delivery. An out-of-range count reports `protocol_error`
-and leaves the previous total intact. A zero-byte success
+Read-all and write-all use the same loop. `transfer_operation` owns the
+transfer state and directly drives each step's `native_io_operation` inside a
+`bnio::detail::manual_lifetime` slot (avoiding `bexec::repeat_until`'s
+per-step state machine and double-CAS while keeping `transfer_loop()` available
+for unit tests and sender composition). Each iteration creates a child for the
+next buffer slice. `finish_step()` updates the state and returns only the
+status; when `state.done` is set, the operation delivers the status and the
+cumulative byte count from the state. A step reporting both progress and an
+error contributes its bytes before delivery. An out-of-range count reports
+`protocol_error` and leaves the previous total intact. A zero-byte success
 ends a read at EOF and reports a broken pipe for a nonempty write.
 
 The write path follows this sequence.
@@ -532,7 +539,7 @@ The state contains:
 | buffer | Original non-owning `mutable_buffer` (reads) or `const_buffer` (writes); caller storage must outlive the composed operation. |
 | flags or offset | Socket flags, or the `random_access_file` starting offset (streaming descriptor state tracks no offset). |
 | transferred | Number of bytes successfully written so far. |
-| done | Predicate observed by `repeat_until` after each child completion. |
+| done | Predicate flag checked after each child completion. |
 
 For streaming descriptor writes, each child transfers at the kernel file
 position and advances it, so retries simply continue the stream. For
@@ -628,11 +635,15 @@ rules:
 
 1. Every OpenSSL call whose failure is reported through the queue
    (`SSL_do_handshake`, `SSL_shutdown`, `SSL_read`, `SSL_write`, the
-   memory-BIO steps, and the `ssl::context` loaders) is immediately preceded
-   by `base::clear_errors()`. The first entry popped after a failure
-   is then necessarily one the failing call itself enqueued. Clearing again
-   after `base::last_error()` pops its entry discards the rest of that
-   failure's error stack, so no entry can leak into a later queue reader.
+   memory-BIO steps, and the `ssl::context` loaders) is preceded on that
+   thread by `base::clear_errors()`. Inside `stream_coordinator::drive_loop()`,
+   the clear runs lazily once per pass via `ensure_errors_cleared()` before
+   the first OpenSSL call (and resets at the top of each pass after
+   `launch_transport()` may have executed user or nested TLS code). The first
+   entry popped after a failure is then necessarily one the failing call
+   itself enqueued. Clearing again after `base::last_error()` pops its entry
+   discards the rest of that failure's error stack, so no entry can leak
+   into a later queue reader.
 2. Invalid stream checks and out-of-window transport counts report
    `make_no_ssl_error()` directly. Neither check calls OpenSSL or reads the
    thread-local queue.

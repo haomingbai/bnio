@@ -344,11 +344,12 @@ Composite senders such as write-all operations own additional nested state:
 - A durable state object tracks the original buffer, the bytes transferred,
   and the done flag. Positioned requests add the total to the starting
   offset. Streaming requests rely on the kernel file position.
-- A `repeat_until` operation owns the loop machinery and predicate.
-- Each loop iteration constructs one child `async_write_some*` operation for the
-  current buffer slice.
+- A `bnio::detail::manual_lifetime` slot owns the currently active child
+  `async_write_some*` / `async_read_some*` operation.
+- Each step constructs one child operation for the current buffer slice, and
+  `child_receiver` either starts the next step or completes the parent.
 
-The parent operation stores the state beside the `repeat_until` operation.
+The parent operation stores the state beside the active child slot.
 The state outlives every child, including children started after `start()`
 returns. `finish_step` accounts for the child's valid byte count before
 `transfer_traits` normalizes any error. The policy sees the cumulative count
@@ -357,12 +358,10 @@ and owns no child state.
 ```mermaid
 graph TB
     UserOp["transfer_operation"] --> State["transfer_state<br/>buffer + transferred + done"]
-    UserOp --> Repeat["bexec::repeat_until operation"]
-    Repeat --> Child["current async_write_some operation"]
+    UserOp --> Child["manual_lifetime<br/>current async_write_some operation"]
     Child --> Ctx["io_context / native backend"]
     Ctx --> Child
-    Child --> Repeat
-    Repeat -->|"predicate sees done"| UserOp
+    Child -->|"finish_step() sees done"| UserOp
     UserOp --> Receiver["downstream receiver"]
 ```
 
@@ -404,8 +403,10 @@ endpoint and preserves the raw result. The [typed receive-from path](architectur
 reports a decoding error and zero bytes.
 
 Composite operations can own child operations. For example, the write-all
-sender uses `repeat_until` and submits a `native_io_operation` on each
-iteration. The TLS handshake driver uses
+sender (`transfer_operation`) stores the active `native_io_operation` in a
+`bnio::detail::manual_lifetime<T>` slot and loops directly through its
+`child_receiver` (while `transfer_loop()` keeps the `repeat_until` helper for
+tests). The TLS handshake driver uses
 `bnio::detail::manual_variant<Ts...>` for the active transport read, write
 or completion post. TLS `async_read` / `async_read_some` and `async_write` /
 `async_write_some` store separate `rx_child_` and `tx_child_`

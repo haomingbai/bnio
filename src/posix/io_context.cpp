@@ -54,6 +54,7 @@ io_context::~io_context() noexcept {
     global_state_.life_state.store(
         static_cast<int>(async_io::stop_transition::stopping),
         std::memory_order_release);
+    global_state_.close_queues();
     global_state_.complete_stop = nullptr;
     global_state_.complete_stop_owner = nullptr;
     global_state_.wake_channel_.close();
@@ -191,6 +192,10 @@ void io_context::complete_stop() noexcept {
     }
     return;
   }
+
+  // Close shared queues before aborting timers so worker-thread lock-free
+  // deferred publishers cannot enqueue past the Phase-2 transition.
+  global_state_.close_queues();
 
   // Abort timer waits before stopping is visible, so a worker entering its
   // finish drain observes the full timers_.ready list.

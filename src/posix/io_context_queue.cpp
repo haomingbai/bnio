@@ -33,13 +33,24 @@ bool io_context::publish_io(operation_base& operation) noexcept {
 
 bool io_context::publish_io_deferred(operation_base& operation) noexcept {
   // defer policy: never use the worker-local path, so I/O is not pinned to the
-  // publisher. Under submit_lock: check state, enqueue, maybe wake. Only a
-  // Phase-2 aborting/stopping state rejects; request_stop() alone accepts.
+  // publisher. Running workers hold a running_workers slot, so they can push
+  // lock-free via the queue's closed bit and take submit_lock only when a
+  // sleeping peer needs a wakeup.
+  if (running_worker_native() != nullptr) {
+    if (!global_state_.try_push_io(operation)) {
+      return false;
+    }
+    if (global_state_.awake_workers.load(std::memory_order_seq_cst) <
+        global_state_.running_workers.load(std::memory_order_acquire)) {
+      std::lock_guard<std::mutex> guard(global_state_.submit_lock);
+      wake_one_sleeping_locked();
+    }
+    return true;
+  }
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
-  if (!accepts_shared_work()) {
+  if (!accepts_shared_work() || !global_state_.try_push_io(operation)) {
     return false;
   }
-  global_state_.push_io(operation);
   wake_one_sleeping_locked();
   return true;
 }
@@ -58,13 +69,24 @@ bool io_context::publish_cpu(
 
 bool io_context::publish_cpu_deferred(
     detail::native_operation_base& operation) noexcept {
-  // defer policy: see publish_io_deferred(). Under submit_lock: if Phase 2
-  // has begun, do not enqueue and return false so the caller completes inline.
+  // defer policy: see publish_io_deferred(). Running workers enqueue lock-free
+  // and take submit_lock only to wake a sleeper; external callers serialize
+  // under submit_lock against Phase-2 shutdown and destruction.
+  if (running_worker_native() != nullptr) {
+    if (!global_state_.try_push_cpu(operation)) {
+      return false;
+    }
+    if (global_state_.awake_workers.load(std::memory_order_seq_cst) <
+        global_state_.running_workers.load(std::memory_order_acquire)) {
+      std::lock_guard<std::mutex> guard(global_state_.submit_lock);
+      wake_one_sleeping_locked();
+    }
+    return true;
+  }
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
-  if (!accepts_shared_work()) {
+  if (!accepts_shared_work() || !global_state_.try_push_cpu(operation)) {
     return false;
   }
-  global_state_.push_cpu(operation);
   wake_one_sleeping_locked();
   return true;
 }

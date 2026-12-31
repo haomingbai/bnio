@@ -11,10 +11,12 @@
 #include <bnio/async_io/random_access_file.h>
 #include <bnio/buffer/basic.h>
 #include <bnio/common/error_code.h>
+#include <bnio/common/manual_storage.h>
 #include <bnio/common/status_value.h>
 #include <bnio/common/stop_requested.h>
 #include <bnio/detail/posix/io_context/native_io_sender.h>
 
+#include <bexec/operation_state.hpp>
 #include <bexec/repeat_until.hpp>
 #include <bexec/then.hpp>
 #include <concepts>
@@ -112,26 +114,33 @@ template <class State, class Receiver>
 class transfer_operation {
  public:
   using receiver_type = std::remove_cvref_t<Receiver>;
-  class repeat_receiver {
+  class child_receiver {
    public:
     // env_type is named so get_env's type is available while the operation
     // is incomplete; a deduced return would instantiate the body too early.
     using env_type = decltype(bexec::get_env(std::declval<receiver_type&>()));
 
-    explicit repeat_receiver(transfer_operation& operation) noexcept
+    explicit child_receiver(transfer_operation& operation) noexcept
         : operation_(&operation) {}
 
     [[nodiscard]] env_type get_env() const noexcept {
       return bexec::get_env(operation_->receiver_);
     }
 
-    void set_value(std::error_code ec) noexcept {
-      operation_->complete_value(ec);
+    void set_value(std::error_code ec, std::size_t bytes) noexcept {
+      const std::error_code status = finish_step(operation_->state_, ec, bytes);
+      if (operation_->state_.done) {
+        operation_->child_.reset();
+        operation_->complete_value(status);
+        return;
+      }
+      operation_->start_step();
     }
 
     void set_stopped() noexcept {
       // set_stopped means the stop token was cancelled; io_context::stop()
       // instead completes with set_value(operation_canceled, transferred).
+      operation_->child_.reset();
       operation_->complete_stopped();
     }
 
@@ -139,17 +148,14 @@ class transfer_operation {
     transfer_operation* operation_;
   };
 
-  using repeat_operation_type = decltype(bexec::connect(
-      transfer_loop(std::declval<State&>()), std::declval<repeat_receiver>()));
+  using child_operation_type = decltype(bexec::connect(
+      std::declval<State&>().make_sender(), std::declval<child_receiver>()));
 
   template <class S>
   transfer_operation(S&& state, Receiver&& receiver) noexcept(
       std::is_nothrow_constructible_v<State, S> &&
       std::is_nothrow_move_constructible_v<Receiver>)
-      : state_(std::forward<S>(state)),
-        receiver_(std::move(receiver)),
-        repeat_operation_(
-            bexec::connect(transfer_loop(state_), repeat_receiver(*this))) {}
+      : state_(std::forward<S>(state)), receiver_(std::move(receiver)) {}
 
   transfer_operation(const transfer_operation&) = delete;
   transfer_operation& operator=(const transfer_operation&) = delete;
@@ -168,10 +174,17 @@ class transfer_operation {
       return;
     }
 
-    bexec::start(repeat_operation_);
+    start_step();
   }
 
  private:
+  void start_step() noexcept {
+    auto& child = child_.emplace_from([this]() noexcept {
+      return bexec::connect(state_.make_sender(), child_receiver(*this));
+    });
+    bexec::start(child);
+  }
+
   void complete_value(std::error_code ec) noexcept {
     bnio::detail::set_status_value(std::move(receiver_), ec,
                                    state_.transferred);
@@ -181,7 +194,7 @@ class transfer_operation {
 
   State state_;
   receiver_type receiver_;
-  repeat_operation_type repeat_operation_;
+  bnio::detail::manual_lifetime<child_operation_type> child_;
 };
 
 template <class State>

@@ -92,7 +92,7 @@ class io_operation : private coordinated_operation_base<
 
   void step_read(stream_coordinator& coord, SSL* ssl) noexcept {
     const std::uint64_t before = coord.tx_queued();
-    base::clear_errors();
+    coord.ensure_errors_cleared();
     const int result =
         SSL_read(ssl, buffer_.data(), bounded_int_size(buffer_.size()));
     this->record_tx_target(coord, before);
@@ -111,7 +111,7 @@ class io_operation : private coordinated_operation_base<
     for (;;) {
       const std::size_t remaining = buffer_.size() - bytes_;
       const std::uint64_t before = coord.tx_queued();
-      base::clear_errors();
+      coord.ensure_errors_cleared();
       const int result =
           SSL_write(ssl, data + bytes_, bounded_int_size(remaining));
       this->record_tx_target(coord, before);

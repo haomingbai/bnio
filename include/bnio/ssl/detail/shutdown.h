@@ -108,7 +108,7 @@ class shutdown_operation
     SSL* const ssl = coord.ssl();
     for (int attempt = 0; attempt < 2; ++attempt) {
       const std::uint64_t before = coord.tx_queued();
-      base::clear_errors();
+      coord.ensure_errors_cleared();
       const int result = SSL_shutdown(ssl);
       this->record_tx_target(coord, before);
       if (result == 1) {

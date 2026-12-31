@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <utility>
 
@@ -28,6 +29,11 @@ template <class Operation>
   do {
     Operation* current = tasks;
     tasks = std::exchange(current->next, nullptr);
+#if defined(__GNUC__) || defined(__clang__)
+    if (tasks != nullptr) {
+      __builtin_prefetch(tasks, 0, 3);
+    }
+#endif
     current->execute();
   } while (tasks != nullptr);
   return true;
@@ -119,25 +125,88 @@ struct worker_state_list {
 // operation and an acquire exchange transfers the whole list to one worker.
 template <class Operation, class IoOperation, auto IoLink>
 struct task_queue_state {
+  static_assert(alignof(Operation) >= 2 && alignof(IoOperation) >= 2,
+                "task operations must be at least 2-byte aligned");
+
   using local_state = local_task_queue_state<Operation, IoOperation, IoLink>;
   using try_fetch_timeout_fn = bool (*)(void*, time_point&,
                                         Operation*&) noexcept;
   using complete_stop_fn = void (*)(void*) noexcept;
 
-  void push_cpu(Operation& operation) noexcept {
+  static constexpr std::uintptr_t k_closed_bit = 1;
+
+  [[nodiscard]] static bool is_closed_tag(const void* ptr) noexcept {
+    return (reinterpret_cast<std::uintptr_t>(ptr) & k_closed_bit) != 0;
+  }
+
+  template <class T>
+  [[nodiscard]] static T* strip_closed(T* ptr) noexcept {
+    return reinterpret_cast<T*>(reinterpret_cast<std::uintptr_t>(ptr) &
+                                ~k_closed_bit);
+  }
+
+  template <class T>
+  [[nodiscard]] static T* with_closed(T* ptr, std::uintptr_t bit) noexcept {
+    return reinterpret_cast<T*>(
+        (reinterpret_cast<std::uintptr_t>(ptr) & ~k_closed_bit) |
+        (bit & k_closed_bit));
+  }
+
+  template <class T>
+  static void close_head(std::atomic<T*>& head) noexcept {
+    T* raw = head.load(std::memory_order_relaxed);
+    while (!is_closed_tag(raw)) {
+      if (head.compare_exchange_weak(raw, with_closed(raw, k_closed_bit),
+                                     std::memory_order_acq_rel,
+                                     std::memory_order_relaxed)) {
+        return;
+      }
+    }
+  }
+
+  void close_queues() noexcept {
+    close_head(cpu_head);
+    close_head(io_head);
+  }
+
+  [[nodiscard]] bool try_push_cpu(Operation& operation) noexcept {
     auto* head = cpu_head.load(std::memory_order_relaxed);
-    do {
+    for (;;) {
+      if (is_closed_tag(head)) return false;
       operation.next = head;
-    } while (!cpu_head.compare_exchange_weak(head, &operation,
-                                             std::memory_order_release,
-                                             std::memory_order_relaxed));
+      if (cpu_head.compare_exchange_weak(head, &operation,
+                                         std::memory_order_seq_cst,
+                                         std::memory_order_relaxed)) {
+        return true;
+      }
+    }
+  }
+
+  void push_cpu(Operation& operation) noexcept {
+    auto* raw = cpu_head.load(std::memory_order_relaxed);
+    for (;;) {
+      const auto closed = reinterpret_cast<std::uintptr_t>(raw) & k_closed_bit;
+      operation.next = strip_closed(raw);
+      if (cpu_head.compare_exchange_weak(raw, with_closed(&operation, closed),
+                                         std::memory_order_release,
+                                         std::memory_order_relaxed)) {
+        return;
+      }
+    }
   }
 
   [[nodiscard]] Operation* pop_cpu_all() noexcept {
-    if (cpu_head.load(std::memory_order_acquire) == nullptr) {
-      return nullptr;
+    auto* raw = cpu_head.load(std::memory_order_seq_cst);
+    for (;;) {
+      auto* ptr = strip_closed(raw);
+      if (ptr == nullptr) return nullptr;
+      const auto closed = reinterpret_cast<std::uintptr_t>(raw) & k_closed_bit;
+      auto* empty = with_closed<Operation>(nullptr, closed);
+      if (cpu_head.compare_exchange_weak(raw, empty, std::memory_order_acquire,
+                                         std::memory_order_acquire)) {
+        return ptr;
+      }
     }
-    return cpu_head.exchange(nullptr, std::memory_order_acquire);
   }
 
   // Take one batch. Reentrant publications belong to a later drain.
@@ -146,20 +215,44 @@ struct task_queue_state {
     return execute_tasks(pop_cpu_all());
   }
 
-  void push_io(IoOperation& operation) noexcept {
+  [[nodiscard]] bool try_push_io(IoOperation& operation) noexcept {
     auto* head = io_head.load(std::memory_order_relaxed);
-    do {
+    for (;;) {
+      if (is_closed_tag(head)) return false;
       operation.*IoLink = head;
-    } while (!io_head.compare_exchange_weak(head, &operation,
-                                            std::memory_order_release,
-                                            std::memory_order_relaxed));
+      if (io_head.compare_exchange_weak(head, &operation,
+                                        std::memory_order_seq_cst,
+                                        std::memory_order_relaxed)) {
+        return true;
+      }
+    }
+  }
+
+  void push_io(IoOperation& operation) noexcept {
+    auto* raw = io_head.load(std::memory_order_relaxed);
+    for (;;) {
+      const auto closed = reinterpret_cast<std::uintptr_t>(raw) & k_closed_bit;
+      operation.*IoLink = strip_closed(raw);
+      if (io_head.compare_exchange_weak(raw, with_closed(&operation, closed),
+                                        std::memory_order_release,
+                                        std::memory_order_relaxed)) {
+        return;
+      }
+    }
   }
 
   [[nodiscard]] IoOperation* pop_io_all() noexcept {
-    if (io_head.load(std::memory_order_acquire) == nullptr) {
-      return nullptr;
+    auto* raw = io_head.load(std::memory_order_seq_cst);
+    for (;;) {
+      auto* ptr = strip_closed(raw);
+      if (ptr == nullptr) return nullptr;
+      const auto closed = reinterpret_cast<std::uintptr_t>(raw) & k_closed_bit;
+      auto* empty = with_closed<IoOperation>(nullptr, closed);
+      if (io_head.compare_exchange_weak(raw, empty, std::memory_order_acquire,
+                                        std::memory_order_acquire)) {
+        return ptr;
+      }
     }
-    return io_head.exchange(nullptr, std::memory_order_acquire);
   }
 
   // No worker remains to consume a CPU queue. Detach each operation before

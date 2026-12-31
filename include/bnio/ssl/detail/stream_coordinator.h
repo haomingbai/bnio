@@ -27,11 +27,12 @@ namespace detail {
 // Check the count before narrowing or changing the BIO's cursor.
 template <auto Advance>
 [[nodiscard]] std::error_code advance_bio(BIO* bio, std::size_t available,
-                                          std::size_t transferred) noexcept {
+                                          std::size_t transferred,
+                                          bool clear_queue = true) noexcept {
   if (transferred > available) return base::make_no_ssl_error();
   const int n = static_cast<int>(transferred);
   char* data = nullptr;
-  base::clear_errors();
+  if (clear_queue) base::clear_errors();
   return Advance(bio, &data, n) == n ? base::empty_error_code
                                      : base::last_error();
 }
@@ -170,6 +171,13 @@ class stream_coordinator {
     on_tx_complete(ec, 0, false);
   }
 
+  void ensure_errors_cleared() noexcept {
+    if (!err_cleared_) {
+      base::clear_errors();
+      err_cleared_ = true;
+    }
+  }
+
  private:
   struct transport_result {
     std::error_code ec{};
@@ -296,8 +304,9 @@ class stream_coordinator {
       fail_rx_waiters(std::make_error_code(std::errc::connection_reset));
       return;
     }
+    if (res.bytes <= offered) ensure_errors_cleared();
     if (const std::error_code bio_ec =
-            advance_bio<BIO_nwrite>(read_bio_, offered, res.bytes)) {
+            advance_bio<BIO_nwrite>(read_bio_, offered, res.bytes, false)) {
       fail_rx_waiters(bio_ec);
       return;
     }
@@ -320,8 +329,9 @@ class stream_coordinator {
       fail_tx_waiters(std::make_error_code(std::errc::broken_pipe));
       return;
     }
+    if (res.bytes <= offered) ensure_errors_cleared();
     if (const std::error_code bio_ec =
-            advance_bio<BIO_nread>(write_bio_, offered, res.bytes)) {
+            advance_bio<BIO_nread>(write_bio_, offered, res.bytes, false)) {
       fail_tx_waiters(bio_ec);
       return;
     }
@@ -410,7 +420,7 @@ class stream_coordinator {
       return {};
     }
     char* data = nullptr;
-    base::clear_errors();
+    ensure_errors_cleared();
     const int avail = BIO_nwrite0(read_bio_, &data);
     if (avail <= 0) {
       fail_rx_waiters(base::last_error());
@@ -459,6 +469,9 @@ class stream_coordinator {
     slot_node* done_write = nullptr;
 
     for (;;) {
+      // A previous iteration's launch_transport() may have invoked a nested TLS
+      // layer or custom transport, so clear lazily at most once per pass.
+      err_cleared_ = false;
       const std::uint32_t events =
           event_word_.exchange(k_running, std::memory_order_acq_rel) &
           ~k_running;
@@ -495,6 +508,7 @@ class stream_coordinator {
   std::size_t tx_offered_ = 0;
   std::uint64_t tx_sent_ = 0;
   std::uint64_t rx_epoch_ = 0;
+  bool err_cleared_ = false;
 
   // Disjoint payload slots, each guarded by its corresponding event bit.
   slot_node* pending_read_ = nullptr;

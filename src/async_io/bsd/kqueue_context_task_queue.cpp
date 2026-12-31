@@ -93,7 +93,7 @@ void kqueue_context::begin_wait() noexcept {
     suspend.link(&local_state_);
   }
   [[maybe_unused]] const std::size_t previous =
-      global_state_->awake_workers.fetch_sub(1, std::memory_order_acq_rel);
+      global_state_->awake_workers.fetch_sub(1, std::memory_order_seq_cst);
   assert(previous != 0);
 }
 
