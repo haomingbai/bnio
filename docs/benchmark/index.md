@@ -15,7 +15,7 @@ standalone [Asio](https://think-async.com/Asio/) (`asio-1-30-2`).
 
 | Backend | Platform | bnio Version | Summary |
 | --- | --- | --- | --- |
-| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.1** (`main`) | TCP echo **1.06×** (38/48 wins); timer churn **1.13×** (11/12 wins, up to 22.1M/s); single-conn TCP **0.98–1.07×** (9.40 GiB/s); local AF_UNIX **1.14×** (18/27 wins, 22.97 GiB/s); scheduler dispatch **2.7–213×** (`post`) / **1.55×** (`defer`); UDP echo **1.12×** (0 retransmits); TLS/SSL **1.15×** (**26/33 wins**, 0 bnio errors, up to **1.40×** duplex / **1.96×** echo) |
+| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.1** (`59be33e`) | TCP echo **1.06×** (38/48 wins; 12/12 at 4w & 8w); timer churn **1.16×** (**12/12 wins**, up to 21.7M/s); single-conn TCP **0.93–1.09×** (9.28 GiB/s); local AF_UNIX **1.15×** (16/27 wins, up to 2.60× / 19.7 GiB/s); scheduler dispatch **24/24 wins** (`post` **3.45–197.8×** / `defer` **2.08–9.55×**); UDP echo **1.14×** (16/27 wins, 0 retransmits); TLS/SSL **1.15×** (**26/33 wins**, up to **1.46×** duplex / **2.12×** echo) |
 | [kqueue (macOS/BSD)](kqueue.md) | macOS | v0.2.0 *(not updated)* | Historical v0.2.0 baseline only: TCP echo 1.03×; timer churn 1.02× |
 
 ## Benchmark Suites
