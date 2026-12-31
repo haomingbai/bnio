@@ -15,7 +15,7 @@ standalone [Asio](https://think-async.com/Asio/) (`asio-1-30-2`).
 
 | Backend | Platform | bnio Version | Summary |
 | --- | --- | --- | --- |
-| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.1** (`bea035c`) | TCP echo **1.04×** (37/48 wins; 12/12 at 4w, 11/12 at 8w); timer churn **1.15×** (11/12 wins, up to 21.8M/s); single-conn TCP **0.91–1.08×** (9.38 GiB/s); local AF_UNIX **1.19×** (**22/27 wins**, **9/9** at 4w, up to **2.64×** / **20.9 GiB/s**); scheduler dispatch **24/24 wins** (`post` **4.27–198.7×** / `defer` **1.92–8.69×**); UDP echo **1.13×** (15/27 wins, **9/9** at 4w, 0 retransmits); TLS/SSL **1.18×** (25/33 wins, up to **1.53×** duplex / **2.40×** echo) |
+| [io_uring (Linux)](io_uring.md) | Linux | **v0.7.1** (`18d260c`) | TCP echo **1.07×** (**46/48 wins**, worst 0.98×; **12/12** at 1w and 8w); timer churn **1.08×** (10/12 wins, up to 20.5M/s); single-conn TCP **0.93–1.12×** (9.46 GiB/s); local AF_UNIX **1.18×** (**22/27 wins**, **9/9** at 4w, up to **2.50×** / **25.9 GiB/s**); scheduler dispatch **24/24 wins** (`post` **3.77–195.1×** / `defer` **2.00–8.27×**); UDP echo **1.13×** (**18/27 wins**, **9/9** at 4w, up to **1.04M/s**, 0 retransmits); TLS/SSL **1.14×** (23/33 wins, up to **1.28×** duplex / **2.04×** echo) |
 | [kqueue (macOS/BSD)](kqueue.md) | macOS | v0.2.0 *(not updated)* | Historical v0.2.0 baseline only: TCP echo 1.03×; timer churn 1.02× |
 
 ## Benchmark Suites

@@ -1,23 +1,24 @@
 # bnio vs Asio Benchmark — Linux (`io_uring`)
 
-This report measures **bnio v0.7.1** (`main`, commit `bea035c`, adding
-`9275d74` deferred-I/O peer handoff with bounded reclaim and `bea035c`
-lost-wakeup fix on top of the four earlier perf commits `d0f1ff4`, `2e9904a`,
-`900e1d7`, and `59be33e`) against standalone **Asio 1.30.2** (`epoll` reactor)
-across seven workloads on a single Linux workstation.
+This report measures **bnio v0.7.1** (`main`, commit `18d260c`, adding
+`805e4af` `IORING_SETUP_DEFER_TASKRUN` default, `a61c9a0` Linux
+`enable_immediate_io = false` default, `6a74d43` deferred `async_accept`
+eager-probe skip, and `18d260c` timer wait fallback removal on top of `bea035c`)
+against standalone **Asio 1.30.2** (`epoll` reactor) across seven workloads on a
+single Linux workstation.
 
 ## 1. Test Environment
 
 | Item | Value |
 | --- | --- |
-| Date | 2026-12-31 |
+| Date | 2027-01-01 |
 | Topology | Single-host loopback (`127.0.0.1` / `/tmp/*.sock`) |
 | OS | Fedora Linux 45 (Workstation Edition) |
 | Kernel | `7.2.15-300.fc45.x86_64` |
 | CPU | 13th Gen Intel Core i9-13900H (20 logical CPUs) |
 | Compiler | `g++` (GCC) 16.2.1 (`-O3 -DNDEBUG -march=native -mtune=native`) |
 | CMake | 4.3.0 |
-| bnio | v0.7.1 (commit `bea035c`, `liburing` 2.13, OpenSSL `4.0.3`) |
+| bnio | v0.7.1 (commit `18d260c`, `liburing` 2.13, OpenSSL `4.0.3`) |
 | Asio | standalone `asio-1-30-2` |
 
 ## 2. Methodology & Stability
@@ -35,23 +36,24 @@ Where a chart panel shows high-magnitude values with bnio winning most or all
 scenarios by a modest margin (no noticeable loss, ratio ≤ 1.45×, `min / max ≥
 0.55`), the SVG plotter truncates the Y-axis baseline with a `//` break mark and
 an explicit `Y starts at ...` / `Y ≥ ...` label to amplify relative differences.
-In this run **10 panels** use a truncated baseline (`overview_bars` 64 B–4 KB,
+In this run **11 panels** use a truncated baseline (`overview_bars` 64 B–4 KB,
 `throughput_vs_connections` 64 B/1 KB/4 KB, `throughput_vs_workers` 64 KB,
 `timer_lifecycle_overview`, `timer_lifecycle_vs_timers` 100/500/1,000 rounds,
-and `udp_echo_overview`), while the remaining **19 panels** (wide-range,
-mixed-outcome, or large-ratio panels such as `scheduler_dispatch`) stay
-zero-based.
+`udp_echo_overview`, and newly `ssl_duplex_overview` by message size at `w=4,
+c=64` where bnio wins 3/3 by 1.01×–1.04×), while the remaining **18 panels**
+(wide-range, mixed-outcome, or large-ratio panels such as `scheduler_dispatch`)
+stay zero-based.
 
 | Suite | Matrix | Measured Runs | Failures | Notes |
 | --- | --- | ---: | ---: | --- |
-| Part A — Multi-conn TCP echo | 4 workers × 3 conns × 4 sizes (2 s/run) | 288 | 0 | Max CV **12.3%** (down from 21.7% at `59be33e`); 11 ephemeral port collisions backfilled cleanly on OS-assigned free ports |
-| Part B — Timer churn | 4 timer counts × 3 round counts | 72 | 0 | Max CV 16.0% |
-| Part C — Single-conn TCP | 4 stream chunks + 4 echo sizes (3 s/run) | 48 | 0 | Max CV 8.2% |
-| Part D — Local `AF_UNIX` echo | 3 workers × 3 conns × 3 sizes (2 s/run) | 162 | 0 | Max CV **12.0%** (down from **50.0%** at `59be33e`) |
-| Part E — Scheduler dispatch | 2 modes × 4 workers × 3 chain counts (2M ops) | 144 | 0 | Max CV 31.3% on ultra-short `post` bursts |
-| Part F — UDP datagram echo | 3 workers × 3 sockets × 3 sizes (2 s/run) | 162 | 0 | **0 retransmits** across all 162 runs; max CV **9.1%** |
-| Part G — TLS / SSL | 18 duplex + 12 echo + 3 stream cells (2 s/run) | 198 | 0 | 5 client-timer teardown errors across `duplex w=4` (4 Asio, 1 bnio); max CV **14.0%** (down from **39.3%** at `59be33e`); 1 ephemeral port collision backfilled cleanly |
-| **Total** | | **1,074** | **0** | All 1,074 measured runs completed cleanly; **0 I/O rows** with CV ≥ 20% |
+| Part A — Multi-conn TCP echo | 4 workers × 3 conns × 4 sizes (2 s/run) | 288 | 0 | Max CV **7.00%** (down from 12.3% at `bea035c`); 11 ephemeral port collisions backfilled cleanly on OS-assigned free ports |
+| Part B — Timer churn | 4 timer counts × 3 round counts | 72 | 0 | Max CV **12.55%** (down from 16.0%) |
+| Part C — Single-conn TCP | 4 stream chunks + 4 echo sizes (3 s/run) | 48 | 0 | Max CV **9.77%**; 1 ephemeral port collision backfilled cleanly |
+| Part D — Local `AF_UNIX` echo | 3 workers × 3 conns × 3 sizes (2 s/run) | 162 | 0 | Max CV **7.95%** (down from 12.0%) |
+| Part E — Scheduler dispatch | 2 modes × 4 workers × 3 chain counts (2M ops) | 144 | 0 | Max CV **25.66%** on ultra-short `post` bursts (down from 31.3%) |
+| Part F — UDP datagram echo | 3 workers × 3 sockets × 3 sizes (2 s/run) | 162 | 0 | **0 retransmits** across all 162 runs; max CV **7.54%**; 2 ephemeral port collisions backfilled cleanly |
+| Part G — TLS / SSL | 18 duplex + 12 echo + 3 stream cells (2 s/run) | 198 | 0 | 3 client-timer teardown errors across `duplex w=4` (all bnio, down from 5 total); max CV **7.97%** (down from 14.0%) |
+| **Total** | | **1,074** | **0** | All 1,074 measured runs completed cleanly; **0 I/O rows** with CV ≥ 10% |
 
 ---
 
@@ -68,10 +70,10 @@ session I/O; `asio_throughput_benchmark` uses `asio::co_spawn` on a shared
 
 | Message size | bnio req/s | Asio req/s | bnio / Asio |
 | ---: | ---: | ---: | ---: |
-| 64 B | 894,943 | 739,841 | **1.21×** |
-| 1 KB | 880,488 | 745,037 | **1.18×** |
-| 4 KB | 701,738 | 638,247 | **1.10×** |
-| 64 KB | 6,349 | 6,273 | **1.01×** |
+| 64 B | 995,679 | 828,035 | **1.20×** |
+| 1 KB | 962,730 | 817,439 | **1.18×** |
+| 4 KB | 843,996 | 727,409 | **1.16×** |
+| 64 KB | 6,381 | 6,406 | 1.00× |
 
 ### 3.2 Connection & Worker Scaling
 
@@ -79,23 +81,23 @@ session I/O; `asio_throughput_benchmark` uses `asio::co_spawn` on a shared
 
 ![Throughput vs workers](charts/io_uring/throughput_vs_workers.svg)
 
-At 4 KB and 256 connections, bnio tracks near parity on 1–2 workers and pulls
-ahead cleanly on 4–8 workers:
+At 4 KB and 256 connections, bnio leads on 1, 4, and 8 workers and tracks
+within 2% on 2 workers:
 
 | Workers (256 conns, 4 KB) | bnio req/s | Asio req/s | bnio / Asio |
 | ---: | ---: | ---: | ---: |
-| 1 | 353,166 | 365,411 | 0.97× |
-| 2 | 553,021 | 578,061 | 0.96× |
-| 4 | 701,738 | 638,247 | **1.10×** |
-| 8 | 734,840 | 687,872 | **1.07×** |
+| 1 | 379,224 | 362,778 | **1.05×** |
+| 2 | 603,079 | 612,850 | 0.98× |
+| 4 | 843,996 | 727,409 | **1.16×** |
+| 8 | 743,726 | 710,695 | **1.05×** |
 
 At `workers=4` and 4 KB across connection counts:
 
 | Connections (`workers=4`, 4 KB) | bnio req/s | Asio req/s | bnio / Asio |
 | ---: | ---: | ---: | ---: |
-| 64 | 689,037 | 593,748 | **1.16×** |
-| 256 | 701,738 | 638,247 | **1.10×** |
-| 1,024 | 639,476 | 557,982 | **1.15×** |
+| 64 | 882,855 | 699,771 | **1.26×** |
+| 256 | 843,996 | 727,409 | **1.16×** |
+| 1,024 | 759,877 | 672,992 | **1.13×** |
 
 ### 3.3 Ratio Heatmaps
 
@@ -107,28 +109,30 @@ At `workers=4` and 4 KB across connection counts:
 
 | Message size | Connections | bnio req/s | bnio MB/s | Asio req/s | Asio MB/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 B | 64 | 923,918 | 56 | 717,753 | 43 | **1.29×** |
-| 64 B | 256 | 894,943 | 54 | 739,841 | 44 | **1.21×** |
-| 64 B | 1,024 | 886,920 | 54 | 787,296 | 48 | **1.13×** |
-| 1 KB | 64 | 894,722 | 873 | 686,206 | 670 | **1.30×** |
-| 1 KB | 256 | 880,488 | 859 | 745,037 | 727 | **1.18×** |
-| 1 KB | 1,024 | 819,144 | 799 | 749,807 | 731 | **1.09×** |
-| 4 KB | 64 | 689,037 | 2,691 | 593,748 | 2,319 | **1.16×** |
-| 4 KB | 256 | 701,738 | 2,741 | 638,247 | 2,493 | **1.10×** |
-| 4 KB | 1,024 | 639,476 | 2,497 | 557,982 | 2,179 | **1.15×** |
-| 64 KB | 64 | 1,634 | 102 | 1,577 | 98 | **1.04×** |
-| 64 KB | 256 | 6,349 | 397 | 6,273 | 392 | **1.01×** |
-| 64 KB | 1,024 | 24,807 | 1,550 | 24,708 | 1,544 | **1.00×** |
+| 64 B | 64 | 1,013,339 | 61 | 774,938 | 47 | **1.31×** |
+| 64 B | 256 | 995,679 | 60 | 828,035 | 50 | **1.20×** |
+| 64 B | 1,024 | 1,001,097 | 61 | 895,154 | 54 | **1.12×** |
+| 1 KB | 64 | 950,246 | 927 | 735,201 | 717 | **1.29×** |
+| 1 KB | 256 | 962,730 | 940 | 817,439 | 798 | **1.18×** |
+| 1 KB | 1,024 | 968,987 | 946 | 858,958 | 838 | **1.13×** |
+| 4 KB | 64 | 882,855 | 3,448 | 699,771 | 2,733 | **1.26×** |
+| 4 KB | 256 | 843,996 | 3,296 | 727,409 | 2,841 | **1.16×** |
+| 4 KB | 1,024 | 759,877 | 2,968 | 672,992 | 2,629 | **1.13×** |
+| 64 KB | 64 | 1,603 | 100 | 1,572 | 98 | **1.02×** |
+| 64 KB | 256 | 6,381 | 399 | 6,406 | 400 | 1.00× |
+| 64 KB | 1,024 | 24,857 | 1,553 | 24,789 | 1,549 | **1.00×** |
 
-Across all 48 cells, bnio averages **1.044×** (geometric mean **1.042×**) and
-wins **37 of 48** configurations (**12/12** at `workers=4`, **11/12** at
-`workers=8`). Worker-count averages are **0.99×** (1w), **1.01×** (2w),
-**1.14×** (4w), and **1.03×** (8w); payload averages are **1.06×** (64 B),
-**1.06×** (1 KB), **1.04×** (4 KB), and **1.02×** (64 KB). The best ratio is
-**1.30×** (`workers=4, connections=64, 1 KB`) and the lowest is **0.93×**
-(`workers=1, connections=1024, 4 KB`). With deferred-I/O peer handoff,
-`workers=2, connections=64, 4 KB` stabilized from **0.91× (CV 18.7%)** to
-**1.02× (CV 6.0%)**.
+Across all 48 cells, bnio averages **1.072×** (geometric mean **1.069×**) and
+wins **46 of 48** configurations (**12/12** at `workers=1`, **11/12** at
+`workers=2`, **11/12** at `workers=4`, and **12/12** at `workers=8`), with
+**zero** configurations below **0.98×**. Worker-count averages are **1.043×**
+(1w), **1.035×** (2w), **1.150×** (4w), and **1.060×** (8w); payload averages
+are **1.116×** (64 B), **1.091×** (1 KB), **1.071×** (4 KB), and **1.010×**
+(64 KB). The best ratio is **1.31×** (`workers=4, connections=64, 64 B`) and
+the lowest is **0.98×** (`workers=2, connections=256, 4 KB`). With
+`DEFER_TASKRUN` and deferred ring submission by default, `workers=4,
+connections=256` raw throughput jumped **+11.3%** (64 B), **+9.3%** (1 KB),
+and **+20.3%** (4 KB) vs `bea035c`.
 
 ---
 
@@ -145,23 +149,23 @@ destruction in tight synchronized rounds (replacing 25% of timers each round).
 
 | Timers | Rounds | bnio lifecycle/s | Asio lifecycle/s | bnio waits/s | Asio waits/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 256 | 100 | 16,094,767 | 13,882,633 | 9,081,417 | 7,833,223 | **1.16×** |
-| 256 | 500 | 17,189,200 | 17,903,967 | 9,797,253 | 10,204,680 | 0.96× |
-| 256 | 1,000 | 19,951,533 | 17,057,167 | 11,386,267 | 9,734,443 | **1.17×** |
-| 1,024 | 100 | 20,344,667 | 16,799,167 | 11,479,400 | 9,478,840 | **1.21×** |
-| 1,024 | 500 | 20,214,933 | 17,722,133 | 11,521,833 | 10,100,997 | **1.14×** |
-| 1,024 | 1,000 | 21,322,100 | 19,236,967 | 12,168,433 | 10,978,467 | **1.11×** |
-| 4,096 | 100 | 19,193,533 | 16,949,000 | 10,829,867 | 9,563,397 | **1.13×** |
-| 4,096 | 500 | 21,114,733 | 18,113,300 | 12,034,700 | 10,323,933 | **1.17×** |
-| 4,096 | 1,000 | 21,442,800 | 18,317,267 | 12,237,300 | 10,453,600 | **1.17×** |
-| 16,384 | 100 | 21,186,333 | 17,657,333 | 11,954,300 | 9,963,100 | **1.20×** |
-| 16,384 | 500 | 21,485,867 | 17,797,933 | 12,246,167 | 10,144,233 | **1.21×** |
-| 16,384 | 1,000 | 21,778,433 | 17,942,700 | 12,428,833 | 10,239,833 | **1.21×** |
+| 256 | 100 | 15,265,367 | 14,267,767 | 8,613,410 | 8,050,527 | **1.07×** |
+| 256 | 500 | 18,149,533 | 18,145,700 | 10,344,600 | 10,342,433 | **1.00×** |
+| 256 | 1,000 | 17,955,967 | 18,244,400 | 10,247,387 | 10,411,970 | 0.98× |
+| 1,024 | 100 | 17,582,600 | 15,926,000 | 9,920,917 | 8,986,187 | **1.10×** |
+| 1,024 | 500 | 18,745,067 | 19,186,833 | 10,684,067 | 10,935,833 | 0.98× |
+| 1,024 | 1,000 | 19,933,767 | 19,191,000 | 11,376,100 | 10,952,200 | **1.04×** |
+| 4,096 | 100 | 18,555,467 | 16,789,600 | 10,469,833 | 9,473,447 | **1.11×** |
+| 4,096 | 500 | 20,204,833 | 18,053,400 | 11,516,067 | 10,289,833 | **1.12×** |
+| 4,096 | 1,000 | 20,503,567 | 18,360,633 | 11,701,300 | 10,478,333 | **1.12×** |
+| 16,384 | 100 | 20,384,200 | 17,465,500 | 11,501,667 | 9,854,850 | **1.17×** |
+| 16,384 | 500 | 20,237,800 | 18,036,467 | 11,534,833 | 10,280,133 | **1.12×** |
+| 16,384 | 1,000 | 20,448,433 | 17,925,067 | 11,669,800 | 10,229,767 | **1.14×** |
 
-bnio wins **11 of 12** timer churn configurations with an average ratio of
-**1.153×** (geometric mean **1.151×**, range **0.96×–1.21×**), reaching
-**21.78M lifecycle calls/s** at 16,384 timers / 1,000 rounds (**1.21×** ahead
-of Asio).
+bnio wins **10 of 12** timer churn configurations with an average ratio of
+**1.079×** (geometric mean **1.077×**, range **0.98×–1.17×**), reaching
+**20.50M lifecycle calls/s** at 4,096 timers / 1,000 rounds (**1.12×** ahead
+of Asio) and peaking at **1.17×** at 16,384 timers / 100 rounds.
 
 ---
 
@@ -177,18 +181,19 @@ Part C tests a single worker and a single TCP socket in two modes:
 
 | Mode | Chunk / Message | bnio ops/s | Asio ops/s | bnio MiB/s | Asio MiB/s | bnio / Asio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `stream` | 4 KB | 1,704,577 | 1,583,412 | 6,658.5 | 6,185.2 | **1.08×** |
-| `stream` | 16 KB | 582,886 | 641,398 | 9,107.6 | 10,021.9 | 0.91× |
-| `stream` | 64 KB | 150,126 | 152,103 | 9,382.9 | 9,506.5 | 0.99× |
-| `stream` | 256 KB | 37,432 | 38,044 | 9,358.1 | 9,511.1 | 0.98× |
-| `echo` | 64 B | 151,444 | 152,494 | 9.2 | 9.3 | 0.99× |
-| `echo` | 1 KB | 145,964 | 145,859 | 142.5 | 142.4 | **1.00×** |
-| `echo` | 4 KB | 130,994 | 130,958 | 511.7 | 511.6 | **1.00×** |
-| `echo` | 64 KB | 53,164 | 53,708 | 3,322.8 | 3,356.8 | 0.99× |
+| `stream` | 4 KB | 1,716,957 | 1,537,018 | 6,706.9 | 6,004.0 | **1.12×** |
+| `stream` | 16 KB | 589,808 | 634,233 | 9,215.8 | 9,909.9 | 0.93× |
+| `stream` | 64 KB | 151,387 | 152,690 | 9,461.7 | 9,543.2 | 0.99× |
+| `stream` | 256 KB | 37,770 | 38,085 | 9,442.6 | 9,521.3 | 0.99× |
+| `echo` | 64 B | 151,357 | 153,092 | 9.2 | 9.3 | 0.99× |
+| `echo` | 1 KB | 142,352 | 146,098 | 139.0 | 142.7 | 0.97× |
+| `echo` | 4 KB | 134,605 | 130,308 | 525.8 | 509.0 | **1.03×** |
+| `echo` | 64 KB | 53,174 | 55,605 | 3,323.4 | 3,475.3 | 0.96× |
 
-Across all 8 cells, bnio averages **0.993×** (wins **3/8**), leading on `4 KB`
-streaming (**1.08×**) and matching Asio within ~1% across `echo` (`64 B`–`64 KB`)
-and the loopback kernel copy ceiling around **9.4–9.5 GiB/s**.
+Across all 8 cells, bnio averages **0.998×** (geometric mean **0.996×**, wins
+**2/8**), leading on `4 KB` streaming (**1.12×**) and `4 KB` echo (**1.03×**),
+and matching Asio within ~1–4% across the loopback kernel copy ceiling around
+**9.4–9.5 GiB/s**.
 
 ---
 
@@ -207,24 +212,21 @@ messages.
 
 | Message size | Connections | bnio req/s | bnio MiB/s | Asio req/s | Asio MiB/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 B | 1 | 213,789 | 13.1 | 80,850 | 4.9 | **2.64×** |
-| 64 B | 16 | 1,162,900 | 71.0 | 963,847 | 58.8 | **1.21×** |
-| 64 B | 64 | 1,068,618 | 65.2 | 1,022,711 | 62.4 | **1.04×** |
-| 4 KB | 1 | 162,942 | 636.5 | 83,313 | 325.4 | **1.96×** |
-| 4 KB | 16 | 927,284 | 3,622.2 | 786,295 | 3,071.5 | **1.18×** |
-| 4 KB | 64 | 880,449 | 3,439.3 | 845,352 | 3,302.2 | **1.04×** |
-| 64 KB | 1 | 65,010 | 4,063.2 | 36,311 | 2,269.5 | **1.79×** |
-| 64 KB | 16 | 334,147 | 20,884.2 | 259,823 | 16,239.0 | **1.29×** |
-| 64 KB | 64 | 328,053 | 20,503.4 | 290,604 | 18,162.8 | **1.13×** |
+| 64 B | 1 | 215,384 | 13.2 | 86,283 | 5.3 | **2.50×** |
+| 64 B | 16 | 1,239,226 | 75.6 | 1,086,510 | 66.3 | **1.14×** |
+| 64 B | 64 | 1,159,942 | 70.8 | 1,146,548 | 70.0 | **1.01×** |
+| 4 KB | 1 | 166,034 | 648.6 | 89,234 | 348.6 | **1.86×** |
+| 4 KB | 16 | 1,083,234 | 4,231.4 | 910,939 | 3,558.4 | **1.19×** |
+| 4 KB | 64 | 1,015,323 | 3,966.1 | 979,433 | 3,825.9 | **1.04×** |
+| 64 KB | 1 | 67,472 | 4,217.0 | 40,320 | 2,520.0 | **1.67×** |
+| 64 KB | 16 | 362,906 | 22,681.7 | 280,574 | 17,535.9 | **1.29×** |
+| 64 KB | 64 | 414,482 | 25,905.2 | 339,058 | 21,191.2 | **1.22×** |
 
-Across all 27 cells, bnio averages **1.186×** (geometric mean **1.147×**) and
-wins **22 of 27** configurations (up from 16/27 at `59be33e`), sweeping **9/9**
-at `workers=4` — peaking at **2.64×** on `w=4, c=1, 64 B` and **20.88 GiB/s**
-at `w=4, c=16, 64 KB`. Deferred-I/O peer handoff eliminated the `accept()`
-self-stealing skew: `w=4, c=64, 64 KB` flipped from **0.81× (CV 50.0%)** to
-**1.13× (CV 9.4%)**, `w=2, c=64, 64 KB` flipped from **0.78× (CV 30.8%)** to
-**1.04× (CV 4.3%)**, and `w=2, c=16, 64 KB` flipped from **0.81× (CV 24.9%)**
-to **1.09× (CV 5.3%)**.
+Across all 27 cells, bnio averages **1.179×** (geometric mean **1.147×**) and
+wins **22 of 27** configurations with **zero** cells below **0.96×**, sweeping
+**9/9** at `workers=4` — peaking at **2.50×** on `w=4, c=1, 64 B` and
+**25.91 GiB/s** at `w=4, c=64, 64 KB` (up **+26.3%** from 20.50 GiB/s at
+`bea035c`).
 
 ---
 
@@ -240,26 +242,23 @@ total dispatches complete across `1–8` workers.
 
 | Mode | Workers | bnio ops/s | Asio ops/s | bnio / Asio |
 | --- | ---: | ---: | ---: | ---: |
-| `post` | 1 | 280,994,769 | 65,873,200 | **4.27×** |
-| `post` | 2 | 457,009,263 | 4,608,588 | **99.16×** |
-| `post` | 4 | 396,968,832 | 4,387,619 | **90.47×** |
-| `post` | 8 | 523,899,883 | 2,726,841 | **192.13×** |
-| `defer` | 1 | 125,947,361 | 65,592,352 | **1.92×** |
-| `defer` | 2 | 38,618,934 | 6,085,462 | **6.35×** |
-| `defer` | 4 | 32,782,624 | 8,156,455 | **4.02×** |
-| `defer` | 8 | 29,395,667 | 4,504,355 | **6.53×** |
+| `post` | 1 | 280,708,119 | 62,775,649 | **4.47×** |
+| `post` | 2 | 463,135,954 | 4,810,049 | **96.29×** |
+| `post` | 4 | 481,194,034 | 4,586,957 | **104.90×** |
+| `post` | 8 | 586,196,984 | 3,004,263 | **195.12×** |
+| `defer` | 1 | 129,376,774 | 64,526,945 | **2.00×** |
+| `defer` | 2 | 36,995,876 | 6,216,914 | **5.95×** |
+| `defer` | 4 | 35,110,498 | 7,739,100 | **4.54×** |
+| `defer` | 8 | 33,555,216 | 4,972,873 | **6.75×** |
 
-Following the performance and wakeup fixes, bnio sweeps **24 of 24** scheduler
-dispatch configurations (**100%** win rate; geometric mean jumped from
-**8.07×** at `3b9301f` to **15.38×**):
+bnio continues to sweep **24 of 24** scheduler dispatch configurations
+(**100%** win rate; average **51.18×**, geometric mean **15.23×**):
 
-- **`post` mode**: **12/12 wins**, averaging **96.32×** (geometric mean
-  **52.09×**, range **4.27×–198.67×**). Single-worker `post` at `chains=256`
-  reached **281.0M ops/s** (**4.27×** Asio).
-- **`defer` mode**: **12/12 wins**, averaging **5.11×** (geometric mean
-  **4.54×**, range **1.92×–8.69×**). Lock-free worker-thread deferred enqueue
-  via the shared queue closed bit delivered **2.22×–4.80×** raw throughput
-  gains across all 12 `defer` cells vs `3b9301f`.
+- **`post` mode**: **12/12 wins**, averaging **97.46×** (geometric mean
+  **52.42×**, range **3.77×–195.12×**). At `workers=8, chains=256`, `post`
+  reached **586.2M ops/s** (**+11.9%** vs `bea035c`, **195.12×** Asio).
+- **`defer` mode**: **12/12 wins**, averaging **4.89×** (geometric mean
+  **4.42×**, range **2.00×–8.27×**).
 
 ---
 
@@ -278,30 +277,31 @@ runs, the client recorded **0 retransmits**.
 
 | Payload | Sockets | bnio msg/s | bnio MiB/s | Asio msg/s | Asio MiB/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 64 B | 1 | 134,791 | 8.2 | 73,229 | 4.5 | **1.84×** |
-| 64 B | 16 | 893,761 | 54.5 | 738,331 | 45.1 | **1.21×** |
-| 64 B | 64 | 808,738 | 49.4 | 794,832 | 48.5 | **1.02×** |
-| 512 B | 1 | 132,972 | 64.9 | 70,952 | 34.6 | **1.87×** |
-| 512 B | 16 | 876,145 | 427.8 | 726,492 | 354.7 | **1.21×** |
-| 512 B | 64 | 810,156 | 395.6 | 761,998 | 372.1 | **1.06×** |
-| 1,400 B | 1 | 126,669 | 169.1 | 72,281 | 96.5 | **1.75×** |
-| 1,400 B | 16 | 855,937 | 1,142.8 | 686,417 | 916.5 | **1.25×** |
-| 1,400 B | 64 | 792,331 | 1,057.9 | 751,112 | 1,002.8 | **1.05×** |
+| 64 B | 1 | 134,605 | 8.2 | 78,239 | 4.8 | **1.72×** |
+| 64 B | 16 | 963,064 | 58.8 | 809,748 | 49.4 | **1.19×** |
+| 64 B | 64 | 1,044,785 | 63.8 | 962,779 | 58.8 | **1.09×** |
+| 512 B | 1 | 133,587 | 65.2 | 77,704 | 37.9 | **1.72×** |
+| 512 B | 16 | 955,151 | 466.4 | 820,607 | 400.7 | **1.16×** |
+| 512 B | 64 | 1,012,621 | 494.4 | 934,370 | 456.2 | **1.08×** |
+| 1,400 B | 1 | 128,016 | 170.9 | 68,185 | 91.0 | **1.88×** |
+| 1,400 B | 16 | 932,479 | 1,245.0 | 806,593 | 1,076.9 | **1.16×** |
+| 1,400 B | 64 | 950,255 | 1,268.7 | 896,583 | 1,197.1 | **1.06×** |
 
-Across all 27 cells, bnio averages **1.133×** (geometric mean **1.109×**) and
-wins **15 of 27** cells (**9/9** at `workers=4`, peaking at **1.87×** and
-**894K datagrams/s**).
+Across all 27 cells, bnio averages **1.130×** (geometric mean **1.110×**,
+range **0.97×–1.88×**) and wins **18 of 27** cells (up from `15/27` at
+`bea035c`), sweeping **9/9** at `workers=4` and crossing **1.04M datagrams/s**
+at `w=4, s=64, 64 B` (**+29.2%** raw throughput vs `bea035c`).
 
 ---
 
 ## 9. Part G — TLS / SSL (`benchmarks/ssl`)
 
 Part G evaluates **bnio v0.7.1**'s lock-free atomic event-word
-`detail::stream_coordinator` (now with lazy per-pass `ERR_clear_error()`
-coalescing) against standalone **Asio 1.30.2**'s `asio::ssl::stream`
-(serialized per session with `asio::strand`) over loopback TCP with OpenSSL
-`4.0.3`. Both servers complete TLS handshakes before starting the measurement
-timer and drive identical self-signed RSA-2048 sessions across three modes:
+`detail::stream_coordinator` against standalone **Asio 1.30.2**'s
+`asio::ssl::stream` (serialized per session with `asio::strand`) over loopback
+TCP with OpenSSL `4.0.3`. Both servers complete TLS handshakes before starting
+the measurement timer and drive identical self-signed RSA-2048 sessions across
+three modes:
 
 - **`duplex`**: simultaneous continuous `async_read_some` and `async_write` on
   the **same** `ssl::stream` with no external mutex or strand on bnio (18
@@ -310,8 +310,8 @@ timer and drive identical self-signed RSA-2048 sessions across three modes:
 - **`stream`**: single-worker, single-connection unidirectional bulk TLS
   streaming (3 cells).
 
-Five `duplex w=4` iterations (4 Asio, 1 bnio) logged a single client-timer
-teardown error; all other 193 runs had **0 errors**.
+Three `duplex w=4` iterations (all bnio, down from 5 total at `bea035c`) logged
+a single client-timer teardown error; all other 195 runs had **0 errors**.
 
 ![TLS full-duplex overview](charts/io_uring/ssl_duplex_overview.svg)
 
@@ -323,98 +323,99 @@ teardown error; all other 193 runs had **0 errors**.
 
 | Workers | Connections | Message | bnio ops/s | bnio MiB/s | Asio ops/s | Asio MiB/s | bnio / Asio |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 | 64 B | 622,022 | 38.0 | 679,432 | 41.5 | 0.92× |
-| 1 | 1 | 1 KB | 502,275 | 490.5 | 495,921 | 484.3 | **1.01×** |
-| 1 | 1 | 4 KB | 396,719 | 1,549.7 | 406,535 | 1,588.0 | 0.98× |
-| 1 | 16 | 64 B | 730,081 | 44.6 | 764,966 | 46.7 | 0.95× |
-| 1 | 16 | 1 KB | 547,780 | 534.9 | 492,070 | 480.5 | **1.11×** |
-| 1 | 16 | 4 KB | 367,376 | 1,435.1 | 341,124 | 1,332.5 | **1.08×** |
-| 1 | 64 | 64 B | 755,283 | 46.1 | 841,182 | 51.3 | 0.90× |
-| 1 | 64 | 1 KB | 496,484 | 484.9 | 459,220 | 448.5 | **1.08×** |
-| 1 | 64 | 4 KB | 322,996 | 1,261.7 | 303,327 | 1,184.9 | **1.06×** |
-| 4 | 1 | 64 B | 410,563 | 25.1 | 331,543 | 20.2 | **1.24×** |
-| 4 | 1 | 1 KB | 297,790 | 290.8 | 205,796 | 201.0 | **1.45×** |
-| 4 | 1 | 4 KB | 196,652 | 768.2 | 128,156 | 500.6 | **1.53×** |
-| 4 | 16 | 64 B | 1,121,603 | 68.5 | 1,127,336 | 68.8 | 0.99× |
-| 4 | 16 | 1 KB | 944,562 | 922.4 | 900,990 | 879.9 | **1.05×** |
-| 4 | 16 | 4 KB | 672,529 | 2,627.1 | 633,746 | 2,475.6 | **1.06×** |
-| 4 | 64 | 64 B | 1,011,163 | 61.7 | 1,037,826 | 63.4 | 0.97× |
-| 4 | 64 | 1 KB | 943,947 | 921.8 | 897,077 | 876.0 | **1.05×** |
-| 4 | 64 | 4 KB | 731,657 | 2,858.0 | 696,597 | 2,721.1 | **1.05×** |
+| 1 | 1 | 64 B | 702,491 | 42.9 | 720,642 | 44.0 | 0.97× |
+| 1 | 1 | 1 KB | 534,845 | 522.3 | 550,234 | 537.3 | 0.97× |
+| 1 | 1 | 4 KB | 388,914 | 1,519.2 | 387,348 | 1,513.1 | **1.00×** |
+| 1 | 16 | 64 B | 719,300 | 43.9 | 758,181 | 46.3 | 0.95× |
+| 1 | 16 | 1 KB | 491,736 | 480.2 | 496,077 | 484.4 | 0.99× |
+| 1 | 16 | 4 KB | 336,428 | 1,314.2 | 348,436 | 1,361.1 | 0.97× |
+| 1 | 64 | 64 B | 716,919 | 43.8 | 845,611 | 51.6 | 0.85× |
+| 1 | 64 | 1 KB | 460,030 | 449.2 | 459,602 | 448.8 | **1.00×** |
+| 1 | 64 | 4 KB | 309,766 | 1,210.0 | 307,658 | 1,201.8 | **1.01×** |
+| 4 | 1 | 64 B | 421,276 | 25.7 | 373,412 | 22.8 | **1.13×** |
+| 4 | 1 | 1 KB | 300,336 | 293.3 | 234,266 | 228.8 | **1.28×** |
+| 4 | 1 | 4 KB | 179,109 | 699.6 | 148,645 | 580.6 | **1.20×** |
+| 4 | 16 | 64 B | 1,255,190 | 76.6 | 1,239,895 | 75.7 | **1.01×** |
+| 4 | 16 | 1 KB | 1,065,085 | 1,040.1 | 1,066,962 | 1,042.0 | 1.00× |
+| 4 | 16 | 4 KB | 841,848 | 3,288.5 | 898,812 | 3,511.0 | 0.94× |
+| 4 | 64 | 64 B | 1,291,371 | 78.8 | 1,272,400 | 77.7 | **1.01×** |
+| 4 | 64 | 1 KB | 1,023,600 | 999.6 | 988,115 | 965.0 | **1.04×** |
+| 4 | 64 | 4 KB | 772,936 | 3,019.3 | 765,279 | 2,989.4 | **1.01×** |
 
-Across all 18 `duplex` cells, bnio wins **12 of 18** with an average ratio of
-**1.083×** (geometric mean **1.072×**). Under single-stream multi-worker
-contention (`workers=4, conns=1`), bnio leads by **1.24×–1.53×**. With
-deferred-I/O peer handoff, `duplex w=4, c=16, 4 KB` flipped from **0.84× (CV
-26.0%)** to **1.06× (CV 6.2%)**.
+Across all 18 `duplex` cells, bnio wins **10 of 18** with an average ratio of
+**1.019×** (geometric mean **1.014×**). Under single-stream multi-worker
+contention (`workers=4, conns=1`), bnio leads by **1.13×–1.28×**. At `w=4,
+c=64`, bnio sweeps **3/3** (**1.01×–1.04×**) and reached **1.29M ops/s**
+(**+27.7%** raw throughput vs `bea035c`), so the `ssl_duplex_overview`
+message-size panel now uses a truncated Y-axis baseline (`500k–1.75M`).
 
 ### 9.2 Echo (`echo`) & Single-Connection Streaming (`stream`)
 
 | Mode | Workers | Conns | Message / Chunk | bnio ops/s | bnio MiB/s | Asio ops/s | Asio MiB/s | bnio / Asio |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `echo` | 1 | 1 | 64 B | 110,432 | 6.7 | 107,619 | 6.6 | **1.03×** |
-| `echo` | 1 | 1 | 1 KB | 102,566 | 100.2 | 99,303 | 97.0 | **1.03×** |
-| `echo` | 1 | 1 | 4 KB | 81,949 | 320.1 | 79,966 | 312.4 | **1.02×** |
-| `echo` | 1 | 64 | 64 B | 278,336 | 17.0 | 274,418 | 16.8 | **1.01×** |
-| `echo` | 1 | 64 | 1 KB | 250,690 | 244.8 | 248,807 | 243.0 | **1.01×** |
-| `echo` | 1 | 64 | 4 KB | 176,879 | 690.9 | 178,929 | 698.9 | 0.99× |
-| `echo` | 4 | 1 | 64 B | 94,834 | 5.8 | 43,950 | 2.7 | **2.16×** |
-| `echo` | 4 | 1 | 1 KB | 87,743 | 85.7 | 36,527 | 35.7 | **2.40×** |
-| `echo` | 4 | 1 | 4 KB | 70,694 | 276.1 | 35,201 | 137.5 | **2.01×** |
-| `echo` | 4 | 64 | 64 B | 595,225 | 36.3 | 450,156 | 27.5 | **1.32×** |
-| `echo` | 4 | 64 | 1 KB | 533,746 | 521.2 | 414,612 | 404.9 | **1.29×** |
-| `echo` | 4 | 64 | 4 KB | 405,951 | 1,585.8 | 322,294 | 1,259.0 | **1.26×** |
-| `stream` | 1 | 1 | 4 KB | 552,203 | 2,157.1 | 530,909 | 2,073.9 | **1.04×** |
-| `stream` | 1 | 1 | 16 KB | 207,801 | 3,246.9 | 202,501 | 3,164.1 | **1.03×** |
-| `stream` | 1 | 1 | 64 KB | 50,512 | 3,157.0 | 51,402 | 3,212.6 | 0.98× |
+| `echo` | 1 | 1 | 64 B | 110,639 | 6.8 | 108,753 | 6.6 | **1.02×** |
+| `echo` | 1 | 1 | 1 KB | 102,219 | 99.8 | 101,210 | 98.8 | **1.01×** |
+| `echo` | 1 | 1 | 4 KB | 83,235 | 325.1 | 80,051 | 312.7 | **1.04×** |
+| `echo` | 1 | 64 | 64 B | 289,252 | 17.6 | 278,484 | 17.0 | **1.04×** |
+| `echo` | 1 | 64 | 1 KB | 254,355 | 248.4 | 250,795 | 244.9 | **1.01×** |
+| `echo` | 1 | 64 | 4 KB | 183,731 | 717.7 | 185,396 | 724.2 | 0.99× |
+| `echo` | 4 | 1 | 64 B | 96,640 | 5.9 | 47,435 | 2.9 | **2.04×** |
+| `echo` | 4 | 1 | 1 KB | 88,844 | 86.8 | 44,864 | 43.8 | **1.98×** |
+| `echo` | 4 | 1 | 4 KB | 71,793 | 280.4 | 38,271 | 149.5 | **1.88×** |
+| `echo` | 4 | 64 | 64 B | 657,886 | 40.2 | 484,201 | 29.6 | **1.36×** |
+| `echo` | 4 | 64 | 1 KB | 603,031 | 588.9 | 453,524 | 442.9 | **1.33×** |
+| `echo` | 4 | 64 | 4 KB | 488,051 | 1,906.5 | 359,981 | 1,406.2 | **1.36×** |
+| `stream` | 1 | 1 | 4 KB | 540,468 | 2,111.2 | 530,811 | 2,073.5 | **1.02×** |
+| `stream` | 1 | 1 | 16 KB | 202,633 | 3,166.2 | 189,753 | 2,964.9 | **1.07×** |
+| `stream` | 1 | 1 | 64 KB | 50,872 | 3,179.5 | 51,202 | 3,200.2 | 0.99× |
 
-Across all 33 SSL cells, bnio wins **25 of 33** (average **1.184×**,
-geometric mean **1.146×**), winning **11/12** `echo` cells (sweeping **6/6** at
-`workers=4` at **1.26×–2.40×**, with `w=4, c=64, 1 KB` recovering from **0.99×
-(CV 38.2%)** to **1.29× (CV 2.5%)**) and **2/3** `stream` cells.
+Across all 33 SSL cells, bnio wins **23 of 33** (average **1.135×**,
+geometric mean **1.107×**), winning **11/12** `echo` cells (sweeping **6/6** at
+`workers=4` at **1.33×–2.04×**) and **2/3** `stream` cells.
 
 ---
 
 ## 10. Comparison Across Releases
 
 Only Parts A and B existed in the v0.2.0 Linux report (2026-09-09, Fedora 44 /
-kernel 7.1.9, commit `f8ad27d`). All three v0.7.1 columns ran on the same
-Fedora 45 / kernel 7.2.15 host.
+kernel 7.1.9, commit `f8ad27d`). All four v0.7.1 columns ran on the same Fedora
+45 / kernel 7.2.15 host.
 
-| Metric | v0.2.0 (`f8ad27d`) | v0.7.1 (`3b9301f`) | v0.7.1 (`59be33e`) | v0.7.1 (`bea035c`) |
-| --- | ---: | ---: | ---: | ---: |
-| Overall wins (all 179 cells) | — | 134 / 179 | 136 / 179 | **137 / 179** |
-| Noticeable losses (`< 0.95×`) | — | 6 | 9 | **5** (0 at 4w/8w) |
-| I/O rows with CV ≥ 20% (bnio / Asio) | — | 4 / 0 | 7 / 0 | **0 / 0** |
-| I/O rows with CV ≥ 10% (bnio / Asio) | — | 8 / 1 | 13 / 3 | **2 / 3** |
-| Part A — TCP echo avg / wins | 1.046× (39/48) | 1.057× (38/48) | 1.057× (38/48) | 1.044× (37/48) |
-| Part A — `workers=4` wins / avg | — | 11 / 12 (1.13×) | 12 / 12 (1.15×) | **12 / 12 (1.14×)** |
-| Part B — Timer churn avg / wins | 1.001× (6/12) | 1.131× (11/12) | 1.161× (12/12) | 1.153× (11/12) |
-| Part C — Single-conn TCP avg / wins | — | 1.014× (5/8) | 1.001× (4/8) | 0.993× (3/8) |
-| Part D — Local `AF_UNIX` avg / wins | — | 1.144× (18/27) | 1.148× (16/27) | **1.186× (22/27)** |
-| Part E — Scheduler `post` (`1w, 256c`) | — | 180.5M (2.73×) | 291.0M (4.82×) | **281.0M (4.27×)** |
-| Part E — Scheduler `defer` (`1w, 256c`) | — | 56.7M (0.88×) | 136.1M (2.08×) | **125.9M (1.92×)** |
-| Part E — Scheduler `defer` (`4w, 256c`) | — | 11.1M (1.37×) | 34.3M (4.34×) | **32.8M (4.02×)** |
-| Part E — Scheduler geo mean / wins | — | 8.07× (21/24) | 14.60× (24/24) | **15.38× (24/24)** |
-| Part F — UDP echo avg / wins | — | 1.125× (15/27) | 1.138× (16/27) | 1.133× (15/27) |
-| Part G — TLS/SSL avg / wins | — | 1.149× (26/33) | 1.150× (26/33) | **1.184× (25/33)** |
+| Metric | v0.2.0 (`f8ad27d`) | v0.7.1 (`3b9301f`) | v0.7.1 (`59be33e`) | v0.7.1 (`bea035c`) | v0.7.1 (`18d260c`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Overall wins (all 179 cells) | — | 134 / 179 | 136 / 179 | 137 / 179 | **145 / 179** |
+| Noticeable losses (`< 0.95×`) | — | 6 | 9 | 5 | **4** |
+| I/O rows with CV ≥ 20% (bnio / Asio) | — | 4 / 0 | 7 / 0 | 0 / 0 | **0 / 0** |
+| I/O rows with CV ≥ 10% (bnio / Asio) | — | 8 / 1 | 13 / 3 | 2 / 3 | **0 / 0** |
+| Part A — TCP echo avg / wins | 1.046× (39/48) | 1.057× (38/48) | 1.057× (38/48) | 1.044× (37/48) | **1.072× (46/48)** |
+| Part A — `workers=4` wins / avg | — | 11 / 12 (1.13×) | 12 / 12 (1.15×) | 12 / 12 (1.14×) | **11 / 12 (1.15×)** |
+| Part B — Timer churn avg / wins | 1.001× (6/12) | 1.131× (11/12) | 1.161× (12/12) | 1.153× (11/12) | 1.079× (10/12) |
+| Part C — Single-conn TCP avg / wins | — | 1.014× (5/8) | 1.001× (4/8) | 0.993× (3/8) | 0.998× (2/8) |
+| Part D — Local `AF_UNIX` avg / wins | — | 1.144× (18/27) | 1.148× (16/27) | 1.186× (22/27) | **1.179× (22/27)** |
+| Part E — Scheduler `post` (`1w, 256c`) | — | 180.5M (2.73×) | 291.0M (4.82×) | 281.0M (4.27×) | **280.7M (4.47×)** |
+| Part E — Scheduler `defer` (`1w, 256c`) | — | 56.7M (0.88×) | 136.1M (2.08×) | 125.9M (1.92×) | **129.4M (2.00×)** |
+| Part E — Scheduler `defer` (`4w, 256c`) | — | 11.1M (1.37×) | 34.3M (4.34×) | 32.8M (4.02×) | **35.1M (4.54×)** |
+| Part E — Scheduler geo mean / wins | — | 8.07× (21/24) | 14.60× (24/24) | 15.38× (24/24) | **15.23× (24/24)** |
+| Part F — UDP echo avg / wins | — | 1.125× (15/27) | 1.138× (16/27) | 1.133× (15/27) | **1.130× (18/27)** |
+| Part G — TLS/SSL avg / wins | — | 1.149× (26/33) | 1.150× (26/33) | 1.184× (25/33) | 1.135× (23/33) |
 
 ## 11. Takeaways
 
-- **Deferred-I/O peer handoff (`9275d74`) eliminated multi-worker accept skew.**
-  I/O rows with CV ≥ 20% dropped from `7` (bnio) to **`0`**, CV ≥ 10% dropped
-  from `13` to **`2`** (lower than Asio's `3`), and `local_stream` jumped from
-  `16/27` to **`22/27` wins** (**9/9** at `workers=4`, up to **2.64×** /
-  **20.88 GiB/s**).
-- **Read-only wait checks (`bea035c`) eliminated the lost-wakeup deadlock.**
-  Workers no longer execute callbacks between `begin_wait()` and `end_wait()`
-  while linked into the suspend list, fixing the rare barrier hang observed in
-  `scheduler_dispatch` and `udp_echo` (400/400 and 100/100 stress passes, 0
-  hangs across all 1,074 benchmark runs).
-- **Scheduler dispatch swept 24/24 (geo mean 15.38×).** `post` mode leads
-  **4.27×–198.67×** and `defer` mode leads **1.92×–8.69×** (**2.22×–4.80×**
-  raw throughput gain vs `3b9301f`).
-- **Multi-worker I/O stays decisively ahead across every protocol.** At
-  `workers=4`, bnio sweeps TCP echo **12/12**, `AF_UNIX` **9/9**, UDP **9/9**
-  (with **0 retransmits**), and SSL `echo` **6/6** (**1.26×–2.40×**), with
-  **0** cells below `0.95×` at `workers=4` or `workers=8`.
+- **Overall win rate reached 145 / 179** (up from 137 / 179 at `bea035c`),
+  with **zero** I/O rows above 10% CV for either bnio or Asio across all 1,074
+  measured runs.
+- **`DEFER_TASKRUN` + deferred ring submission (`805e4af`, `a61c9a0`) boosted
+  raw throughput across every I/O suite.** Multi-connection TCP echo jumped to
+  **46/48 wins** (worst **0.98×**, +9–20% raw throughput at `w=4, c=256`);
+  `AF_UNIX` reached **25.91 GiB/s** (+26.3%); UDP echo reached **18/27 wins**
+  and **1.04M datagrams/s** (+29.2%, **0 retransmits**); SSL `duplex` reached
+  **1.29M ops/s** (+27.7%) and `echo w=4, c=64, 4 KB` reached **488k ops/s**
+  (+20.2%).
+- **Timer wait refactor (`18d260c`) stayed clean and stable.** No hangs across
+  all 1,074 runs, `timer_churn` max CV dropped from **16.0%** to **12.55%**,
+  and `timer_churn` still wins **10/12** cells (**1.08×** avg, up to **20.5M
+  lifecycle/s**).
+- **Chart Y-axis truncation now highlights 11 tight, high-magnitude panels**
+  where bnio wins most or all points by a modest margin — including the newly
+  qualified `ssl_duplex_overview` message-size panel (`w=4, c=64`, 3/3 wins at
+  **1.01×–1.04×**).
