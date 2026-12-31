@@ -117,7 +117,7 @@ using platform_io_context_options =
 
 struct io_context_options {
     std::uint32_t concurrency_hint = 1;
-    bool enable_immediate_io = true;
+    bool enable_immediate_io = detail::default_enable_immediate_io;
     platform_io_context_options platform{};
 };
 ```
@@ -138,9 +138,10 @@ open failures to `not_enough_memory` and preserves the BSD errno in the
 generic category. Errors after a successful queue open come from
 `run_error()` on both backends, including wake registration failures.
 
-`enable_immediate_io` (default `true`) selects the eager immediate-completion
-mode (see "Eager Immediate-Completion Toggle" below). It is read once at
-`io_context` construction and is immutable afterwards.
+`enable_immediate_io` (default `false` on Linux `io_uring`, `true` on BSD
+`kqueue`) selects the eager immediate-completion mode (see "Eager
+Immediate-Completion Toggle" below). It is read once at `io_context`
+construction and is immutable afterwards.
 
 When single-issuer mode is available, each lazily created Linux ring is
 initially disabled. The same thread that calls its `run()` enables the ring
@@ -399,8 +400,11 @@ operation; the abort machinery itself is untouched.
 #### Eager Immediate-Completion Toggle
 
 The immutable `io_context_options::enable_immediate_io` option defaults to
-`true`. It controls optional probes. File offset validation and mandatory
-initial calls such as BSD connect still run when the option is off.
+`false` on Linux `io_uring` (submitting straight to the ring) and `true` on
+BSD `kqueue` (readiness-based reactor). The eager path stays available on
+Linux when explicitly enabled. It controls optional probes. File offset
+validation and mandatory initial calls such as BSD connect still run when the
+option is off.
 [Read and write operations](io-context-read-all-eager.md) describes each path.
 
 ### Internal Header Layout

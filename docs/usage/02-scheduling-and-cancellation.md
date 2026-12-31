@@ -209,7 +209,7 @@ Pass `bnio::io_context_options` to `bnio::io_context ctx(options);`:
 ```cpp
 struct io_context_options {
   std::uint32_t concurrency_hint = 1;     // advisory; run() workers register lazily
-  bool enable_immediate_io = true;        // eager non-blocking probe; read at construction
+  bool enable_immediate_io = /* false on Linux, true on BSD */; // eager probe; read at construction
   platform_io_context_options platform{}; // io_uring_context_options or kqueue_context_options
 };
 ```
@@ -217,9 +217,10 @@ struct io_context_options {
 - **`concurrency_hint`** is advisory and does not pre-create threads; workers
   register lazily when they call `ctx.run()`.
 - **`enable_immediate_io`** is immutable after construction (queryable via
-  `ctx.enable_immediate_io()`). When `true`, operations may attempt a fast
-  non-blocking syscall before queuing to the native backend, though immediate
-  completion is never guaranteed.
+  `ctx.enable_immediate_io()`). It defaults to `false` on Linux `io_uring`
+  (submitting directly to the ring) and `true` on BSD `kqueue`. When set to
+  `true`, operations may attempt a fast non-blocking syscall before queuing to
+  the native backend, though immediate completion is never guaranteed.
   - On Linux, if a worker sees `EOPNOTSUPP` from a file's `RWF_NOWAIT` probe,
     it temporarily sends matching file operations directly to `io_uring`. It
     still validates the offset on every request and retries the probe after at

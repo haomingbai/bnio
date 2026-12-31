@@ -43,9 +43,10 @@ in which case the starting thread delivers the result. A successfully
 published operation may already have been destroyed by the receiver.
 See [stop-channel arbitration](../lifecycle.md#stop-channel-arbitration).
 
-`enable_immediate_io` is immutable and defaults to `true`. It applies to
-all scheduler kinds. `defer` selects the shared queue even on a worker.
-It does not disable an optional probe.
+`enable_immediate_io` is immutable and defaults to `false` on Linux
+`io_uring` and `true` on BSD `kqueue`. It applies to all scheduler kinds.
+`defer` selects the shared queue even on a worker. It does not disable an
+optional probe.
 
 ## Platform requests
 

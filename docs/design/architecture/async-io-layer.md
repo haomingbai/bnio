@@ -151,7 +151,13 @@ before `run()`.
 Rings using `IORING_SETUP_SINGLE_ISSUER` are created with
 `IORING_SETUP_R_DISABLED`. The owning run-loop thread enables its ring before
 the first submission, making that thread the kernel-designated issuer even
-when the context object was constructed elsewhere.
+when the context object was constructed elsewhere. When
+`io_uring_context_options::enable_defer_taskrun` is `true` (default) and
+`SQPOLL` is disabled, `SINGLE_ISSUER` rings are upgraded to
+`IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_TASKRUN_FLAG` with staged fallback
+to `COOP_TASKRUN` (retaining `TASKRUN_FLAG`) and then bare flags on `-EINVAL`.
+`base::ring::consume_ready_cqes()` flushes `IORING_SQ_TASKRUN` /
+`IORING_SQ_CQ_OVERFLOW` via `get_events()` whenever `cq_ready() == 0`.
 
 ```cpp
 class io_uring_context {

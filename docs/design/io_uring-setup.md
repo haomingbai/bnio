@@ -5,11 +5,24 @@ This page documents the io_uring setup flags applied by
 
 ## Default Setup Flags
 
-Modern Linux kernels support `IORING_SETUP_COOP_TASKRUN` and
-`IORING_SETUP_SINGLE_ISSUER`. The former reduces task-work wakeups; the latter
-lets each single-thread-submitted ring avoid kernel-side submission locking.
-`bnio` combines `SINGLE_ISSUER` with `IORING_SETUP_R_DISABLED` so that ring
-construction and issuer selection do not have to happen on the same thread.
+Modern Linux kernels support `IORING_SETUP_DEFER_TASKRUN`,
+`IORING_SETUP_COOP_TASKRUN`, and `IORING_SETUP_SINGLE_ISSUER`.
+`DEFER_TASKRUN` keeps kernel task work deferred until the owning thread enters
+the kernel to fetch events (avoiding IPIs and involuntary wakeups), while
+`SINGLE_ISSUER` lets each single-thread-submitted ring avoid kernel-side
+submission locking. `bnio` combines `SINGLE_ISSUER` with
+`IORING_SETUP_R_DISABLED` so that ring construction and issuer selection do not
+have to happen on the same thread.
+
+### `IORING_SETUP_DEFER_TASKRUN`
+
+| Property | Value |
+|---|---|
+| Kernel requirement | Linux ≥ 6.1 (requires `IORING_SETUP_SINGLE_ISSUER`, incompatible with `IORING_SETUP_SQPOLL`) |
+| What it does | Defers all kernel task_work execution until the application explicitly enters the kernel to get events (`io_uring_get_events` / `io_uring_enter`). |
+| Why it helps | Keeps completions off unrelated syscall returns and cuts kernel/CPU overhead per operation; `ring::consume_ready_cqes()` flushes `IORING_SQ_TASKRUN` / `IORING_SQ_CQ_OVERFLOW` when `cq_ready() == 0`. |
+| Configuration | Controlled by `io_uring_context_options::enable_defer_taskrun` (default `true`). Upgrades `COOP_TASKRUN` to `DEFER_TASKRUN | TASKRUN_FLAG` when `SINGLE_ISSUER` is enabled and `SQPOLL` is disabled; `setup_flags = 0` stays unrestricted. |
+| Compatibility fallback | Stripped (together with `TASKRUN_FLAG`) when `SQPOLL` is enabled; falls back to `IORING_SETUP_COOP_TASKRUN` (retaining `TASKRUN_FLAG`) on `-EINVAL`, then bare flags. |
 
 ### `IORING_SETUP_COOP_TASKRUN`
 
@@ -18,7 +31,7 @@ construction and issuer selection do not have to happen on the same thread.
 | Kernel requirement | Linux ≥ 5.19 |
 | What it does | Lets the kernel defer task_work execution until the application explicitly enters the kernel to wait for CQEs. Fewer involuntary context switches. |
 | Why it helps | Reduces redundant `io_uring_enter` calls and keeps the CPU on the application's run loop longer. |
-| Compatibility fallback | Same retry-on-EINVAL strategy. |
+| Compatibility fallback | Stripped when `SQPOLL` is enabled; same staged retry-on-EINVAL strategy. |
 
 ### `IORING_SETUP_SINGLE_ISSUER`
 
@@ -27,7 +40,7 @@ construction and issuer selection do not have to happen on the same thread.
 | Kernel requirement | Linux ≥ 6.0 |
 | What it does | Declares that only one task submits requests to the ring. |
 | Why it helps | Removes submission-side kernel locking that is unnecessary for bnio's one-thread-one-ring model. |
-| Compatibility fallback | Same retry-on-EINVAL strategy. |
+| Compatibility fallback | Retained under `SQPOLL` unless rejected; same staged retry-on-EINVAL strategy. |
 
 ### `IORING_SETUP_R_DISABLED`
 
@@ -54,17 +67,22 @@ IORING_SETUP_COOP_TASKRUN |
     IORING_SETUP_R_DISABLED
 ```
 
-`<bnio/base/linux/setup_flags.h>` exposes the three bits as
+`<bnio/base/linux/setup_flags.h>` exposes the five bits as
 `bnio::base::io_uring_setup_coop_taskrun`,
-`bnio::base::io_uring_setup_single_issuer` and
+`bnio::base::io_uring_setup_single_issuer`,
+`bnio::base::io_uring_setup_defer_taskrun`,
+`bnio::base::io_uring_setup_taskrun_flag` and
 `bnio::base::io_uring_setup_r_disabled`. Each constant is zero when the
 system headers omit the flag. The context includes the disabled bit in
 its defaults only when the single-issuer bit is available.
 
-`io_uring_context` automatically adds `R_DISABLED` whenever callers request
-`SINGLE_ISSUER`, even if it was omitted from `setup_flags`. Applications that
-need the old unrestricted-submitter behaviour can explicitly set
-`setup_flags = 0`.
+When `enable_defer_taskrun` is `true` (default), `prepare_queue_params()`
+upgrades `SINGLE_ISSUER` rings without `SQPOLL` from `COOP_TASKRUN` to
+`DEFER_TASKRUN | TASKRUN_FLAG` when `io_uring_setup_defer_taskrun != 0`
+(setting `TASKRUN_FLAG` so the kernel publishes `IORING_SQ_TASKRUN` in
+`sq.kflags`). Setting `enable_defer_taskrun = false` keeps `COOP_TASKRUN`.
+Setting `setup_flags = 0` preserves the old unrestricted-submitter behaviour
+(no `SINGLE_ISSUER`, so `DEFER_TASKRUN` and `TASKRUN_FLAG` are not injected).
 
 ## Kernel Feature Probing
 
@@ -88,6 +106,11 @@ struct io_uring_context_options {
   unsigned wait_spin_count = 4;
   unsigned cqe_inline_completion_threshold = 64;
   unsigned local_queue_threshold = 0;
+
+  /// When true (default), upgrades SINGLE_ISSUER rings without SQPOLL from
+  /// COOP_TASKRUN to IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_TASKRUN_FLAG.
+  /// Falls back to COOP_TASKRUN on older kernels (-EINVAL).
+  bool enable_defer_taskrun = true;
 
   /// When true, adds IORING_SETUP_SQPOLL to setup_flags.
   /// A kernel thread polls the SQ ring, eliminating io_uring_enter syscalls
@@ -115,10 +138,20 @@ more than CPU efficiency.
 
 ## Backward Compatibility
 
-When a kernel rejects the optional task-run/issuer flags with `-EINVAL`, the
-library retries after removing `IORING_SETUP_COOP_TASKRUN`,
-`IORING_SETUP_SINGLE_ISSUER`, and `IORING_SETUP_R_DISABLED`. An explicitly
-requested `IORING_SETUP_SQPOLL` is retained. Native `queue_init()` returns
-the final negative errno, including SQPOLL permission failures. The high-level
-`io_context::run()` maps a failed ring open to `not_enough_memory`. Failures
-enabling the ring or installing wake polls occur later and keep their errno.
+When `IORING_SETUP_SQPOLL` is requested (via `enable_sqpoll` or `setup_flags`),
+`prepare_queue_params()` strips `IORING_SETUP_DEFER_TASKRUN`,
+`IORING_SETUP_COOP_TASKRUN`, and `IORING_SETUP_TASKRUN_FLAG` before calling
+`io_uring_setup`.
+
+On `-EINVAL`, `init_ring_params()` retries in two stages:
+1. If `IORING_SETUP_DEFER_TASKRUN` was set, replace it with
+   `IORING_SETUP_COOP_TASKRUN` (keeping `TASKRUN_FLAG`, `SINGLE_ISSUER`, and
+   `R_DISABLED`).
+2. If setup still fails with `-EINVAL`, strip `DEFER_TASKRUN`, `COOP_TASKRUN`,
+   `TASKRUN_FLAG`, `SINGLE_ISSUER`, and `R_DISABLED` while retaining
+   `IORING_SETUP_SQPOLL` if requested.
+
+Native `queue_init()` returns the final negative errno, including SQPOLL
+permission failures. The high-level `io_context::run()` maps a failed ring open
+to `not_enough_memory`. Failures enabling the ring or installing wake polls
+occur later and keep their errno.

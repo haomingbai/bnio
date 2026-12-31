@@ -27,7 +27,8 @@ Layer 3 socket owners handle closing and replacing descriptors.
 ### Linux setup flag values
 
 `base/linux/setup_flags.h` exposes `io_uring_setup_coop_taskrun`,
-`io_uring_setup_single_issuer` and `io_uring_setup_r_disabled` in `bnio::base`.
+`io_uring_setup_single_issuer`, `io_uring_setup_defer_taskrun`,
+`io_uring_setup_taskrun_flag` and `io_uring_setup_r_disabled` in `bnio::base`.
 Each equals the matching liburing flag or zero when system headers omit it.
 Layer 2 chooses the [default flags and retry policy](../io_uring-setup.md).
 
@@ -56,6 +57,9 @@ public:
     int sqring_wait() noexcept;
     int submit() noexcept;
     int submit_and_wait(unsigned wait_nr) noexcept;
+    int get_events() noexcept;
+    [[nodiscard]] unsigned cq_ready() const noexcept;
+    [[nodiscard]] bool cq_needs_flush() const noexcept;
 
     [[nodiscard]] submission_queue_entry get_sqe() noexcept;
     int peek_cqe(completion_queue_entry& cqe) noexcept;
@@ -67,6 +71,8 @@ public:
     template <class Handler>
     unsigned consume_ready_cqes(unsigned max_count,
                                 Handler&& handler) noexcept;
+    // Guards !open_ and max_count == 0; calls get_events() when
+    // cq_ready() == 0 && cq_needs_flush() so DEFER_TASKRUN work drains.
 
     [[nodiscard]] bool is_open() const noexcept;
     [[nodiscard]] int native_fd() const noexcept;
