@@ -471,7 +471,9 @@ shared wake channel when nobody is suspended.
 
 For deferred I/O, a worker that publishes while multiple workers are running
 records itself in `task_queue_state::last_io_deferrer` (non-deferred foreign
-`push_io()` and external `publish_io_deferred()` clear it). In
+`push_io()` and external `publish_io_deferred()` clear it). `async_accept` on
+`defer_scheduler` skips the eager probe so BSD/kqueue accepts also enter
+`publish_io_deferred()` instead of completing synchronously onto `cpu_head`. In
 `consume_io_tasks()`, `pop_io_all_or_yield()` lets that worker skip claiming
 the shared I/O queue so a woken peer can pick up the deferred operation
 (preventing repeated self-stealing of `accept()` loops onto one worker). To

@@ -804,10 +804,57 @@ TEST(IoContextDeferSchedulerTest, defer_accept_distributes_across_workers) {
   accept_loop_state state;
   state.context = &context;
   state.acceptor = &acceptor;
-  state.arm_next();
+
+  // Ensure both workers are inside context.run() (running_workers == 2) before
+  // arming the accept loop, so worker 1 cannot drain the backlog before
+  // worker 2 starts running.
+  struct bootstrap_state {
+    std::mutex mu;
+    std::condition_variable cv;
+    int arrived = 0;
+    bool released = false;
+  };
+  struct bootstrap_receiver {
+    bootstrap_state* barrier = nullptr;
+    std::binary_semaphore* captured = nullptr;
+    void set_value(std::error_code) noexcept {
+      captured->release();
+      std::unique_lock<std::mutex> lock(barrier->mu);
+      if (++barrier->arrived == 2) {
+        barrier->released = true;
+        lock.unlock();
+        barrier->cv.notify_all();
+      } else {
+        barrier->cv.wait(lock, [this] { return barrier->released; });
+      }
+    }
+    void set_stopped() noexcept {
+      captured->release();
+      std::lock_guard<std::mutex> lock(barrier->mu);
+      barrier->released = true;
+      barrier->cv.notify_all();
+    }
+  };
+  bootstrap_state barrier;
+  std::binary_semaphore cap1{0};
+  std::binary_semaphore cap2{0};
+  auto boot1 = bexec::connect(context.get_defer_scheduler().schedule(),
+                              bootstrap_receiver{&barrier, &cap1});
+  auto boot2 = bexec::connect(context.get_defer_scheduler().schedule(),
+                              bootstrap_receiver{&barrier, &cap2});
 
   std::thread worker1([&context] { context.run(); });
   std::thread worker2([&context] { context.run(); });
+  bexec::start(boot1);
+  cap1.acquire();
+  bexec::start(boot2);
+  cap2.acquire();
+  {
+    std::unique_lock<std::mutex> lock(barrier.mu);
+    barrier.cv.wait(lock, [&] { return barrier.released; });
+  }
+
+  state.arm_next();
   worker1.join();
   worker2.join();
 

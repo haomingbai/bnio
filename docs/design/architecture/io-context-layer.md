@@ -76,9 +76,12 @@ this context, so accept re-arms and similar work rotate across all workers
 instead of staying pinned to the publishing worker's connection affinity. A
 Phase-2 `life_state` (`aborting` or `stopping`) returns `false` and the caller
 completes the operation inline; a Phase-1 `request_stop()` alone still
-accepts. Defer affects queue selection only. When an eager probe is
-enabled, `start()` first checks for stop and then probes the descriptor.
-An immediate result goes through `publish_cpu_deferred()`.
+accepts. Defer affects queue selection only, except that `async_accept` on
+the defer scheduler skips the eager probe so BSD/kqueue accepts enter
+`publish_io_deferred()` and rotate across workers via peer handoff (matching
+Linux `io_uring`). For other deferred I/O operations when an eager probe is
+enabled, `start()` first checks for stop and then probes the descriptor. An
+immediate result goes through `publish_cpu_deferred()`.
 
 Workers give CPU work priority by default. A positive
 `cpu_batch_interval` adds [periodic checks](worker-scheduling.md#optional-checks-during-cpu-work)

@@ -185,8 +185,11 @@ inline auto io_context::async_send_to(
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_accept(async_io::stream_socket_view socket,
                                      int flags) noexcept {
+  // Deferred accept skips the eager probe so kqueue enters
+  // publish_io_deferred() and participates in peer handoff (matching io_uring).
   return detail::make_io_sender<Kind>(
-      *this, detail::make_accept_request(socket, flags));
+      *this, detail::make_accept_request(socket, flags),
+      Kind != schedule_kind::defer);
 }
 
 template <io_context::schedule_kind Kind>
@@ -199,8 +202,11 @@ inline auto io_context::async_connect(async_io::stream_socket_view socket,
 template <io_context::schedule_kind Kind>
 inline auto io_context::async_accept(async_io::local::stream_socket_view socket,
                                      int flags) noexcept {
+  // Deferred accept skips the eager probe so kqueue enters
+  // publish_io_deferred() and participates in peer handoff (matching io_uring).
   return detail::make_io_sender<Kind>(
-      *this, detail::make_local_accept_request(socket, flags));
+      *this, detail::make_local_accept_request(socket, flags),
+      Kind != schedule_kind::defer);
 }
 
 template <io_context::schedule_kind Kind>
