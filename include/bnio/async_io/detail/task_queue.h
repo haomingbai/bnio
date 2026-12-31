@@ -134,6 +134,9 @@ struct task_queue_state {
   }
 
   [[nodiscard]] Operation* pop_cpu_all() noexcept {
+    if (cpu_head.load(std::memory_order_acquire) == nullptr) {
+      return nullptr;
+    }
     return cpu_head.exchange(nullptr, std::memory_order_acquire);
   }
 
@@ -153,6 +156,9 @@ struct task_queue_state {
   }
 
   [[nodiscard]] IoOperation* pop_io_all() noexcept {
+    if (io_head.load(std::memory_order_acquire) == nullptr) {
+      return nullptr;
+    }
     return io_head.exchange(nullptr, std::memory_order_acquire);
   }
 
