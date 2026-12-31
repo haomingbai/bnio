@@ -209,6 +209,25 @@ struct task_queue_state {
     }
   }
 
+  [[nodiscard]] bool has_cpu_work() const noexcept {
+    return strip_closed(cpu_head.load(std::memory_order_seq_cst)) != nullptr;
+  }
+
+  [[nodiscard]] bool has_io_work_or_yield(const local_state* deferrer,
+                                          bool& yielded) const noexcept {
+    yielded = false;
+    if (strip_closed(io_head.load(std::memory_order_seq_cst)) == nullptr) {
+      return false;
+    }
+    if (deferrer != nullptr &&
+        last_io_deferrer.load(std::memory_order_acquire) == deferrer &&
+        running_workers.load(std::memory_order_acquire) > 1) {
+      yielded = true;
+      return false;
+    }
+    return true;
+  }
+
   // Take one batch. Reentrant publications belong to a later drain.
   // As with drain_io_stopped(), no submit_lock may span a callback.
   [[nodiscard]] bool drain_cpu_all() noexcept {

@@ -332,6 +332,11 @@ class BNIO_EXPORT io_uring_context {
    */
   [[nodiscard]] bool collect_pending_work() noexcept;
 
+  /** Read-only checks used between begin_wait() and end_wait() so a worker
+   *  never executes callbacks while registered in the suspend list. */
+  [[nodiscard]] bool has_pending_io_for_wait() noexcept;
+  [[nodiscard]] bool has_pending_work_for_wait() noexcept;
+
   /** Rearms both wake polls before a blocking wait.
    *
    *  @return wait_for_work when the caller may block; run_ready_tasks on

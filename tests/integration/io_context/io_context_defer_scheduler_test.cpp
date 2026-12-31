@@ -5,10 +5,13 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <semaphore>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -958,6 +961,109 @@ TEST(IoContextDeferSchedulerTest, defer_io_reclaims_when_peer_blocked) {
   EXPECT_EQ(::recv(receiver_socket.native_handle(), got.data(), got.size(), 0),
             static_cast<ssize_t>(k_payload.size()));
   EXPECT_TRUE(std::memcmp(got.data(), k_payload.data(), k_payload.size()) == 0);
+}
+
+// Regression guard for the lost-wakeup bug where a worker executed callbacks
+// between begin_wait() and end_wait() while still linked into the suspend list.
+// Mirrors the bootstrap_receiver barrier pattern used by multi-worker
+// benchmarks: capturing workers one-by-one into a CV barrier deadlocks if
+// wake_one_sleeping() targets a worker already blocked inside the callback.
+TEST(IoContextDeferSchedulerTest,
+     wake_one_sleeping_never_targets_worker_in_callback) {
+  constexpr int k_rounds = 20;
+  constexpr std::size_t k_workers = 4;
+
+  struct barrier_state {
+    std::mutex mu;
+    std::condition_variable cv;
+    std::size_t arrived = 0;
+    std::size_t target = k_workers;
+    bool released = false;
+    bool failed = false;
+  };
+
+  struct barrier_receiver {
+    barrier_state* barrier = nullptr;
+    std::binary_semaphore* captured = nullptr;
+
+    void set_value(std::error_code ec) noexcept {
+      captured->release();
+      std::unique_lock<std::mutex> lock(barrier->mu);
+      if (ec) {
+        barrier->failed = true;
+        barrier->released = true;
+        lock.unlock();
+        barrier->cv.notify_all();
+        return;
+      }
+      if (++barrier->arrived == barrier->target) {
+        barrier->released = true;
+        lock.unlock();
+        barrier->cv.notify_all();
+      } else {
+        barrier->cv.wait(lock, [this] { return barrier->released; });
+      }
+    }
+
+    void set_stopped() noexcept {
+      captured->release();
+      std::lock_guard<std::mutex> lock(barrier->mu);
+      barrier->failed = true;
+      barrier->released = true;
+      barrier->cv.notify_all();
+    }
+  };
+
+  using op_t = decltype(bexec::connect(
+      std::declval<bnio::io_context::defer_scheduler>().schedule(),
+      std::declval<barrier_receiver>()));
+
+  struct op_holder {
+    op_holder(bnio::io_context* ctx, barrier_state* barrier,
+              std::binary_semaphore* captured)
+        : op(bexec::connect(ctx->get_defer_scheduler().schedule(),
+                            barrier_receiver{barrier, captured})) {}
+    op_t op;
+  };
+
+  for (int round = 0; round < k_rounds; ++round) {
+    bnio::io_context_options options;
+    options.concurrency_hint = static_cast<unsigned>(k_workers);
+    bnio::io_context context(options);
+    if (!context_available(context)) {
+      GTEST_SKIP() << "native I/O context is unavailable";
+    }
+
+    barrier_state barrier;
+    std::deque<std::binary_semaphore> captured;
+    std::vector<std::unique_ptr<op_holder>> ops;
+    ops.reserve(k_workers);
+    std::vector<std::thread> workers;
+    workers.reserve(k_workers);
+
+    for (std::size_t w = 0; w < k_workers; ++w) {
+      workers.emplace_back([&context] { context.run(); });
+    }
+    for (std::size_t w = 0; w < k_workers; ++w) {
+      captured.emplace_back(0);
+      ops.push_back(
+          std::make_unique<op_holder>(&context, &barrier, &captured.back()));
+      bexec::start(ops.back()->op);
+      captured.back().acquire();
+    }
+
+    {
+      std::unique_lock<std::mutex> lock(barrier.mu);
+      barrier.cv.wait(lock, [&] { return barrier.released || barrier.failed; });
+    }
+    (void)context.stop();
+    for (auto& worker : workers) {
+      worker.join();
+    }
+
+    EXPECT_FALSE(barrier.failed) << "round " << round;
+    EXPECT_EQ(barrier.arrived, k_workers) << "round " << round;
+  }
 }
 
 }  // namespace

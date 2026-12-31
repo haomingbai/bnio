@@ -204,12 +204,43 @@ kqueue_context::run_phase kqueue_context::spin_for_work() noexcept {
   return run_phase::wait_for_work;
 }
 
+bool kqueue_context::has_pending_cpu_for_wait() const noexcept {
+  return local_state_.cpu_head != nullptr ||
+         (global_state_ != nullptr && global_state_->has_cpu_work());
+}
+
+bool kqueue_context::has_pending_io_for_wait() noexcept {
+  if (local_state_.io_head != nullptr) {
+    return true;
+  }
+  if (global_state_ == nullptr) {
+    return false;
+  }
+  bool yielded = false;
+  const auto* skip_deferrer =
+      scheduling_state_.deferred_io_yield_skips <
+              async_io::detail::k_max_deferred_io_yield_skips
+          ? &local_state_
+          : nullptr;
+  if (global_state_->has_io_work_or_yield(skip_deferrer, yielded)) {
+    return true;
+  }
+  if (yielded) {
+    scheduling_state_.deferred_io_yielded = true;
+  } else {
+    scheduling_state_.deferred_io_yield_skips = 0;
+    scheduling_state_.deferred_io_yielded = false;
+  }
+  return false;
+}
+
 kqueue_context::run_phase kqueue_context::wait_for_io_work() noexcept {
   // Mark this worker sleeping so publishers can wake it.
   begin_wait();
 
-  if (collect_ready_events(false) || run_cpu_batch() ||
-      consume_timeout_operations() || consume_io_tasks() || should_finish()) {
+  if (collect_ready_events(false) || has_pending_cpu_for_wait() ||
+      consume_timeout_operations() || has_pending_io_for_wait() ||
+      should_finish()) {
     end_wait();
     return should_finish() ? run_phase::finish_drain
                            : run_phase::run_ready_tasks;
@@ -259,9 +290,10 @@ bool kqueue_context::compute_io_wait_timeout(
   if (timeout_operations != nullptr) {
     local_state_.push_cpu(timeout_operations);
   }
-  // Runs while the worker is marked sleeping (only from wait_for_io_work()).
-  if (timeout_operations != nullptr || run_cpu_batch() || consume_io_tasks() ||
-      should_finish()) {
+  // Runs while the worker is marked sleeping (only from wait_for_io_work());
+  // do not execute callbacks before end_wait() unlinks from the suspend list.
+  if (timeout_operations != nullptr || has_pending_cpu_for_wait() ||
+      has_pending_io_for_wait() || should_finish()) {
     return true;
   }
 

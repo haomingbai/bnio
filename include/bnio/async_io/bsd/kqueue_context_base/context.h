@@ -370,6 +370,11 @@ class BNIO_EXPORT kqueue_context {
   /** Waits for readiness events from the kqueue. */
   [[nodiscard]] run_phase wait_for_io_work() noexcept;
 
+  /** Read-only checks used between begin_wait() and end_wait() so a worker
+   *  never executes callbacks while registered in the suspend list. */
+  [[nodiscard]] bool has_pending_cpu_for_wait() const noexcept;
+  [[nodiscard]] bool has_pending_io_for_wait() noexcept;
+
   /**
    * Fetches due timer operations and fills
    * @p timeout with the time remaining; @p timeout_pointer is null when

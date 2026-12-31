@@ -115,9 +115,9 @@ void io_context::wake_one_sleeping_locked() noexcept {
     return;
   }
 
-  // Advisory racy check: if every worker that entered run() is still awake,
-  // nobody is suspended; a false negative just delays the wake by one pass.
-  if (global_state_.awake_workers.load(std::memory_order_acquire) >=
+  // Full seq_cst ordering against begin_wait()'s fetch_sub(1, seq_cst) so a
+  // publisher can never miss a worker that is about to sleep.
+  if (global_state_.awake_workers.load(std::memory_order_seq_cst) >=
       global_state_.running_workers.load(std::memory_order_acquire)) {
     return;
   }
