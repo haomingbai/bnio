@@ -460,12 +460,27 @@ The defer scheduler bypasses this locality by construction: operations
 initiated through `io_context::get_defer_scheduler()` — `schedule()` and every
 I/O factory — publish through `io_context::publish_cpu_deferred()` /
 `io_context::publish_io_deferred()`, which never take the worker-local fast
-path even when the caller runs on the worker's own run-loop thread; they
-always enqueue on the shared queue inside the `submit_lock` critical section.
-The wakeup protocol is unchanged: the global publication is paired with
+path even when the caller runs on the worker's own run-loop thread. Running
+workers enqueue lock-free via the shared queue's closed bit and acquire
+`submit_lock` only when a sleeping peer needs a wakeup; external callers
+serialize under `submit_lock` against Phase-2 shutdown and destruction. The
+wakeup protocol is unchanged: the global publication is paired with
 `io_context::wake_one_sleeping_locked()`, which directs a wake to exactly one
 sleeping worker through its per-worker wake channel and falls back to the
 shared wake channel when nobody is suspended.
+
+For deferred I/O, a worker that publishes while multiple workers are running
+records itself in `task_queue_state::last_io_deferrer` (non-deferred foreign
+`push_io()` and external `publish_io_deferred()` clear it). In
+`consume_io_tasks()`, `pop_io_all_or_yield()` lets that worker skip claiming
+the shared I/O queue so a woken peer can pick up the deferred operation
+(preventing repeated self-stealing of `accept()` loops onto one worker). To
+preserve liveness if peers are blocked, the skip is bounded by both
+`k_max_deferred_io_yield_skips` (16 passes) and a 50 µs wait timeout cap
+(`k_deferred_io_yield_timeout_ns`); after either expires without a peer
+claiming the queue, the deferrer clears `last_io_deferrer` and reclaims it.
+Shutdown/stop drains (`drain_queued_io()`, `drain_io_stopped()`) always call
+`pop_io_all()` and never yield.
 
 Standalone kqueue contexts have only local queues. Their owner can still
 receive `stop()` from another thread. While the worker advertises a wait,

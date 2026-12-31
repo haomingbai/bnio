@@ -4,11 +4,16 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "../../support/io_context/io_context_loopback_test_support.h"
 
@@ -685,6 +690,274 @@ TEST(IoContextDeferSchedulerTest,
   EXPECT_EQ(::recv(receiver_socket.native_handle(), got.data(), got.size(), 0),
             static_cast<ssize_t>(payload.size()));
   EXPECT_TRUE(std::memcmp(got.data(), payload.data(), payload.size()) == 0);
+}
+
+// Regression guard for deferred-I/O self-stealing: when a worker re-arms
+// async_accept on defer_scheduler inside on_accept with a full listen backlog,
+// the yield policy lets the peer worker claim the next accept instead of one
+// worker monopolizing every connection.
+TEST(IoContextDeferSchedulerTest, defer_accept_distributes_across_workers) {
+  bnio::io_context_options options;
+  options.concurrency_hint = 2;
+  bnio::io_context context(options);
+  if (!context_available(context)) {
+    GTEST_SKIP() << "native I/O context is unavailable";
+  }
+
+  bnio::tcp_acceptor acceptor;
+  ASSERT_FALSE(acceptor.open(bnio::ip::tcp::v4()));
+  ASSERT_FALSE(acceptor.set_reuse_address(true));
+  ASSERT_FALSE(acceptor.bind(bnio::ip::endpoint::loopback_v4(0)));
+  ASSERT_FALSE(acceptor.listen(64));
+
+  sockaddr_in bound{};
+  socklen_t bound_len = sizeof(bound);
+  ASSERT_EQ(::getsockname(acceptor.native_handle(),
+                          reinterpret_cast<sockaddr*>(&bound), &bound_len),
+            0);
+  const std::uint16_t port = ntohs(bound.sin_port);
+
+  constexpr int k_connections = 32;
+
+  struct accept_loop_state {
+    bnio::io_context* context = nullptr;
+    bnio::tcp_acceptor* acceptor = nullptr;
+    std::mutex mu;
+    std::map<std::thread::id, int> per_worker_counts;
+    int accepted = 0;
+    std::atomic<bool> failed{false};
+
+    struct receiver {
+      accept_loop_state* state = nullptr;
+
+      void set_value(std::error_code ec, bnio::tcp_socket socket) noexcept {
+        (void)socket.close();
+        if (ec) {
+          state->failed.store(true, std::memory_order_release);
+          (void)state->context->stop();
+          return;
+        }
+        bool done = false;
+        {
+          std::lock_guard<std::mutex> lock(state->mu);
+          ++state->per_worker_counts[std::this_thread::get_id()];
+          ++state->accepted;
+          done = state->accepted >= k_connections;
+        }
+        if (done) {
+          (void)state->context->stop();
+          return;
+        }
+        state->arm_next();
+      }
+
+      void set_stopped() noexcept {
+        state->failed.store(true, std::memory_order_release);
+        (void)state->context->stop();
+      }
+    };
+
+    using op_t = decltype(bexec::connect(
+        std::declval<bnio::tcp_acceptor&>().async_accept(
+            std::declval<bnio::io_context::defer_scheduler>(), SOCK_CLOEXEC),
+        std::declval<receiver>()));
+
+    struct op_holder {
+      op_holder(bnio::tcp_acceptor* acceptor, bnio::io_context* context,
+                accept_loop_state* state)
+          : op(bexec::connect(acceptor->async_accept(
+                                  context->get_defer_scheduler(), SOCK_CLOEXEC),
+                              receiver{state})) {}
+      op_t op;
+    };
+
+    std::vector<std::unique_ptr<op_holder>> ops;
+
+    void arm_next() noexcept {
+      auto next = std::make_unique<op_holder>(acceptor, context, this);
+      auto* op_ptr = &next->op;
+      ops.push_back(std::move(next));
+      bexec::start(*op_ptr);
+    }
+  };
+
+  // Pre-fill the listen backlog before workers start accepting so every
+  // accept completes immediately — the exact case where self-stealing occurs.
+  std::vector<int> client_fds;
+  client_fds.reserve(k_connections);
+  for (int i = 0; i < k_connections; ++i) {
+    const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    ASSERT_GE(fd, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT_EQ(
+        ::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)),
+        0);
+    client_fds.push_back(fd);
+  }
+
+  accept_loop_state state;
+  state.context = &context;
+  state.acceptor = &acceptor;
+  state.arm_next();
+
+  std::thread worker1([&context] { context.run(); });
+  std::thread worker2([&context] { context.run(); });
+  worker1.join();
+  worker2.join();
+
+  for (int fd : client_fds) {
+    (void)::close(fd);
+  }
+  (void)acceptor.close();
+
+  ASSERT_FALSE(state.failed.load(std::memory_order_acquire));
+  ASSERT_EQ(state.accepted, k_connections);
+  ASSERT_EQ(state.per_worker_counts.size(), 2U)
+      << "expected both workers to accept connections";
+  for (const auto& [tid, count] : state.per_worker_counts) {
+    EXPECT_GE(count, 8) << "worker accepted only " << count << " of "
+                        << k_connections << " connections";
+  }
+}
+
+// Liveness guard for the deferred-I/O yield fallback: if the peer worker is
+// blocked inside a handler waiting on a deferred I/O operation started by the
+// other worker, the deferring worker must eventually reclaim the operation via
+// the bounded wait timeout (or skip cap) instead of deadlocking.
+TEST(IoContextDeferSchedulerTest, defer_io_reclaims_when_peer_blocked) {
+  bnio::io_context_options options;
+  options.concurrency_hint = 2;
+  options.enable_immediate_io = false;
+  bnio::io_context context(options);
+  if (!context_available(context)) {
+    GTEST_SKIP() << "native I/O context is unavailable";
+  }
+
+  auto sockets = make_socketpair();
+  bnio::local::stream_socket sender_socket(sockets[0]);
+  bnio::local::stream_socket receiver_socket(sockets[1]);
+
+  static constexpr std::string_view k_payload = "reclaim-me";
+
+  struct reclaim_state {
+    bnio::io_context* context = nullptr;
+    bnio::local::stream_socket* sender = nullptr;
+    std::atomic<bool> io_done{false};
+    std::atomic<bool> io_ok{false};
+
+    struct write_receiver {
+      reclaim_state* state = nullptr;
+
+      void set_value(std::error_code ec, std::size_t n) noexcept {
+        state->io_ok.store(!ec && n == k_payload.size(),
+                           std::memory_order_release);
+        state->io_done.store(true, std::memory_order_release);
+        (void)state->context->stop();
+      }
+
+      void set_stopped() noexcept {
+        state->io_done.store(true, std::memory_order_release);
+        (void)state->context->stop();
+      }
+    };
+
+    using write_op_t = decltype(bexec::connect(
+        std::declval<bnio::io_context::defer_scheduler>().async_write(
+            std::declval<bnio::local::stream_socket&>().view(),
+            bnio::buffer(k_payload), MSG_NOSIGNAL),
+        std::declval<write_receiver>()));
+
+    struct write_op_holder {
+      explicit write_op_holder(reclaim_state* state)
+          : op(bexec::connect(state->context->get_defer_scheduler().async_write(
+                                  state->sender->view(),
+                                  bnio::buffer(k_payload), MSG_NOSIGNAL),
+                              write_receiver{state})) {}
+      write_op_t op;
+    };
+
+    struct inner_receiver {
+      reclaim_state* state = nullptr;
+
+      void set_value(std::error_code ec) noexcept {
+        if (ec) {
+          state->io_done.store(true, std::memory_order_release);
+          (void)state->context->stop();
+          return;
+        }
+        // Worker B: Worker A is spinning inside outer_receiver, so only
+        // Worker B can reclaim this deferred write after yielding.
+        state->write_op = std::make_unique<write_op_holder>(state);
+        bexec::start(state->write_op->op);
+      }
+
+      void set_stopped() noexcept {
+        state->io_done.store(true, std::memory_order_release);
+        (void)state->context->stop();
+      }
+    };
+
+    using inner_op_t = decltype(bexec::connect(
+        std::declval<bnio::io_context::defer_scheduler>().schedule(),
+        std::declval<inner_receiver>()));
+
+    struct inner_op_holder {
+      explicit inner_op_holder(reclaim_state* state)
+          : op(bexec::connect(state->context->get_defer_scheduler().schedule(),
+                              inner_receiver{state})) {}
+      inner_op_t op;
+    };
+
+    std::unique_ptr<inner_op_holder> inner_op;
+    std::unique_ptr<write_op_holder> write_op;
+  };
+
+  reclaim_state state;
+  state.context = &context;
+  state.sender = &sender_socket;
+
+  struct outer_receiver {
+    reclaim_state* state = nullptr;
+
+    void set_value(std::error_code ec) noexcept {
+      if (ec) {
+        state->io_done.store(true, std::memory_order_release);
+        (void)state->context->stop();
+        return;
+      }
+      // Schedule inner_op on defer_scheduler so Worker B runs it while
+      // Worker A stays blocked waiting for the deferred write to complete.
+      state->inner_op = std::make_unique<reclaim_state::inner_op_holder>(state);
+      bexec::start(state->inner_op->op);
+      while (!state->io_done.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+    }
+
+    void set_stopped() noexcept {
+      state->io_done.store(true, std::memory_order_release);
+      (void)state->context->stop();
+    }
+  };
+
+  auto op = bexec::connect(bexec::schedule(context.get_defer_scheduler()),
+                           outer_receiver{&state});
+  bexec::start(op);
+
+  std::thread worker1([&context] { context.run(); });
+  std::thread worker2([&context] { context.run(); });
+  worker1.join();
+  worker2.join();
+
+  EXPECT_TRUE(state.io_done.load(std::memory_order_acquire));
+  EXPECT_TRUE(state.io_ok.load(std::memory_order_acquire));
+  std::array<char, 32> got{};
+  EXPECT_EQ(::recv(receiver_socket.native_handle(), got.data(), got.size(), 0),
+            static_cast<ssize_t>(k_payload.size()));
+  EXPECT_TRUE(std::memcmp(got.data(), k_payload.data(), k_payload.size()) == 0);
 }
 
 }  // namespace

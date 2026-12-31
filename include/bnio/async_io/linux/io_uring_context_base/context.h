@@ -475,6 +475,8 @@ class BNIO_EXPORT io_uring_context {
 
   /** Run-loop scheduling budget. */
   unsigned local_task_budget_ = 0;
+  unsigned deferred_io_yield_skips_ = 0;
+  bool deferred_io_yielded_ = false;
 };
 
 }  // namespace bnio::async_io::linux_native

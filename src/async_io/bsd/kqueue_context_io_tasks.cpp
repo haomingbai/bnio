@@ -62,8 +62,28 @@ bool kqueue_context::consume_io_tasks() noexcept {
                                                           *global_state_))) {
     return true;
   }
-  auto* shared = global_state_->pop_io_all();
-  if (!shared) return local != nullptr;
+  bool yielded = false;
+  const auto* skip_deferrer =
+      scheduling_state_.deferred_io_yield_skips <
+              async_io::detail::k_max_deferred_io_yield_skips
+          ? &local_state_
+          : nullptr;
+  auto* shared = global_state_->pop_io_all_or_yield(skip_deferrer, yielded);
+  if (!shared) {
+    if (yielded) {
+      ++scheduling_state_.deferred_io_yield_skips;
+      scheduling_state_.deferred_io_yielded = true;
+    } else {
+      scheduling_state_.deferred_io_yield_skips = 0;
+      scheduling_state_.deferred_io_yielded = false;
+    }
+    return local != nullptr;
+  }
+  if (skip_deferrer == nullptr) {
+    global_state_->clear_last_io_deferrer(&local_state_);
+  }
+  scheduling_state_.deferred_io_yield_skips = 0;
+  scheduling_state_.deferred_io_yielded = false;
   register_batch(shared);
   return true;
 }

@@ -500,6 +500,8 @@ class BNIO_EXPORT kqueue_context {
     unsigned local_task_budget = 0;
     /** Assigned during initial preparation, unchanged by a retry. */
     std::uint64_t next_registration_sequence = 0;
+    unsigned deferred_io_yield_skips = 0;
+    bool deferred_io_yielded = false;
   };
 
   bnio::base::kqueue queue_;

@@ -7,8 +7,10 @@
 
 #include <cerrno>
 #include <cstdint>
+#include <utility>
 
 #include "../cpu_batch.h"
+#include "../io_batch.h"
 #include "../wait_deadline.h"
 #include "kqueue_context_internal.h"
 
@@ -221,8 +223,17 @@ kqueue_context::run_phase kqueue_context::wait_for_io_work() noexcept {
                            : run_phase::run_ready_tasks;
   }
 
+  const bool yielded_wait =
+      std::exchange(scheduling_state_.deferred_io_yielded, false);
+  if (yielded_wait) {
+    async_io::detail::cap_deferred_io_wait_timeout(timeout, timeout_pointer);
+  }
   const bool collected_events = collect_ready_events(true, timeout_pointer);
   end_wait();
+  if (yielded_wait && !collected_events && global_state_ != nullptr) {
+    global_state_->clear_last_io_deferrer(&local_state_);
+    scheduling_state_.deferred_io_yield_skips = 0;
+  }
 
   // A finite wait can expire or be interrupted. In both cases return to
   // the ready phase and compute the next timeout from a fresh snapshot.

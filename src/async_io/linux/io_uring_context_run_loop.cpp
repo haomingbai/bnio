@@ -7,8 +7,10 @@
 
 #include <cassert>
 #include <cerrno>
+#include <utility>
 
 #include "../cpu_batch.h"
+#include "../io_batch.h"
 #include "../wait_deadline.h"
 #include "io_uring_context_internal.h"
 
@@ -203,6 +205,11 @@ io_uring_context::run_phase io_uring_context::wait_for_io_work() noexcept {
     return timeout_result;
   }
 
+  const bool yielded_wait = std::exchange(deferred_io_yielded_, false);
+  if (yielded_wait) {
+    async_io::detail::cap_deferred_io_wait_timeout(timeout, timeout_pointer);
+  }
+
   const run_phase rearmed = rearm_wake_polls_for_wait();
   if (rearmed != run_phase::wait_for_work) {
     end_wait();
@@ -214,6 +221,11 @@ io_uring_context::run_phase io_uring_context::wait_for_io_work() noexcept {
   // wake must stay readable. A timeout or graceful I/O can also end the wait.
   const int wait_result = wait_for_cqe_event(timeout_pointer);
   end_wait();
+
+  if (yielded_wait && wait_result == -ETIME) {
+    global_state_->clear_last_io_deferrer(&local_state_);
+    deferred_io_yield_skips_ = 0;
+  }
 
   // -EINTR is a spurious wakeup (e.g. a signal-driven stop()), never fatal;
   // it falls through to the re-evaluation below.

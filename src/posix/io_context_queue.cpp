@@ -36,7 +36,11 @@ bool io_context::publish_io_deferred(operation_base& operation) noexcept {
   // publisher. Running workers hold a running_workers slot, so they can push
   // lock-free via the queue's closed bit and take submit_lock only when a
   // sleeping peer needs a wakeup.
-  if (running_worker_native() != nullptr) {
+  if (auto* worker = running_worker_native(); worker != nullptr) {
+    global_state_.set_last_io_deferrer(
+        global_state_.running_workers.load(std::memory_order_relaxed) > 1
+            ? worker->local_state()
+            : nullptr);
     if (!global_state_.try_push_io(operation)) {
       return false;
     }
@@ -48,7 +52,11 @@ bool io_context::publish_io_deferred(operation_base& operation) noexcept {
     return true;
   }
   std::lock_guard<std::mutex> guard(global_state_.submit_lock);
-  if (!accepts_shared_work() || !global_state_.try_push_io(operation)) {
+  if (!accepts_shared_work()) {
+    return false;
+  }
+  global_state_.set_last_io_deferrer(nullptr);
+  if (!global_state_.try_push_io(operation)) {
     return false;
   }
   wake_one_sleeping_locked();

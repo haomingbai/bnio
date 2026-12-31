@@ -64,9 +64,27 @@ bool io_uring_context::consume_io_tasks() noexcept {
   };
   if (prepare_and_continue(std::exchange(pending_io_retry_, nullptr)) &&
       prepare_and_continue(local_state_.pop_io_all())) {
-    if (auto* shared = global_state_->pop_io_all()) {
+    bool yielded = false;
+    const auto* skip_deferrer =
+        deferred_io_yield_skips_ <
+                async_io::detail::k_max_deferred_io_yield_skips
+            ? &local_state_
+            : nullptr;
+    if (auto* shared =
+            global_state_->pop_io_all_or_yield(skip_deferrer, yielded)) {
+      if (skip_deferrer == nullptr) {
+        global_state_->clear_last_io_deferrer(&local_state_);
+      }
+      deferred_io_yield_skips_ = 0;
+      deferred_io_yielded_ = false;
       found_work = true;
       remaining = prepare_io_batch(shared, prepared);
+    } else if (yielded) {
+      ++deferred_io_yield_skips_;
+      deferred_io_yielded_ = true;
+    } else {
+      deferred_io_yield_skips_ = 0;
+      deferred_io_yielded_ = false;
     }
   }
   if (!found_work) {

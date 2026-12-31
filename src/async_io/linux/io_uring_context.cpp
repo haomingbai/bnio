@@ -62,6 +62,8 @@ int io_uring_context::queue_init(
   enter_run_error_ = 0;
   loop_error_ = 0;
   nowait_skip_ = 0;
+  deferred_io_yield_skips_ = 0;
+  deferred_io_yielded_ = false;
   apply_context_options(options);
   poll_state_.eventfd_poll_pending = false;
   poll_state_.local_eventfd_poll_pending = false;

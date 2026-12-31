@@ -228,7 +228,19 @@ struct task_queue_state {
     }
   }
 
+  void set_last_io_deferrer(const local_state* worker) noexcept {
+    last_io_deferrer.store(worker, std::memory_order_release);
+  }
+
+  void clear_last_io_deferrer(const local_state* worker) noexcept {
+    const local_state* expected = worker;
+    (void)last_io_deferrer.compare_exchange_strong(expected, nullptr,
+                                                   std::memory_order_acq_rel,
+                                                   std::memory_order_relaxed);
+  }
+
   void push_io(IoOperation& operation) noexcept {
+    last_io_deferrer.store(nullptr, std::memory_order_release);
     auto* raw = io_head.load(std::memory_order_relaxed);
     for (;;) {
       const auto closed = reinterpret_cast<std::uintptr_t>(raw) & k_closed_bit;
@@ -246,6 +258,28 @@ struct task_queue_state {
     for (;;) {
       auto* ptr = strip_closed(raw);
       if (ptr == nullptr) return nullptr;
+      const auto closed = reinterpret_cast<std::uintptr_t>(raw) & k_closed_bit;
+      auto* empty = with_closed<IoOperation>(nullptr, closed);
+      if (io_head.compare_exchange_weak(raw, empty, std::memory_order_acquire,
+                                        std::memory_order_acquire)) {
+        return ptr;
+      }
+    }
+  }
+
+  [[nodiscard]] IoOperation* pop_io_all_or_yield(const local_state* deferrer,
+                                                 bool& yielded) noexcept {
+    yielded = false;
+    auto* raw = io_head.load(std::memory_order_seq_cst);
+    for (;;) {
+      auto* ptr = strip_closed(raw);
+      if (ptr == nullptr) return nullptr;
+      if (deferrer != nullptr &&
+          last_io_deferrer.load(std::memory_order_acquire) == deferrer &&
+          running_workers.load(std::memory_order_acquire) > 1) {
+        yielded = true;
+        return nullptr;
+      }
       const auto closed = reinterpret_cast<std::uintptr_t>(raw) & k_closed_bit;
       auto* empty = with_closed<IoOperation>(nullptr, closed);
       if (io_head.compare_exchange_weak(raw, empty, std::memory_order_acquire,
@@ -311,6 +345,7 @@ struct task_queue_state {
 
   std::atomic<Operation*> cpu_head{nullptr};
   std::atomic<IoOperation*> io_head{nullptr};
+  std::atomic<const local_state*> last_io_deferrer{nullptr};
   // Awake excludes workers blocked in the poller. Running includes them
   // and is maintained by io_context::run().
   std::atomic<std::size_t> awake_workers{0};
