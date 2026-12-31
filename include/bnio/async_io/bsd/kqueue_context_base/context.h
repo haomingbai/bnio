@@ -21,6 +21,7 @@
 #include <bnio/export.h>
 
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -268,7 +269,14 @@ class BNIO_EXPORT kqueue_context {
   /** Applies configuration from options to context member variables. */
   void apply_context_options(const kqueue_context_options& options) noexcept;
   /** Verifies in debug builds that the context is running. */
-  void assert_running() const noexcept;
+  void assert_running() const noexcept {
+#ifndef NDEBUG
+    const context_state s = run_state_.state.load(std::memory_order_acquire);
+    // The winning thread may legitimately observe finishing if stop() was
+    // requested before run() on this native context (see io_context::run()).
+    assert(s == context_state::running || s == context_state::finishing);
+#endif
+  }
 
   /** Initialises run-loop state. On failure the caller must exit early
    *  after restoring current_context_. */

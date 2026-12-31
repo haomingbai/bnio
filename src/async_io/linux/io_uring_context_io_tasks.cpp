@@ -176,14 +176,6 @@ int io_uring_context::enable_ring() noexcept {
   return result;
 }
 
-void io_uring_context::assert_running() const noexcept {
-#ifndef NDEBUG
-  assert(global_state_ != nullptr);
-  const context_state s = run_state_.state.load(std::memory_order_acquire);
-  assert(s == context_state::running || s == context_state::finishing);
-#endif
-}
-
 void io_uring_context::add_inflight(
     io_uring_io_operation_base& operation) noexcept {
   if (operation.io_prev != nullptr || inflight_io_head_ == &operation) {

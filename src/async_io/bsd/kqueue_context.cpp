@@ -119,13 +119,4 @@ void kqueue_context::set_global_state(kqueue_task_queue_state* state) noexcept {
   global_state_ = state;
 }
 
-void kqueue_context::assert_running() const noexcept {
-#ifndef NDEBUG
-  const context_state s = run_state_.state.load(std::memory_order_acquire);
-  // The winning thread may legitimately observe finishing if stop() was
-  // requested before run() on this native context (see io_context::run()).
-  assert(s == context_state::running || s == context_state::finishing);
-#endif
-}
-
 }  // namespace bnio::async_io::bsd_native

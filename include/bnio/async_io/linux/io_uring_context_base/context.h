@@ -16,6 +16,7 @@
 #include <bnio/export.h>
 
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <string_view>
 
@@ -422,7 +423,13 @@ class BNIO_EXPORT io_uring_context {
   void apply_context_options(const io_uring_context_options& options) noexcept;
 
   /** Verifies in debug builds that the context is running. */
-  void assert_running() const noexcept;
+  void assert_running() const noexcept {
+#ifndef NDEBUG
+    assert(global_state_ != nullptr);
+    const context_state s = run_state_.state.load(std::memory_order_acquire);
+    assert(s == context_state::running || s == context_state::finishing);
+#endif
+  }
 
   bnio::base::ring ring_;
   io_uring_context_options options_{};
