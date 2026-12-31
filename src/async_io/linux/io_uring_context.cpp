@@ -16,6 +16,15 @@ namespace bnio::async_io::linux_native {
 
 namespace {
 
+void apply_sqpoll_params(unsigned flags,
+                         const io_uring_context_options& options,
+                         bnio::base::params& queue_params) noexcept {
+  if ((flags & IORING_SETUP_SQPOLL) != 0) {
+    queue_params.set_sq_thread_cpu(options.sqpoll_thread_cpu);
+    queue_params.set_sq_thread_idle(options.sqpoll_idle_ms);
+  }
+}
+
 unsigned prepare_queue_params(const io_uring_context_options& options,
                               bnio::base::params& queue_params) noexcept {
   unsigned flags = options.setup_flags;
@@ -24,8 +33,24 @@ unsigned prepare_queue_params(const io_uring_context_options& options,
   }
   if (options.enable_sqpoll) {
     flags |= IORING_SETUP_SQPOLL;
-    queue_params.set_sq_thread_cpu(options.sqpoll_thread_cpu);
-    queue_params.set_sq_thread_idle(options.sqpoll_idle_ms);
+  }
+  apply_sqpoll_params(flags, options, queue_params);
+  if ((flags & IORING_SETUP_SQPOLL) != 0) {
+    // DEFER_TASKRUN, COOP_TASKRUN, and TASKRUN_FLAG are incompatible with
+    // kernel SQ polling.
+    flags &= ~(bnio::base::io_uring_setup_defer_taskrun |
+               bnio::base::io_uring_setup_coop_taskrun |
+               bnio::base::io_uring_setup_taskrun_flag);
+  } else if (options.enable_defer_taskrun &&
+             (flags & bnio::base::io_uring_setup_single_issuer) != 0 &&
+             bnio::base::io_uring_setup_defer_taskrun != 0) {
+    flags = (flags & ~bnio::base::io_uring_setup_coop_taskrun) |
+            bnio::base::io_uring_setup_defer_taskrun |
+            bnio::base::io_uring_setup_taskrun_flag;
+  } else if ((flags & bnio::base::io_uring_setup_defer_taskrun) != 0) {
+    // Explicit DEFER_TASKRUN must not be combined with COOP_TASKRUN.
+    flags = (flags & ~bnio::base::io_uring_setup_coop_taskrun) |
+            bnio::base::io_uring_setup_taskrun_flag;
   }
   return flags;
 }
@@ -94,26 +119,39 @@ int io_uring_context::queue_init(
 int io_uring_context::init_ring_params(
     unsigned entries, unsigned flags,
     bnio::base::params& queue_params) noexcept {
-  queue_params.set_flags(flags);
+  const auto retry_with_flags = [&](unsigned candidate) noexcept {
+    queue_params.reset();
+    queue_params.set_flags(candidate);
+    apply_sqpoll_params(candidate, options_, queue_params);
+    return ring_.queue_init_params(entries, queue_params);
+  };
 
+  queue_params.set_flags(flags);
   int result = ring_.queue_init_params(entries, queue_params);
   if (result >= 0) {
     return result;
   }
 
-  // On EINVAL retry without optional taskrun/issuer flags; SQPOLL stays
+  // Stage 1 fallback: DEFER_TASKRUN -> COOP_TASKRUN (keeping issuer handoff).
+  if (result == -EINVAL &&
+      (flags & bnio::base::io_uring_setup_defer_taskrun) != 0) {
+    flags = (flags & ~bnio::base::io_uring_setup_defer_taskrun) |
+            bnio::base::io_uring_setup_coop_taskrun;
+    result = retry_with_flags(flags);
+    if (result >= 0) {
+      return result;
+    }
+  }
+
+  // Stage 2 fallback: strip optional taskrun/issuer flags; SQPOLL stays
   // requested and permission/resource failures propagate.
   if (result == -EINVAL && flags != 0) {
-    queue_params.reset();
-    flags &= ~(bnio::base::io_uring_setup_coop_taskrun |
+    flags &= ~(bnio::base::io_uring_setup_defer_taskrun |
+               bnio::base::io_uring_setup_coop_taskrun |
+               bnio::base::io_uring_setup_taskrun_flag |
                bnio::base::io_uring_setup_single_issuer |
                bnio::base::io_uring_setup_r_disabled);
-    queue_params.set_flags(flags);
-    if ((flags & IORING_SETUP_SQPOLL) != 0) {
-      queue_params.set_sq_thread_cpu(options_.sqpoll_thread_cpu);
-      queue_params.set_sq_thread_idle(options_.sqpoll_idle_ms);
-    }
-    result = ring_.queue_init_params(entries, queue_params);
+    result = retry_with_flags(flags);
   }
 
   return result;

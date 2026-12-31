@@ -3,7 +3,10 @@
 #include <bnio/base/linux/ring.h>
 #include <bnio/base/linux/setup_flags.h>
 #include <bnio/base/linux/submission_queue_entry.h>
+#include <fcntl.h>
 #include <gtest/gtest.h>
+#include <poll.h>
+#include <unistd.h>
 
 #include <array>
 #include <cerrno>
@@ -179,6 +182,61 @@ TEST(RingTest, disabled_single_issuer_is_claimed_by_enabling_thread) {
   EXPECT_EQ(wait_result, 0);
   EXPECT_EQ(cqe_result, 0);
   EXPECT_EQ(cqe_data, k_user_data);
+}
+
+TEST(RingTest, defer_taskrun_delivers_cqe_via_consume_ready_cqes) {
+  if (bnio::base::io_uring_setup_defer_taskrun == 0 ||
+      bnio::base::io_uring_setup_taskrun_flag == 0 ||
+      bnio::base::io_uring_setup_single_issuer == 0 ||
+      bnio::base::io_uring_setup_r_disabled == 0) {
+    GTEST_SKIP() << "liburing headers do not expose DEFER_TASKRUN flags";
+  }
+
+  bnio::base::ring ring;
+  bnio::base::params params;
+  params.set_flags(bnio::base::io_uring_setup_defer_taskrun |
+                   bnio::base::io_uring_setup_taskrun_flag |
+                   bnio::base::io_uring_setup_single_issuer |
+                   bnio::base::io_uring_setup_r_disabled);
+  const int init_result = ring.queue_init_params(8, params);
+  if (init_result == -EINVAL) {
+    GTEST_SKIP() << "kernel does not support DEFER_TASKRUN";
+  }
+  if (init_result < 0) {
+    ASSERT_TRUE(is_unsupported_ring_error(init_result));
+    GTEST_SKIP() << "io_uring is unavailable";
+  }
+
+  ASSERT_EQ(ring.enable(), 0);
+  EXPECT_EQ(ring.cq_ready(), 0U);
+
+  int fds[2] = {-1, -1};
+  ASSERT_EQ(::pipe2(fds, O_CLOEXEC), 0);
+
+  // Arm a poll, then trigger readiness on the same thread so DEFER_TASKRUN
+  // sets IORING_SQ_TASKRUN and queues task work that consume_ready_cqes()
+  // must flush via get_events().
+  bnio::base::submission_queue_entry sqe = ring.get_sqe();
+  ASSERT_NE(sqe.raw(), nullptr);
+  sqe.prep_poll_add(fds[0], static_cast<unsigned>(POLLIN));
+  sqe.set_data64(k_user_data);
+  ASSERT_EQ(ring.submit(), 1);
+  ASSERT_EQ(::write(fds[1], "x", 1), 1);
+  EXPECT_TRUE(ring.cq_needs_flush());
+
+  unsigned seen = 0;
+  std::uint64_t data = 0;
+  const unsigned consumed = ring.consume_ready_cqes(
+      4, [&](bnio::base::completion_queue_entry cqe) noexcept {
+        ++seen;
+        data = cqe.get_data64();
+        EXPECT_EQ(cqe.res(), POLLIN);
+      });
+  (void)::close(fds[0]);
+  (void)::close(fds[1]);
+  EXPECT_EQ(consumed, 1U);
+  EXPECT_EQ(seen, 1U);
+  EXPECT_EQ(data, k_user_data);
 }
 
 }  // namespace

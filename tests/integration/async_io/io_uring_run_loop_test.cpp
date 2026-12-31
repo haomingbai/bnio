@@ -1,7 +1,9 @@
 #include <bnio/async_io/linux/io_uring_operations/file_request.h>
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <poll.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include <array>
 #include <atomic>
@@ -327,6 +329,80 @@ TEST(IoUringRunLoopTest, shared_aborting_state_does_not_finish_the_worker) {
   worker.join();
 
   EXPECT_EQ(global_state.awake_workers.load(std::memory_order_acquire), 0);
+}
+
+TEST(IoUringRunLoopTest, sqpoll_strips_taskrun_flags_and_completes_poll) {
+  io_uring_task_queue_state tasks;
+  io_uring_context context;
+  io_uring_context_options options;
+  options.enable_sqpoll = true;
+  if (!queue_init_shared_or_skip(context, tasks, options)) {
+    GTEST_SKIP() << "io_uring SQPOLL is unavailable";
+  }
+
+  int fds[2] = {-1, -1};
+  ASSERT_EQ(::pipe2(fds, O_CLOEXEC), 0);
+  ASSERT_EQ(::write(fds[1], "x", 1), 1);
+
+  struct poll_recv {
+    io_uring_context* ctx;
+    std::atomic<int>* status;
+    void set_value(std::error_code ec, unsigned events) noexcept {
+      status->store(ec ? -ec.value() : static_cast<int>(events),
+                    std::memory_order_release);
+      (void)ctx->stop();
+    }
+    void set_stopped() noexcept {
+      status->store(-1, std::memory_order_release);
+      (void)ctx->stop();
+    }
+  };
+  std::atomic<int> status{0};
+  bnio::async_io::linux_native::io_uring_poll_sender_operation<poll_recv> op(
+      context, descriptor_view(fds[0]), static_cast<unsigned>(POLLIN),
+      poll_recv{&context, &status});
+  bexec::start(op);
+  context.run();
+  (void)::close(fds[0]);
+  (void)::close(fds[1]);
+  EXPECT_EQ(status.load(std::memory_order_acquire), POLLIN);
+}
+
+TEST(IoUringRunLoopTest,
+     defer_taskrun_option_and_zero_setup_flags_complete_work) {
+  struct complete_and_stop {
+    io_uring_context* ctx;
+    bool* ran;
+    void set_value(std::error_code ec) noexcept {
+      EXPECT_FALSE(ec);
+      *ran = true;
+      (void)ctx->stop();
+    }
+    void set_stopped() noexcept {
+      ADD_FAILURE();
+      (void)ctx->stop();
+    }
+  };
+
+  for (int mode = 0; mode < 2; ++mode) {
+    io_uring_task_queue_state tasks;
+    io_uring_context context;
+    io_uring_context_options options;
+    if (mode == 0) {
+      options.enable_defer_taskrun = false;
+    } else {
+      options.setup_flags = 0;
+    }
+    if (!queue_init_shared_or_skip(context, tasks, options)) {
+      GTEST_SKIP() << "io_uring is unavailable";
+    }
+    bool ran = false;
+    io_uring_post_operation<complete_and_stop> op(
+        context, complete_and_stop{&context, &ran});
+    bexec::start(op);
+    context.run();
+    EXPECT_TRUE(ran) << "mode=" << mode;
+  }
 }
 
 }  // namespace

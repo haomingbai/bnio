@@ -76,6 +76,18 @@ class BNIO_EXPORT ring {
    *  @see io_uring_submit_and_wait */
   int submit_and_wait(unsigned wait_nr) noexcept;
 
+  /** Flushes deferred task work and overflow completions into the CQ.
+   *  @see io_uring_get_events */
+  int get_events() noexcept;
+
+  /** Returns the number of ready CQEs currently available in the CQ.
+   *  @see io_uring_cq_ready */
+  [[nodiscard]] unsigned cq_ready() const noexcept;
+
+  /** Returns whether the kernel flagged pending task work or CQ overflow.
+   *  @see IORING_SQ_TASKRUN, IORING_SQ_CQ_OVERFLOW */
+  [[nodiscard]] bool cq_needs_flush() const noexcept;
+
   /** Returns an SQE wrapper, or a null wrapper when the SQ is full. */
   [[nodiscard]] submission_queue_entry get_sqe() noexcept;
 
@@ -100,8 +112,12 @@ class BNIO_EXPORT ring {
    */
   template <class Handler>
   unsigned consume_ready_cqes(unsigned max_count, Handler&& handler) noexcept {
-    if (max_count == 0) {
+    if (!open_ || max_count == 0) {
       return 0;
+    }
+
+    if (cq_ready() == 0 && cq_needs_flush()) {
+      (void)get_events();
     }
 
     unsigned consumed_entries = 0;

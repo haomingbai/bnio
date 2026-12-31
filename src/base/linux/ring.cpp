@@ -86,6 +86,32 @@ int ring::submit_and_wait(unsigned wait_nr) noexcept {
   return io_uring_submit_and_wait(&ring_, wait_nr);
 }
 
+int ring::get_events() noexcept {
+#if defined(BNIO_HAS_GET_EVENTS)
+  return io_uring_get_events(&ring_);
+#else
+  return open_ ? wait_cqe_event(ring_.ring_fd, 0U) : -EINVAL;
+#endif
+}
+
+unsigned ring::cq_ready() const noexcept {
+  return open_ ? io_uring_cq_ready(&ring_) : 0U;
+}
+
+bool ring::cq_needs_flush() const noexcept {
+  if (!open_ || ring_.sq.kflags == nullptr) {
+    return false;
+  }
+  unsigned mask = 0;
+#ifdef IORING_SQ_CQ_OVERFLOW
+  mask |= IORING_SQ_CQ_OVERFLOW;
+#endif
+#ifdef IORING_SQ_TASKRUN
+  mask |= IORING_SQ_TASKRUN;
+#endif
+  return mask != 0 && (IO_URING_READ_ONCE(*ring_.sq.kflags) & mask) != 0;
+}
+
 submission_queue_entry ring::get_sqe() noexcept {
   return submission_queue_entry(io_uring_get_sqe(&ring_));
 }

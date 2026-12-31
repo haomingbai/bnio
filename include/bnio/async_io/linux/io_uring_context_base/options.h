@@ -23,7 +23,10 @@ struct io_uring_context_options {
    *
    * R_DISABLED lets the run-loop thread enable the ring and become its
    * designated issuer even when another thread constructed the context.
-   * EINVAL falls back automatically on older kernels.
+   * When enable_defer_taskrun is true (default), SINGLE_ISSUER rings without
+   * SQPOLL are upgraded from COOP_TASKRUN to DEFER_TASKRUN | TASKRUN_FLAG
+   * automatically. Setting setup_flags = 0 retains the unrestricted-submitter
+   * behavior. EINVAL falls back automatically on older kernels.
    */
   unsigned setup_flags = bnio::base::io_uring_setup_coop_taskrun |
                          bnio::base::io_uring_setup_single_issuer |
@@ -49,6 +52,15 @@ struct io_uring_context_options {
    * remaining CQEs are published to the shared CPU queue. 0 means no limit.
    */
   unsigned local_queue_threshold = 0;
+
+  /**
+   * Upgrades the ring from COOP_TASKRUN to IORING_SETUP_DEFER_TASKRUN |
+   * IORING_SETUP_TASKRUN_FLAG when SINGLE_ISSUER is enabled and SQPOLL is
+   * disabled. Defers kernel task work until the owning thread enters the
+   * kernel to get events and flags pending work via IORING_SQ_TASKRUN. Falls
+   * back automatically to COOP_TASKRUN on older kernels (-EINVAL).
+   */
+  bool enable_defer_taskrun = true;
 
   /**
    * Adds IORING_SETUP_SQPOLL to setup_flags: a kernel thread polls the SQ
