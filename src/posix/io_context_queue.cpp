@@ -25,7 +25,7 @@ bool io_context::publish_io(operation_base& operation) noexcept {
   // life_state check is needed; finish() completes leftovers as stopped.
   detail::native_context* worker = running_worker_native();
   if (worker != nullptr) {
-    worker->publish_io(operation);
+    worker->local_state()->push_io(operation);
     return true;
   }
   return publish_io_deferred(operation);
@@ -50,7 +50,7 @@ bool io_context::publish_cpu(
   // so the operation completes even during shutdown (see the bound check).
   detail::native_context* worker = running_worker_native();
   if (worker != nullptr) {
-    worker->post(operation);
+    worker->local_state()->push_cpu(operation);
     return true;
   }
   return publish_cpu_deferred(operation);
